@@ -1,0 +1,70 @@
+#include "window.h"
+
+SDL_Window *gamewindow = NULL;
+
+int sdl_init = 0;
+
+int SDLInit(SDL_Window** _window, int* _initState, const char* _windowName, uint _width, uint _height, SDL_WindowFlags _windowFlags) {
+    *_initState = SDL_Init(SDL_INIT_VIDEO);
+    if (!*_initState) {
+        SDL_Log("SDL_Init() Error: %s", SDL_GetError());
+        return -1;
+    }
+
+    *_window = SDL_CreateWindow(_windowName, _width, _height, _windowFlags);
+    if (!*_window) {
+        SDL_Log("SDL_CreateWindow() Error: %s", SDL_GetError());
+        return -1;
+    }
+
+    return 0;
+}
+
+bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height) {
+    SDL_PropertiesID props = SDL_GetWindowProperties(_window);
+
+	uint32_t reset  = BGFX_RESET_VSYNC;
+
+	bgfx_init_t init;
+	bgfx_init_ctor(&init);
+
+	init.swapChain.width  = _width;
+	init.swapChain.height = _height;
+
+	init.platformData.type = (bgfx_native_window_handle_type_t)BGFX_RENDERER_TYPE_COUNT;
+
+    const char* driver = SDL_GetCurrentVideoDriver();
+
+    if (SDL_strcmp(driver, "x11") == 0)
+    {
+        init.swapChain.nwh = (void*)(uintptr_t)SDL_GetNumberProperty(
+            props,
+            SDL_PROP_WINDOW_X11_WINDOW_NUMBER,
+            0
+        );
+
+        init.swapChain.ndt = SDL_GetPointerProperty(
+            props,
+            SDL_PROP_WINDOW_X11_DISPLAY_POINTER,
+            NULL
+        );
+    }
+    else if (SDL_strcmp(driver, "wayland") == 0)
+    {
+        init.swapChain.nwh = SDL_GetPointerProperty(
+            props,
+            SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER,
+            NULL
+        );
+
+        init.swapChain.ndt = SDL_GetPointerProperty(
+            props,
+            SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER,
+            NULL
+        );
+    }
+
+    bgfx_init(&init);
+    bgfx_reset(reset, &init.swapChain);
+    return init;
+}

@@ -2,6 +2,12 @@
 #include <stdio.h>
 #include <stdint.h>
 #include <stdbool.h>
+#include <inttypes.h>
+
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+
+#include <bgfx/c99/bgfx.h>
 
 #define TRUE true
 #define FALSE false
