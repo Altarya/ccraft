@@ -21,5 +21,5 @@ fi
 echo "bgfx is ready"
 cd "$SCRIPT_DIR" || exit 1
 
-cmake -S . -B build/ -G Ninja -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++
+cmake -S . -B build/ -G Ninja -DCMAKE_C_COMPILER=/usr/bin/clang -DCMAKE_CXX_COMPILER=/usr/bin/clang++ -DCMAKE_BUILD_TYPE=Debug
 cmake --build build

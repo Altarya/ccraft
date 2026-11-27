@@ -31,6 +31,12 @@ add_subdirectory(${CMAKE_SOURCE_DIR}/deps/SDL)
 include_directories(${CMAKE_SOURCE_DIR}/deps/SDL/include)
 target_link_libraries(ccraft PRIVATE SDL3::SDL3)
 
+#Standard C++ library
+target_link_libraries(ccraft PRIVATE stdc++)
+
+#LibM
+target_link_libraries(ccraft PRIVATE m)
+
 #BGFX
 set(BGFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/bgfx")
 include_directories("${BGFX_DIR}/deps/bgfx/c99")
@@ -40,7 +46,7 @@ set(BIMG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/bimg")
 include_directories("${BIMG_DIR}/include")
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/shaders")
 include_directories("${BGFX_DIR}/3rdparty/")
-include_directories("${BGFX_DIR}/include/bgfx/c99")
+include_directories("${BGFX_DIR}/include")
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbgfxDebug.a")
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbxDebug.a")
