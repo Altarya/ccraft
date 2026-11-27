@@ -10,3 +10,6 @@
 [submodule "deps/bimg"]
 	path = deps/bimg
 	url = https://github.com/bkaradzic/bimg.git
+[submodule "deps/RmlUi"]
+	path = deps/RmlUi
+	url = https://github.com/mikke89/RmlUi
