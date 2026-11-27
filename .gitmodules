@@ -1,3 +1,12 @@
 [submodule "deps/SDL"]
 	path = deps/SDL
 	url = https://github.com/libsdl-org/SDL.git
+[submodule "deps/bgfx"]
+	path = deps/bgfx
+	url = https://github.com/bkaradzic/bgfx.git
+[submodule "deps/bx"]
+	path = deps/bx
+	url = https://github.com/bkaradzic/bx.git
+[submodule "deps/bimg"]
+	path = deps/bimg
+	url = https://github.com/bkaradzic/bimg.git
