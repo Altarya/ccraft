@@ -1,3 +1,5 @@
 build/
 .cache/
 .vscode/
+resources/shaders/gl
+resources/shaders/vulkan
