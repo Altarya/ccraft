@@ -30,3 +30,35 @@ set_property(TARGET ccraft PROPERTY C_STANDARD_REQUIRED ON)
 add_subdirectory(${CMAKE_SOURCE_DIR}/deps/SDL)
 include_directories(${CMAKE_SOURCE_DIR}/deps/SDL/include)
 target_link_libraries(ccraft PRIVATE SDL3::SDL3)
+
+#BGFX
+set(BGFX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/bgfx")
+include_directories("${BGFX_DIR}/deps/bgfx/c99")
+set(BX_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/bx")
+include_directories("${BX_DIR}/include")
+set(BIMG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/bimg")
+include_directories("${BIMG_DIR}/include")
+set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/shaders")
+include_directories("${BGFX_DIR}/3rdparty/")
+include_directories("${BGFX_DIR}/include/bgfx/c99")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbgfxDebug.a")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbxDebug.a")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimg_encodeDebug.a")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimg_decodeDebug.a")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimgDebug.a")
+else()
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbgfxRelease.a")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbxRelease.a")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimg_encodeRelease.a")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimg_decodeRelease.a")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimgRelease.a")
+endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+
+#message("Compiling BGFX Shaders...")
+#message("Compiling Vertex Shaders...")
+#add_custom_command(TARGET ccraft POST_BUILD
+#	COMMAND shaderc.exe --type vertex --depends -o ./glsl/gui_vert.bin -f ./gui.vert --varyingdef ./gui_varying.def.sc --platform linux
+#	WORKING_DIRECTORY ${SHADER_DIR}
+#	COMMENT "Compiling GUI VERTEX GL"
+#)
