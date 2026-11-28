@@ -1,0 +1,379 @@
+#include "gui.h"
+
+#include <unordered_map>
+#include <fstream>
+#include <vector>
+#include <cstdint>
+
+Rml::Context* context;
+
+// Load a precompiled bgfx shader.
+static bgfx::ShaderHandle LoadShader(const char* path)
+{
+    std::ifstream file(path, std::ios::binary | std::ios::ate);
+
+    if (!file)
+        return BGFX_INVALID_HANDLE;
+
+    const auto size = file.tellg();
+
+    if (size <= 0)
+        return BGFX_INVALID_HANDLE;
+
+    std::vector<char> data(static_cast<size_t>(size));
+
+    file.seekg(0);
+    file.read(data.data(), size);
+
+    return bgfx::createShader(
+        bgfx::copy(data.data(), static_cast<uint32_t>(data.size()))
+    );
+}
+
+RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(
+    bgfx::ViewId view,
+    uint16_t width,
+    uint16_t height,
+    const char* vertexShader,
+    const char* fragmentShader
+)
+    : view_(view), width_(width), height_(height)
+{
+    // Vertex layout matching Rml::Vertex.
+    vertexLayout_
+        .begin()
+        .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
+        .add(bgfx::Attrib::Color0, 4, bgfx::AttribType::Uint8, true)
+        .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
+        .end();
+
+    // Create shader program.
+    auto vs = LoadShader(vertexShader);
+    auto fs = LoadShader(fragmentShader);
+
+    program_ = bgfx::createProgram(vs, fs, true);
+
+    // Texture sampler.
+    sampler_ = bgfx::createUniform(
+        "s_tex",
+        bgfx::UniformType::Sampler
+    );
+
+    // White texture for untextured geometry.
+    const uint32_t white = 0xFFFFFFFF;
+
+    whiteTexture_ = bgfx::createTexture2D(
+        1, 1,
+        false,
+        1,
+        bgfx::TextureFormat::RGBA8,
+        BGFX_TEXTURE_NONE,
+        bgfx::copy(&white, sizeof(white))
+    );
+
+    Resize(width, height);
+}
+
+RmlUi_Renderer_bgfx::~RmlUi_Renderer_bgfx()
+{
+    for (auto& [id, geometry] : geometries_)
+    {
+        bgfx::destroy(geometry.vertexBuffer);
+        bgfx::destroy(geometry.indexBuffer);
+    }
+
+    for (auto& [id, texture] : textures_)
+        bgfx::destroy(texture);
+
+    bgfx::destroy(whiteTexture_);
+    bgfx::destroy(sampler_);
+    bgfx::destroy(program_);
+}
+
+void RmlUi_Renderer_bgfx::Resize(uint16_t width, uint16_t height)
+{
+    width_ = width;
+    height_ = height;
+
+    bgfx::setViewRect(view_, 0, 0, width, height);
+
+    float projection[16];
+
+    // RmlUi uses a top-left origin.
+    bx::mtxOrtho(
+        projection,
+        0.0f,
+        static_cast<float>(width),
+        static_cast<float>(height),
+        0.0f,
+        -1000.0f,
+        1000.0f,
+        0.0f,
+        bgfx::getCaps()->homogeneousDepth
+    );
+
+    bgfx::setViewTransform(view_, nullptr, projection);
+}
+
+Rml::CompiledGeometryHandle
+RmlUi_Renderer_bgfx::CompileGeometry(
+    Rml::Span<const Rml::Vertex> vertices,
+    Rml::Span<const int> indices
+)
+{
+    SDL_Log("RmlUi: CompileGeometry");
+    if (vertices.empty() || indices.empty())
+        return 0;
+
+    const auto* vertexMemory = bgfx::copy(
+        vertices.data(),
+        static_cast<uint32_t>(
+            vertices.size() * sizeof(Rml::Vertex)
+        )
+    );
+
+    std::vector<uint32_t> indexData;
+    indexData.reserve(indices.size());
+
+    for (int index : indices)
+        indexData.push_back(static_cast<uint32_t>(index));
+
+    const auto* indexMemory = bgfx::copy(
+        indexData.data(),
+        static_cast<uint32_t>(
+            indexData.size() * sizeof(uint32_t)
+        )
+    );
+
+    Geometry geometry;
+
+    geometry.vertexBuffer = bgfx::createVertexBuffer(
+        vertexMemory,
+        vertexLayout_
+    );
+
+    geometry.indexBuffer = bgfx::createIndexBuffer(
+        indexMemory,
+        BGFX_BUFFER_INDEX32
+    );
+
+    if (!bgfx::isValid(geometry.vertexBuffer) ||
+        !bgfx::isValid(geometry.indexBuffer))
+    {
+        if (bgfx::isValid(geometry.vertexBuffer))
+            bgfx::destroy(geometry.vertexBuffer);
+
+        if (bgfx::isValid(geometry.indexBuffer))
+            bgfx::destroy(geometry.indexBuffer);
+
+        return 0;
+    }
+
+    const auto handle = nextGeometry_++;
+
+    geometries_[handle] = geometry;
+
+    return handle;
+}
+
+void RmlUi_Renderer_bgfx::RenderGeometry(
+    Rml::CompiledGeometryHandle handle,
+    Rml::Vector2f translation,
+    Rml::TextureHandle texture
+)
+{
+    auto it = geometries_.find(handle);
+
+    if (it == geometries_.end())
+        return;
+
+    const Geometry& geometry = it->second;
+
+    bgfx::setVertexBuffer(0, geometry.vertexBuffer);
+    bgfx::setIndexBuffer(geometry.indexBuffer);
+
+    // Apply translation.
+    float model[16];
+
+    bx::mtxTranslate(
+        model,
+        translation.x,
+        translation.y,
+        0.0f
+    );
+
+    bgfx::setTransform(model);
+
+    // Choose texture.
+    bgfx::TextureHandle tex = whiteTexture_;
+
+    auto texIt = textures_.find(texture);
+
+    if (texIt != textures_.end())
+        tex = texIt->second;
+
+    bgfx::setTexture(0, sampler_, tex);
+
+    // Rectangular clipping.
+    if (scissorEnabled_)
+    {
+        bgfx::setScissor(
+            static_cast<uint16_t>(scissorRegion_.Left()),
+            static_cast<uint16_t>(scissorRegion_.Top()),
+            static_cast<uint16_t>(scissorRegion_.Width()),
+            static_cast<uint16_t>(scissorRegion_.Height())
+        );
+    }
+    else
+    {
+        bgfx::setScissor(0, 0, width_, height_);
+    }
+
+    // Premultiplied alpha blending.
+    bgfx::setState(
+        BGFX_STATE_WRITE_RGB |
+        BGFX_STATE_WRITE_A |
+        BGFX_STATE_BLEND_FUNC(
+            BGFX_STATE_BLEND_ONE,
+            BGFX_STATE_BLEND_INV_SRC_ALPHA
+        )
+    );
+
+    bgfx::submit(view_, program_, 0, BGFX_DISCARD_ALL);
+}
+
+void RmlUi_Renderer_bgfx::ReleaseGeometry(
+    Rml::CompiledGeometryHandle handle
+)
+{
+    auto it = geometries_.find(handle);
+
+    if (it == geometries_.end())
+        return;
+
+    bgfx::destroy(it->second.vertexBuffer);
+    bgfx::destroy(it->second.indexBuffer);
+
+    geometries_.erase(it);
+}
+
+Rml::TextureHandle RmlUi_Renderer_bgfx::GenerateTexture(
+    Rml::Span<const Rml::byte> source,
+    Rml::Vector2i dimensions
+)
+{
+    SDL_Log("RmlUi: GenerateTexture");
+    if (dimensions.x <= 0 || dimensions.y <= 0)
+        return 0;
+
+    const size_t size =
+        static_cast<size_t>(dimensions.x) *
+        static_cast<size_t>(dimensions.y) * 4;
+
+    if (source.size() < size)
+        return 0;
+
+    auto texture = bgfx::createTexture2D(
+        static_cast<uint16_t>(dimensions.x),
+        static_cast<uint16_t>(dimensions.y),
+        false,
+        1,
+        bgfx::TextureFormat::RGBA8,
+        BGFX_TEXTURE_NONE,
+        bgfx::copy(source.data(), static_cast<uint32_t>(size))
+    );
+
+    if (!bgfx::isValid(texture))
+        return 0;
+
+    const auto handle = nextTexture_++;
+
+    textures_[handle] = texture;
+
+    return handle;
+}
+
+Rml::TextureHandle RmlUi_Renderer_bgfx::LoadTexture(
+    Rml::Vector2i& dimensions,
+    const Rml::String& source
+)
+{
+    // External image loading not implemented yet.
+    // Font textures use GenerateTexture().
+    return 0;
+}
+
+void RmlUi_Renderer_bgfx::ReleaseTexture(
+    Rml::TextureHandle handle
+)
+{
+    auto it = textures_.find(handle);
+
+    if (it == textures_.end())
+        return;
+
+    bgfx::destroy(it->second);
+    textures_.erase(it);
+}
+
+void RmlUi_Renderer_bgfx::EnableScissorRegion(bool enable)
+{
+    scissorEnabled_ = enable;
+}
+
+void RmlUi_Renderer_bgfx::SetScissorRegion(
+    Rml::Rectanglei region
+)
+{
+    scissorRegion_ = region;
+}
+
+void* initRmlUi(void **_rendererptr, void *_window) {
+    static RmlUi_Renderer_bgfx renderer(
+        1,                      // bgfx view ID
+        1280,
+        720,
+        "resources/shaders/vulkan/vs_rmlui.bin",
+        "resources/shaders/vulkan/fs_rmlui.bin"
+    );
+
+    *_rendererptr = &renderer;
+
+    SystemInterface_SDL SDLint((SDL_Window*)_window);
+    Rml::SetSystemInterface(&SDLint);
+
+    Rml::SetRenderInterface((RmlUi_Renderer_bgfx *)*_rendererptr);
+
+    if (!Rml::Initialise())
+    {
+        SDL_Log("Failed to initialize RmlUi!");
+        return NULL;
+    }
+
+    context = Rml::CreateContext(
+        "main",
+        Rml::Vector2i(1280, 720)
+    );
+
+    Rml::LoadFontFace("resources/fonts/Roboto-Regular.ttf");
+
+    Rml::ElementDocument* document =
+        context->LoadDocument("resources/gui/main_menu.html");
+
+    if (document)
+        document->Show();
+
+    SDL_assert(Rml::GetRenderInterface() == *_rendererptr);
+
+    return context;
+}
+
+void updateRmlUi(void *_context) {
+    Rml::Context* update_context = (Rml::Context*)_context;
+    update_context->Update();
+    update_context->Render();
+}
+
+void shutdownRml() {
+    Rml::Shutdown();
+}

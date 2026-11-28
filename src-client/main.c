@@ -1,5 +1,8 @@
 #include "window.h"
 #include "debug.h"
+#include "gui.h"
+
+void *RmlRender;
 
 int main(int32_t _argc, char** _argv) {
 
@@ -11,13 +14,11 @@ int main(int32_t _argc, char** _argv) {
         setup_bgfx(gamewindow, 1280, 720);
         
         debugSetup();
-        
-        bgfx_set_view_clear(0
-            , BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH
-            , 0x000000ff
-            , 1.0f
-            , 0
-            );
+
+        RmlRender = NULL;
+
+        void* RmlContext = initRmlUi(&RmlRender, gamewindow);
+
         SDL_Event event;
         bool running = TRUE;
 
@@ -44,20 +45,45 @@ int main(int32_t _argc, char** _argv) {
 
             // Set view 0 default viewport.
             bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+            bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+
+            bgfx_set_view_clear(0
+            , BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH
+            , 0x000000ff
+            , 1.0f
+            , 0
+            );
+            bgfx_set_view_clear(1
+            , BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH
+            , 0x000000ff
+            , 1.0f
+            , 0
+            );
+
+            bgfx_set_state(BGFX_STATE_WRITE_RGB |
+                BGFX_STATE_WRITE_A |
+                BGFX_STATE_BLEND_FUNC(
+                    BGFX_STATE_BLEND_ONE,
+                    BGFX_STATE_BLEND_INV_SRC_ALPHA
+                ), 0x000000ff);
+            bgfx_set_view_mode(1, BGFX_VIEW_MODE_SEQUENTIAL);
+            bgfx_touch(1);
 
             // This dummy draw call is here to make sure that view 0 is cleared
             // if no other draw calls are submitted to view 0.
-            bgfx_encoder_t* encoder = bgfx_encoder_begin(true);
+            /*bgfx_encoder_t* encoder = bgfx_encoder_begin(true);
             bgfx_encoder_touch(encoder, 0);
-            bgfx_encoder_end(encoder);
+            bgfx_encoder_end(encoder);*/
 
             debugLoop();
+
+            updateRmlUi(RmlContext);
 
             // Advance to next frame. Rendering thread will be kicked to
             // process submitted rendering primitives.
             bgfx_frame(false);
         }
-
+    shutdownRml();
 	bgfx_shutdown();
     SDL_DestroyWindow(gamewindow);
     SDL_Quit();

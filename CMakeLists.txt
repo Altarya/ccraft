@@ -7,13 +7,16 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 #Find all source and header files automatically
 file(GLOB ccraft_client_headers ${CMAKE_SOURCE_DIR}/src-client/*.h)
+file(GLOB ccraft_client_headerscpp ${CMAKE_SOURCE_DIR}/src-client/*.hpp)
 file(GLOB ccraft_client_sources ${CMAKE_SOURCE_DIR}/src-client/*.c)
+file(GLOB ccraft_client_sourcescpp ${CMAKE_SOURCE_DIR}/src-client/*.cpp)
 set_source_files_properties(${ccraft_client_sources} PROPERTIES LANGUAGE C )
+set_source_files_properties(${ccraft_client_sourcescpp} PROPERTIES LANGUAGE CXX )
 
 #Setup targets
-add_executable(ccraft ${ccraft_client_sources} ${ccraft_client_headers})
+add_executable(ccraft ${ccraft_client_sources} ${ccraft_client_sourcescpp} ${ccraft_client_headers} ${ccraft_client_headerspp})
 target_include_directories(ccraft PRIVATE ${CMAKE_SOURCE_DIR}/src-client)
-target_sources(ccraft PRIVATE ${ccraft_client_sources})
+target_sources(ccraft PRIVATE ${ccraft_client_sources} ${ccraft_client_sourcescpp})
 include_directories(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/game)
 include_directories(CMAKE_LIBRARY_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/game/lib)
 set_target_properties(ccraft PROPERTIES 
@@ -25,11 +28,16 @@ set_target_properties(ccraft PROPERTIES
 #Enforce C 23
 set_property(TARGET ccraft PROPERTY C_STANDARD 23)
 set_property(TARGET ccraft PROPERTY C_STANDARD_REQUIRED ON)
+set_property(TARGET ccraft PROPERTY CXX_STANDARD 23)
+set_property(TARGET ccraft PROPERTY CXX_STANDARD_REQUIRED ON)
 
 #SDL3
 add_subdirectory(${CMAKE_SOURCE_DIR}/deps/SDL)
 include_directories(${CMAKE_SOURCE_DIR}/deps/SDL/include)
 target_link_libraries(ccraft PRIVATE SDL3::SDL3)
+target_compile_definitions(ccraft PRIVATE
+    RMLUI_SDL_VERSION_MAJOR=3
+)
 
 #Standard C++ library
 target_link_libraries(ccraft PRIVATE stdc++)
@@ -61,10 +69,52 @@ else()
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimgRelease.a")
 endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
 
-#message("Compiling BGFX Shaders...")
-#message("Compiling Vertex Shaders...")
-#add_custom_command(TARGET ccraft POST_BUILD
-#	COMMAND shaderc.exe --type vertex --depends -o ./glsl/gui_vert.bin -f ./gui.vert --varyingdef ./gui_varying.def.sc --platform linux
-#	WORKING_DIRECTORY ${SHADER_DIR}
-#	COMMENT "Compiling GUI VERTEX GL"
-#)
+#Copy bgfx shader helpers
+add_custom_command(TARGET ccraft PRE_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy
+    "${PROJECT_SOURCE_DIR}/deps/bgfx/src/bgfx_shader.sh" 
+    ${CMAKE_SOURCE_DIR}/resources/shaders
+) 
+add_custom_command(TARGET ccraft PRE_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy
+    "${PROJECT_SOURCE_DIR}/deps/bgfx/examples/common/shaderlib.sh" 
+    ${CMAKE_SOURCE_DIR}/resources/shaders
+) 
+
+message("Compiling BGFX Shaders...")
+message("Compiling RmlUI Shaders...")
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_rmlui.sc -o ./gl/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	WORKING_DIRECTORY ${SHADER_DIR}
+	COMMENT "Compiling RmlUi VERTEX GL"
+)
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_rmlui.sc -o ./vulkan/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	WORKING_DIRECTORY ${SHADER_DIR}
+	COMMENT "Compiling RmlUi VERTEX Vulkan"
+)
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND ../../build/shadercDebug --type fragment --depends -f fd_rmlui.sc -o ./gl/fd_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	WORKING_DIRECTORY ${SHADER_DIR}
+	COMMENT "Compiling RmlUi FRAGMENT GL"
+)
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND ../../build/shadercDebug --type fragment --depends -f fd_rmlui.sc -o ./vulkan/fd_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	WORKING_DIRECTORY ${SHADER_DIR}
+	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
+)
+
+#Copy extra resources, ie: lua scripts, textures, sounds, etc... to the out folder
+add_custom_command(TARGET ccraft POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy_directory
+    "${PROJECT_SOURCE_DIR}/resources" 
+    ${CMAKE_SOURCE_DIR}/build/game/resources
+) 
+
+#RmlUi
+set(RMLUI_BACKEND "native" CACHE STRING "" FORCE)
+set(RMLUI_FONT_ENGINE_ENABLED ON CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_SOURCE_DIR}/deps/RmlUi)
+include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Include)
+#include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Backends)
+target_link_libraries(ccraft PRIVATE rmlui)
