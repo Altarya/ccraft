@@ -8,6 +8,7 @@
         <div>
             <h1>Ccraft</h1>
         </div>
+        <img src="../textures/test.png" />
         <div class="buttons">
             <button>New Game</button>
             <button>Options</button>

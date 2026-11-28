@@ -25,11 +25,20 @@ button {
 
 button:hover {
     background-color: #aeaeae;
+    color: white;
 }
 
 button:active {
     background-color: white;
     color: black;
+}
+
+img {
+    width: 200px;
+    height: 128px;
+    display: block;
+    margin: auto;
+    position: absolute;
 }
 
 .buttons {

@@ -5,6 +5,7 @@
 #include <fstream>
 #include <vector>
 #include <cstdint>
+#include <cstring>
 
 Rml::Context* context;
 
@@ -149,7 +150,6 @@ void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
 
     bgfx::setTransform(model);
 
-    // Choose texture.
     bgfx::TextureHandle tex = whiteTexture_;
 
     auto texIt = textures_.find(texture);
@@ -227,8 +227,113 @@ Rml::TextureHandle RmlUi_Renderer_bgfx::GenerateTexture(Rml::Span<const Rml::byt
 }
 
 Rml::TextureHandle RmlUi_Renderer_bgfx::LoadTexture(Rml::Vector2i& dimensions, const Rml::String& source) {
-    //TODO IMAGES
-    return 0;
+    SDL_Surface *image = IMG_Load(source.c_str());
+    if (!image) {
+        SDL_Log("Unable to load image: %s, err: %s", source.c_str(), SDL_GetError());
+        return -1;
+    }
+
+    SDL_Surface *convertedImage = SDL_ConvertSurface(image, SDL_PIXELFORMAT_RGBA32);
+    SDL_DestroySurface(image);
+    if (!convertedImage) {
+        SDL_Log("Unable to convert image: %s, err: %s", source.c_str(), SDL_GetError());
+        return -1;
+    }
+
+    const uint16_t width = (uint16_t)convertedImage->w;
+    const uint16_t height = (uint16_t)convertedImage->h;
+
+    if (width == 0 || height == 0) {
+        SDL_Log("Image: %s is zero pixels wide/tall! That SHOULD NEVER happen! Err: %s", source.c_str(), SDL_GetError());
+        SDL_DestroySurface(convertedImage);
+        return -1;
+    }
+
+    const size_t rowSize = static_cast<size_t>(width) * 4;
+    const size_t dataSize = rowSize * height;
+
+    if (dataSize > UINT32_MAX)
+    {
+        SDL_Log("Image is too large! %s", source.c_str());
+        SDL_DestroySurface(convertedImage);
+        return 0;
+    }
+
+    // Lock the surface if required.
+    const bool locked = SDL_MUSTLOCK(convertedImage);
+
+    if (locked && !SDL_LockSurface(convertedImage))
+    {
+        SDL_Log("Failed to lock image '%s', err: %s",
+            source.c_str(), SDL_GetError());
+
+        SDL_DestroySurface(convertedImage);
+        return 0;
+    }
+
+    std::vector<uint8_t> pixels(dataSize);
+
+    const auto* source_pixels =
+        static_cast<const uint8_t*>(convertedImage->pixels);
+
+    for (int y = 0; y < height; ++y)
+    {
+        std::memcpy(
+            pixels.data() + static_cast<size_t>(y) * rowSize,
+            source_pixels + static_cast<size_t>(y) * convertedImage->pitch,
+            rowSize
+        );
+    }
+
+    if (locked)
+        SDL_UnlockSurface(convertedImage);
+
+    SDL_DestroySurface(convertedImage);
+
+    // Premultiply RGB by alpha for RmlUi's blending convention.
+    for (size_t i = 0; i < pixels.size(); i += 4)
+    {
+        const uint8_t alpha = pixels[i + 3];
+
+        pixels[i + 0] = (pixels[i + 0] * alpha + 127) / 255;
+        pixels[i + 1] = (pixels[i + 1] * alpha + 127) / 255;
+        pixels[i + 2] = (pixels[i + 2] * alpha + 127) / 255;
+    }
+
+    // Upload the image to bgfx.
+    const bgfx::Memory* memory = bgfx::copy(
+        pixels.data(),
+        static_cast<uint32_t>(pixels.size())
+    );
+
+    bgfx::TextureHandle texture = bgfx::createTexture2D(
+        static_cast<uint16_t>(width),
+        static_cast<uint16_t>(height),
+        false,
+        1,
+        bgfx::TextureFormat::RGBA8,
+        BGFX_TEXTURE_NONE,
+        memory
+    );
+
+    if (!bgfx::isValid(texture))
+    {
+        SDL_Log("Failed to create bgfx texture for '%s'",
+            source.c_str());
+        return 0;
+    }
+
+    // Give RmlUi a handle that maps to our bgfx texture.
+    const Rml::TextureHandle handle = nextTexture_++;
+
+    textures_[handle] = texture;
+
+    dimensions.x = width;
+    dimensions.y = height;
+
+    SDL_Log("Loaded image: %s", source.c_str());
+
+    return handle;
 }
 
 void RmlUi_Renderer_bgfx::ReleaseTexture(Rml::TextureHandle handle) {
