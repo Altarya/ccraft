@@ -6,7 +6,6 @@
 void *RmlRender;
 
 int main(int32_t _argc, char** _argv) {
-
     if (!SDLInit(&gamewindow, &sdl_init, "ccraft", 1280, 720, 0)) {
         SDL_Log("Main SDL window Initialised");
     }
@@ -34,7 +33,6 @@ int main(int32_t _argc, char** _argv) {
         bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x000000ff, 1.0f, 0);
         bgfx_set_view_clear(1, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x000000ff, 1.0f, 0);
 
-        // Set view 0 default viewport.
         bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
         bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
         bgfx_set_state(BGFX_STATE_WRITE_RGB|BGFX_STATE_WRITE_A|BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA), 0x000000ff);
@@ -74,10 +72,10 @@ int main(int32_t _argc, char** _argv) {
 
             bgfx_frame(false);
         }
-    shutdownRml();
-	bgfx_shutdown();
-    SDL_DestroyWindow(gamewindow);
-    SDL_Quit();
-    exit(0);
+        shutdownRml();
+        bgfx_shutdown();
+        SDL_DestroyWindow(gamewindow);
+        SDL_Quit();
+        exit(0);
     }
 }

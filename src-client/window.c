@@ -36,33 +36,14 @@ bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height) {
 
     const char* driver = SDL_GetCurrentVideoDriver();
 
-    if (SDL_strcmp(driver, "x11") == 0)
-    {
-        init.swapChain.nwh = (void*)(uintptr_t)SDL_GetNumberProperty(
-            props,
-            SDL_PROP_WINDOW_X11_WINDOW_NUMBER,
-            0
-        );
+    if (SDL_strcmp(driver, "x11") == 0) {
+        init.swapChain.nwh = (void*)(uintptr_t)SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0);
 
-        init.swapChain.ndt = SDL_GetPointerProperty(
-            props,
-            SDL_PROP_WINDOW_X11_DISPLAY_POINTER,
-            NULL
-        );
+        init.swapChain.ndt = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, NULL);
     }
-    else if (SDL_strcmp(driver, "wayland") == 0)
-    {
-        init.swapChain.nwh = SDL_GetPointerProperty(
-            props,
-            SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER,
-            NULL
-        );
-
-        init.swapChain.ndt = SDL_GetPointerProperty(
-            props,
-            SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER,
-            NULL
-        );
+    else if (SDL_strcmp(driver, "wayland") == 0) {
+        init.swapChain.nwh = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, NULL);
+        init.swapChain.ndt = SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, NULL);
     }
 
     bgfx_init(&init);

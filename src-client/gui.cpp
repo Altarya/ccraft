@@ -26,9 +26,7 @@ static bgfx::ShaderHandle LoadShader(const char* path)
     file.seekg(0);
     file.read(data.data(), size);
 
-    return bgfx::createShader(
-        bgfx::copy(data.data(), static_cast<uint32_t>(data.size()))
-    );
+    return bgfx::createShader(bgfx::copy(data.data(), static_cast<uint32_t>(data.size())));
 }
 
 RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(bgfx::ViewId view, uint16_t width, uint16_t height, const char* vertexShader, const char* fragmentShader) : view_(view), width_(width), height_(height) {
@@ -49,7 +47,6 @@ RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(bgfx::ViewId view, uint16_t width, uint
         bgfx::UniformType::Sampler
     );
 
-    // White texture for untextured geometry.
     const uint32_t white = 0xFFFFFFFF;
 
     whiteTexture_ = bgfx::createTexture2D(
@@ -107,12 +104,7 @@ Rml::CompiledGeometryHandle RmlUi_Renderer_bgfx::CompileGeometry(Rml::Span<const
     if (vertices.empty() || indices.empty())
         return 0;
 
-    const auto* vertexMemory = bgfx::copy(
-        vertices.data(),
-        static_cast<uint32_t>(
-            vertices.size() * sizeof(Rml::Vertex)
-        )
-    );
+    const auto* vertexMemory = bgfx::copy(vertices.data(), static_cast<uint32_t>(vertices.size() * sizeof(Rml::Vertex)));
 
     std::vector<uint32_t> indexData;
     indexData.reserve(indices.size());
@@ -120,34 +112,16 @@ Rml::CompiledGeometryHandle RmlUi_Renderer_bgfx::CompileGeometry(Rml::Span<const
     for (int index : indices)
         indexData.push_back(static_cast<uint32_t>(index));
 
-    const auto* indexMemory = bgfx::copy(
-        indexData.data(),
-        static_cast<uint32_t>(
-            indexData.size() * sizeof(uint32_t)
-        )
-    );
+    const auto* indexMemory = bgfx::copy(indexData.data(), static_cast<uint32_t>(indexData.size() * sizeof(uint32_t)));
 
     Geometry geometry;
 
-    geometry.vertexBuffer = bgfx::createVertexBuffer(
-        vertexMemory,
-        vertexLayout_
-    );
+    geometry.vertexBuffer = bgfx::createVertexBuffer(vertexMemory, vertexLayout_);
+    geometry.indexBuffer = bgfx::createIndexBuffer(indexMemory, BGFX_BUFFER_INDEX32);
 
-    geometry.indexBuffer = bgfx::createIndexBuffer(
-        indexMemory,
-        BGFX_BUFFER_INDEX32
-    );
-
-    if (!bgfx::isValid(geometry.vertexBuffer) ||
-        !bgfx::isValid(geometry.indexBuffer))
-    {
-        if (bgfx::isValid(geometry.vertexBuffer))
-            bgfx::destroy(geometry.vertexBuffer);
-
-        if (bgfx::isValid(geometry.indexBuffer))
-            bgfx::destroy(geometry.indexBuffer);
-
+    if (!bgfx::isValid(geometry.vertexBuffer) || !bgfx::isValid(geometry.indexBuffer)) {
+        if (bgfx::isValid(geometry.vertexBuffer))bgfx::destroy(geometry.vertexBuffer);
+        if (bgfx::isValid(geometry.indexBuffer))bgfx::destroy(geometry.indexBuffer);
         return 0;
     }
 
@@ -172,12 +146,7 @@ void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
     // Apply translation.
     float model[16];
 
-    bx::mtxTranslate(
-        model,
-        translation.x,
-        translation.y,
-        0.0f
-    );
+    bx::mtxTranslate(model, translation.x, translation.y, 0.0f);
 
     bgfx::setTransform(model);
 
@@ -191,7 +160,6 @@ void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
 
     bgfx::setTexture(0, sampler_, tex);
 
-    // Rectangular clipping.
     if (scissorEnabled_)
     {
         bgfx::setScissor(
@@ -201,8 +169,7 @@ void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
             static_cast<uint16_t>(scissorRegion_.Height())
         );
     }
-    else
-    {
+    else {
         bgfx::setScissor(0, 0, width_, height_);
     }
 
@@ -235,9 +202,7 @@ Rml::TextureHandle RmlUi_Renderer_bgfx::GenerateTexture(Rml::Span<const Rml::byt
     if (dimensions.x <= 0 || dimensions.y <= 0)
         return 0;
 
-    const size_t size =
-        static_cast<size_t>(dimensions.x) *
-        static_cast<size_t>(dimensions.y) * 4;
+    const size_t size = static_cast<size_t>(dimensions.x) * static_cast<size_t>(dimensions.y) * 4;
 
     if (source.size() < size)
         return 0;
@@ -263,8 +228,7 @@ Rml::TextureHandle RmlUi_Renderer_bgfx::GenerateTexture(Rml::Span<const Rml::byt
 }
 
 Rml::TextureHandle RmlUi_Renderer_bgfx::LoadTexture(Rml::Vector2i& dimensions, const Rml::String& source) {
-    // External image loading not implemented yet.
-    // Font textures use GenerateTexture().
+    //TODO IMAGES
     return 0;
 }
 
@@ -288,7 +252,7 @@ void RmlUi_Renderer_bgfx::SetScissorRegion(Rml::Rectanglei region) {
 
 void* initRmlUi(void **_rendererptr, void *_window) {
     static RmlUi_Renderer_bgfx renderer(
-        1,                      // bgfx view ID
+        1,
         1280,
         720,
         "resources/shaders/gl/vs_rmlui.bin",
