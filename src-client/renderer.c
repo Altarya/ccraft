@@ -1,0 +1,356 @@
+#include "renderer.h"
+
+bgfx_vertex_layout_t vertexLayout = BGFX_INVALID_HANDLE;
+bgfx_program_handle_t basic_program = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t texture_sampler = BGFX_INVALID_HANDLE;
+
+static bgfx_shader_handle_t load_shader(const char *path) {
+    FILE *file = fopen(path, "rb");
+
+    if (!file) {
+        fprintf(stderr, "Could not open shader: %s\n", path);
+        return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
+    }
+
+    fseek(file, 0, SEEK_END);
+    long size = ftell(file);
+    rewind(file);
+
+    if (size <= 0) {
+        fclose(file);
+        return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
+    }
+
+    void *data = malloc((size_t)size);
+
+    if (!data) {
+        fclose(file);
+        return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
+    }
+
+    size_t bytes_read = fread(data, 1, (size_t)size, file);
+    fclose(file);
+
+    if (bytes_read != (size_t)size) {
+        free(data);
+        return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
+    }
+
+    const bgfx_memory_t *memory = bgfx_copy(data, (uint32_t)size);
+
+    free(data);
+
+    if (!memory)
+        return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
+
+    return bgfx_create_shader(memory);
+}
+
+void renderer_init() {
+
+    SDL_Log("Initialising 3D renderer...");
+
+    bgfx_shader_handle_t vertex_shader =
+    load_shader("resources/shaders/gl/vs_3d.bin");
+
+    if (vertex_shader.idx == (uint16_t)BGFX_INVALID_HANDLE)
+        return;
+
+    bgfx_shader_handle_t fragment_shader =
+        load_shader("resources/shaders/gl/fs_3d.bin");
+
+    if (fragment_shader.idx == (uint16_t)BGFX_INVALID_HANDLE) {
+        bgfx_destroy_shader(vertex_shader);
+        return;
+    }
+
+    basic_program = bgfx_create_program(
+        vertex_shader,
+        fragment_shader,
+        true
+    );
+
+    if (basic_program.idx == (uint16_t)BGFX_INVALID_HANDLE)
+        return;
+
+    texture_sampler = bgfx_create_uniform(
+        "s_texColor",
+        BGFX_UNIFORM_TYPE_SAMPLER,
+        1
+    );
+
+    if (texture_sampler.idx == (uint16_t)BGFX_INVALID_HANDLE)
+        return;
+
+    bgfx_vertex_layout_begin(
+    &vertexLayout,
+    bgfx_get_renderer_type()
+    );
+
+    bgfx_vertex_layout_add(
+        &vertexLayout,
+        BGFX_ATTRIB_POSITION,
+        3,
+        BGFX_ATTRIB_TYPE_FLOAT,
+        false,
+        false
+    );
+
+    bgfx_vertex_layout_add(
+        &vertexLayout,
+        BGFX_ATTRIB_NORMAL,
+        3,
+        BGFX_ATTRIB_TYPE_FLOAT,
+        false,
+        false
+    );
+
+    bgfx_vertex_layout_add(
+        &vertexLayout,
+        BGFX_ATTRIB_TEXCOORD0,
+        2,
+        BGFX_ATTRIB_TYPE_FLOAT,
+        false,
+        false
+    );
+
+    bgfx_vertex_layout_add(
+        &vertexLayout,
+        BGFX_ATTRIB_COLOR0,
+        4,
+        BGFX_ATTRIB_TYPE_FLOAT,
+        false,
+        false
+    );
+
+    bgfx_vertex_layout_end(&vertexLayout);
+}
+
+void transform_mesh(mat4 out, vec3 position, vec3 rotation, vec3 scale) {
+    glm_mat4_identity(out);
+
+    // Move the object.
+    glm_translate(out, position);
+
+    // Rotate around each axis (radians).
+    glm_rotate_x(out, rotation[0], out);
+    glm_rotate_y(out, rotation[1], out);
+    glm_rotate_z(out, rotation[2], out);
+
+    // Apply scale.
+    glm_scale(out, scale);
+}
+
+bool renderer_upload_mesh(GpuMesh* gpu, const Mesh* mesh) {
+    
+    if (!gpu || !mesh ||
+        !mesh->vertices || !mesh->indices ||
+        mesh->vertexCount == 0 || mesh->indexCount == 0)
+        return false;
+
+    memset(gpu, 0, sizeof(*gpu));
+
+    const bgfx_memory_t* vertex_memory = bgfx_copy(
+        mesh->vertices,
+        mesh->vertexCount * sizeof(Vertex3D)
+    );
+
+    gpu->vertexBuffer = bgfx_create_vertex_buffer(
+        vertex_memory,
+        &vertexLayout,
+        BGFX_BUFFER_NONE
+    );
+
+    const bgfx_memory_t* index_memory = bgfx_copy(
+        mesh->indices,
+        mesh->indexCount * sizeof(uint32_t)
+    );
+
+    gpu->indexBuffer = bgfx_create_index_buffer(
+        index_memory,
+        BGFX_BUFFER_INDEX32
+    );
+
+    if (gpu->vertexBuffer.idx == UINT16_MAX ||
+        gpu->indexBuffer.idx == UINT16_MAX)
+    {
+        renderer_destroy_mesh(gpu);
+        return false;
+    }
+
+    gpu->indexCount = mesh->indexCount;
+
+    return true;
+}
+
+void renderer_destroy_mesh(GpuMesh* gpu) {
+    if (!gpu)
+        return;
+
+    if (gpu->vertexBuffer.idx != UINT16_MAX)
+        bgfx_destroy_vertex_buffer(gpu->vertexBuffer);
+
+    if (gpu->indexBuffer.idx != UINT16_MAX)
+        bgfx_destroy_index_buffer(gpu->indexBuffer);
+
+    memset(gpu, 0, sizeof(*gpu));
+
+    gpu->vertexBuffer.idx = UINT16_MAX;
+    gpu->indexBuffer.idx = UINT16_MAX;
+}
+
+void renderer_draw_mesh(const GpuMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GpuTexture *texture) {
+    if (!mesh || !transform)
+        return;
+
+    if (mesh->vertexBuffer.idx == UINT16_MAX ||
+        mesh->indexBuffer.idx == UINT16_MAX)
+        return;
+
+    bgfx_set_transform(transform, 1);
+
+    bgfx_set_vertex_buffer(
+        0,
+        mesh->vertexBuffer,
+        0,
+        UINT32_MAX
+    );
+
+    bgfx_set_index_buffer(
+        mesh->indexBuffer,
+        0,
+        mesh->indexCount
+    );
+
+    bgfx_set_state(
+        BGFX_STATE_WRITE_RGB |
+        BGFX_STATE_WRITE_A |
+        BGFX_STATE_WRITE_Z |
+        BGFX_STATE_DEPTH_TEST_LESS |
+        BGFX_STATE_CULL_CCW,
+        0x000000ff
+    );
+
+    if (texture && texture->handle.idx != (uint16_t)BGFX_INVALID_HANDLE) {
+        bgfx_set_texture(
+            0,
+            texture_sampler,
+            texture->handle,
+            UINT32_MAX
+        );
+    }
+
+    bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
+}
+
+bool renderer_load_texture(GpuTexture *texture, const char *path)
+{
+    if (!texture || !path)
+        return false;
+
+    texture->handle.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    texture->width = 0;
+    texture->height = 0;
+
+    SDL_Surface *loaded = IMG_Load(path);
+
+    if (!loaded) {
+        fprintf(stderr, "IMG_Load failed: %s\n", SDL_GetError());
+        return false;
+    }
+
+    SDL_Surface *rgba = SDL_ConvertSurface(
+        loaded,
+        SDL_PIXELFORMAT_RGBA32
+    );
+
+    SDL_DestroySurface(loaded);
+
+    if (!rgba) {
+        fprintf(stderr, "SDL_ConvertSurface failed: %s\n", SDL_GetError());
+        return false;
+    }
+
+    if (rgba->w <= 0 || rgba->h <= 0 ||
+        rgba->w > UINT16_MAX || rgba->h > UINT16_MAX) {
+        SDL_DestroySurface(rgba);
+        return false;
+    }
+
+    size_t row_size = (size_t)rgba->w * 4;
+    size_t image_size = row_size * (size_t)rgba->h;
+
+    uint8_t *pixels = malloc(image_size);
+
+    if (!pixels) {
+        SDL_DestroySurface(rgba);
+        return false;
+    }
+
+    if (SDL_MUSTLOCK(rgba) && !SDL_LockSurface(rgba)) {
+        free(pixels);
+        SDL_DestroySurface(rgba);
+        return false;
+    }
+
+    // Copy row-by-row because SDL surfaces can have padded rows.
+    for (int y = 0; y < rgba->h; ++y) {
+        memcpy(
+            pixels + (size_t)y * row_size,
+            (const uint8_t *)rgba->pixels + (size_t)y * rgba->pitch,
+            row_size
+        );
+    }
+
+    if (SDL_MUSTLOCK(rgba))
+        SDL_UnlockSurface(rgba);
+
+    const bgfx_memory_t *memory = bgfx_copy(
+        pixels,
+        (uint32_t)image_size
+    );
+
+    free(pixels);
+
+    if (!memory) {
+        SDL_DestroySurface(rgba);
+        return false;
+    }
+
+    texture->handle = bgfx_create_texture_2d(
+        (uint16_t)rgba->w,
+        (uint16_t)rgba->h,
+        false,
+        1,
+        BGFX_TEXTURE_FORMAT_RGBA8,
+        BGFX_TEXTURE_NONE,
+        memory,
+        0
+    );
+
+    texture->width = (uint16_t)rgba->w;
+    texture->height = (uint16_t)rgba->h;
+
+    SDL_DestroySurface(rgba);
+
+    if (texture->handle.idx == (uint16_t)BGFX_INVALID_HANDLE) {
+        texture->width = 0;
+        texture->height = 0;
+        return false;
+    }
+
+    return true;
+}
+
+void renderer_destroy_texture(GpuTexture *texture) {
+    if (!texture)
+        return;
+
+    if (texture->handle.idx != (uint16_t)BGFX_INVALID_HANDLE) {
+        bgfx_destroy_texture(texture->handle);
+        texture->handle.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    }
+
+    texture->width = 0;
+    texture->height = 0;
+}

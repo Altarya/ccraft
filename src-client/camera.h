@@ -1,3 +1,4 @@
 #include "commonHeaders.h"
 
-void setupSetupOrthographicView(mat4 _view, mat4 _projection);
+void setupOrthographicView(mat4 _view, mat4 _projection);
+void setupPerspectiveView(mat4 _view, mat4 _projection, int _width, int _height);
