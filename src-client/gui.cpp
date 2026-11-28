@@ -7,7 +7,9 @@
 #include <cstdint>
 #include <cstring>
 
-Rml::Context* context;
+Rml::Context* context = nullptr;
+static RmlUi_Renderer_bgfx* renderer = nullptr;
+static SystemInterface_SDL* sdlInterface = nullptr;
 
 static bgfx::ShaderHandle LoadShader(const char* path)
 {
@@ -355,7 +357,7 @@ void RmlUi_Renderer_bgfx::SetScissorRegion(Rml::Rectanglei region) {
 }
 
 void* initRmlUi(void **_rendererptr, void *_window) {
-    static RmlUi_Renderer_bgfx renderer(
+    renderer = new RmlUi_Renderer_bgfx(
         1,
         1280,
         720,
@@ -363,15 +365,14 @@ void* initRmlUi(void **_rendererptr, void *_window) {
         "resources/shaders/gl/fs_rmlui.bin"
     );
 
-    *_rendererptr = &renderer;
+    *_rendererptr = renderer;
 
-    static SystemInterface_SDL SDLint((SDL_Window*)_window);
-    Rml::SetSystemInterface(&SDLint);
+    sdlInterface = new SystemInterface_SDL((SDL_Window*)_window);
+    Rml::SetSystemInterface(sdlInterface);
 
-    Rml::SetRenderInterface((RmlUi_Renderer_bgfx *)*_rendererptr);
+    Rml::SetRenderInterface(renderer);
 
-    if (!Rml::Initialise())
-    {
+    if (!Rml::Initialise()) {
         SDL_Log("Failed to initialize RmlUi!");
         return NULL;
     }
@@ -388,8 +389,8 @@ void* initRmlUi(void **_rendererptr, void *_window) {
     if (document)
         document->Show();
 
-    SDL_assert(Rml::GetRenderInterface() == *_rendererptr);
-    SDL_assert(Rml::GetSystemInterface() == &SDLint);
+    SDL_assert(Rml::GetRenderInterface() == renderer);
+    SDL_assert(Rml::GetSystemInterface() == sdlInterface);
 
     return context;
 }
@@ -402,6 +403,14 @@ void updateRmlUi(void *_context) {
 
 void shutdownRml() {
     Rml::Shutdown();
+
+    context = nullptr;
+
+    delete renderer;
+    renderer = nullptr;
+
+    delete sdlInterface;
+    sdlInterface = nullptr;
 }
 
 void updateRmlUiInput(void *_context, SDL_Event _event) {

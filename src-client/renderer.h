@@ -28,3 +28,4 @@ void renderer_destroy_mesh(GpuMesh* gpu);
 void renderer_draw_mesh(const GpuMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GpuTexture *texture);
 bool renderer_load_texture(GpuTexture *texture, const char *path);
 void renderer_destroy_texture(GpuTexture *texture);
+void renderer_shutdown();

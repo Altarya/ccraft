@@ -136,10 +136,18 @@ int main(int32_t _argc, char** _argv) {
 
             bgfx_frame(false);
         }
+        
         shutdownRml();
+
+        renderer_destroy_mesh(&cubeGPU);
+        renderer_destroy_mesh(&sphereGPU);
+        renderer_destroy_mesh(&planeGPU);
+        renderer_destroy_texture(&cube_texture);
+
+        renderer_shutdown();
         bgfx_shutdown();
         SDL_DestroyWindow(gamewindow);
         SDL_Quit();
-        exit(0);
+        return 0;
     }
 }

@@ -411,3 +411,32 @@ void renderer_destroy_texture(GpuTexture *texture) {
     texture->width = 0;
     texture->height = 0;
 }
+
+void renderer_shutdown() {
+    SDL_Log("Shutting down 3D renderer...");
+
+    // Shader program (also destroys shaders created with destroyShaders=true)
+    if (basic_program.idx != (uint16_t)BGFX_INVALID_HANDLE)
+    {
+        bgfx_destroy_program(basic_program);
+        basic_program.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    }
+
+    // Sampler uniform
+    if (texture_sampler.idx != (uint16_t)BGFX_INVALID_HANDLE)
+    {
+        bgfx_destroy_uniform(texture_sampler);
+        texture_sampler.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    }
+
+    // Default white texture
+    if (default_white_texture.handle.idx != (uint16_t)BGFX_INVALID_HANDLE)
+    {
+        bgfx_destroy_texture(default_white_texture.handle);
+        default_white_texture.handle.idx = (uint16_t)BGFX_INVALID_HANDLE;
+        default_white_texture.width = 0;
+        default_white_texture.height = 0;
+    }
+
+    SDL_Log("3D renderer shut down.");
+}
