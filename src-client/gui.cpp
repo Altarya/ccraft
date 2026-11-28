@@ -1,6 +1,5 @@
 #include "gui.h"
 #include "RmlUi_Platform_SDL.hpp"
-#include "SDL3/SDL_log.h"
 
 #include <unordered_map>
 #include <fstream>
@@ -279,8 +278,7 @@ void* initRmlUi(void **_rendererptr, void *_window) {
 
     Rml::LoadFontFace("resources/fonts/Roboto-Regular.ttf");
 
-    Rml::ElementDocument* document =
-        context->LoadDocument("resources/gui/main_menu.html");
+    Rml::ElementDocument* document = context->LoadDocument("resources/gui/main_menu.rml");
 
     if (document)
         document->Show();

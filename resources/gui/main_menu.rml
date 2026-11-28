@@ -1,0 +1,17 @@
+<rml>
+    <head>
+        <link type="text/rcss" href="./html_style.rcss" />
+        <link type="text/rcss" href="./menu.rcss" />
+        <title>ccraft main menu</title>
+    </head>
+    <body>
+        <div>
+            <h1>Ccraft</h1>
+        </div>
+        <div class="buttons">
+            <button>New Game</button>
+            <button>Options</button>
+            <button>Quit</button>
+        </div>
+    </body>
+</rml>
