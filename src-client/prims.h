@@ -19,4 +19,6 @@ typedef struct
 } Mesh;
 
 Mesh primitiveCube(float size, vec4 rgba);
+Mesh primitiveSphere(float radius, uint32_t segments, uint32_t rings, vec4 rgba);
+Mesh primitivePlane(float width, float depth, vec4 rgba);
 void primitiveDestroy(Mesh* mesh);

@@ -60,17 +60,36 @@ int main(int32_t _argc, char** _argv) {
 
         renderer_init();
 
-        /* Test Cube*/
+        /* Test Meshes */
         vec4 grey = {0.5f, 0.5f, 0.5f, 1.0f};
+        vec4 white = {1.0f, 1.0f, 1.0f, 1.0f};
+        vec4 red   = {1.0f, 0.0f, 0.0f, 1.0f};
+        vec4 green = {0.0f, 1.0f, 0.0f, 1.0f};
+
         Mesh cubeCPU = primitiveCube(2.0f, grey);
+
+        // Sphere: radius 1, 32 segments, 16 rings
+        Mesh sphereCPU = primitiveSphere(1.0f, 32, 16, red);
+
+        // Plane: 10x10 units
+        Mesh planeCPU = primitivePlane(10.0f, 10.0f, green);
+
         GpuMesh cubeGPU = {0};
+        GpuMesh sphereGPU = {0};
+        GpuMesh planeGPU = {0};
         renderer_upload_mesh(&cubeGPU, &cubeCPU);
+        renderer_upload_mesh(&sphereGPU, &sphereCPU);
+        renderer_upload_mesh(&planeGPU, &planeCPU);
         primitiveDestroy(&cubeCPU);
 
         vec3 cube_position = { 0.0f, 0.0f, 0.0f };
+        vec3 plane_position = { 0.0f, -1.0f, 0.0f };
+        vec3 sphere_position = { 0.0f, 2.0f, 0.0f };
         vec3 cube_rotation = { 0.0f, 0.0f, 0.0f };
         vec3 cube_scale    = { 1.0f, 1.0f, 1.0f };
         mat4 cube_transform;
+        mat4 sphere_transform;
+        mat4 plane_transform;
 
         GpuTexture cube_texture = {0};
         renderer_load_texture(&cube_texture, "./resources/textures/test.png");
@@ -96,23 +115,18 @@ int main(int32_t _argc, char** _argv) {
             bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
             bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-            transform_mesh(cube_transform,
-            cube_position,
-            cube_rotation,
-            cube_scale);
+            transform_mesh(cube_transform, cube_position, cube_rotation, cube_scale);
+            transform_mesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
+            transform_mesh(plane_transform, plane_position, cube_rotation, cube_scale);
 
             bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
             bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
 
             bgfx_set_view_transform(0, perspectiveView, perspectiveProjection);
 
-            renderer_draw_mesh(
-                &cubeGPU,
-                basic_program,
-                0,
-                cube_transform,
-                &cube_texture
-            );
+            renderer_draw_mesh(&cubeGPU, basic_program, 0, cube_transform, &cube_texture);
+            renderer_draw_mesh(&sphereGPU, basic_program, 0, sphere_transform, NULL);
+            renderer_draw_mesh(&planeGPU, basic_program, 0, plane_transform, NULL);
 
             bgfx_touch(1);
 

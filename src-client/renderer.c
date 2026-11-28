@@ -4,6 +4,54 @@ bgfx_vertex_layout_t vertexLayout = BGFX_INVALID_HANDLE;
 bgfx_program_handle_t basic_program = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t texture_sampler = BGFX_INVALID_HANDLE;
 
+static GpuTexture default_white_texture = {
+    .handle = BGFX_INVALID_HANDLE,
+    .width = 0,
+    .height = 0
+};
+
+static bool create_default_texture()
+{
+    const uint8_t white_pixel[] = {
+        255, 255, 255, 255
+    };
+
+    const bgfx_memory_t *memory = bgfx_copy(
+        white_pixel,
+        sizeof(white_pixel)
+    );
+
+    if (!memory)
+    {
+        SDL_Log("Failed to allocate default texture memory.");
+        return false;
+    }
+
+    default_white_texture.handle = bgfx_create_texture_2d(
+        1,
+        1,
+        false,
+        1,
+        BGFX_TEXTURE_FORMAT_RGBA8,
+        BGFX_TEXTURE_NONE,
+        memory,
+        0
+    );
+
+    if (default_white_texture.handle.idx == (uint16_t)BGFX_INVALID_HANDLE)
+    {
+        SDL_Log("Failed to create default white texture.");
+        return false;
+    }
+
+    default_white_texture.width = 1;
+    default_white_texture.height = 1;
+
+    SDL_Log("Created default white texture.");
+
+    return true;
+}
+
 static bgfx_shader_handle_t load_shader(const char *path) {
     FILE *file = fopen(path, "rb");
 
@@ -124,6 +172,8 @@ void renderer_init() {
     );
 
     bgfx_vertex_layout_end(&vertexLayout);
+
+    create_default_texture();
 }
 
 void transform_mesh(mat4 out, vec3 position, vec3 rotation, vec3 scale) {
@@ -236,6 +286,13 @@ void renderer_draw_mesh(const GpuMesh* mesh, bgfx_program_handle_t program, bgfx
             0,
             texture_sampler,
             texture->handle,
+            UINT32_MAX
+        );
+    } else {
+        bgfx_set_texture(
+            0,
+            texture_sampler,
+            default_white_texture.handle,
             UINT32_MAX
         );
     }
