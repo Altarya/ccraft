@@ -333,8 +333,8 @@ void* initRmlUi(void **_rendererptr, void *_window) {
         1,                      // bgfx view ID
         1280,
         720,
-        "resources/shaders/vulkan/vs_rmlui.bin",
-        "resources/shaders/vulkan/fs_rmlui.bin"
+        "resources/shaders/gl/vs_rmlui.bin",
+        "resources/shaders/gl/fs_rmlui.bin"
     );
 
     *_rendererptr = &renderer;

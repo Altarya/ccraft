@@ -32,6 +32,7 @@ bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height) {
 	init.swapChain.height = _height;
 
 	init.platformData.type = (bgfx_native_window_handle_type_t)BGFX_RENDERER_TYPE_COUNT;
+    init.type = BGFX_RENDERER_TYPE_OPENGL;
 
     const char* driver = SDL_GetCurrentVideoDriver();
 

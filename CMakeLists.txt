@@ -1,5 +1,5 @@
 #Initial setup
-cmake_minimum_required(VERSION 3.30)
+cmake_minimum_required(VERSION 3.31.6)
 
 project(ccraft VERSION 0.0.1 LANGUAGES C CXX)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
@@ -116,5 +116,14 @@ set(RMLUI_BACKEND "native" CACHE STRING "" FORCE)
 set(RMLUI_FONT_ENGINE_ENABLED ON CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/deps/RmlUi)
 include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Include)
-#include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Backends)
 target_link_libraries(ccraft PRIVATE rmlui)
+
+#CGLM
+set(CGLM_USE_C99 OFF CACHE BOOL "" FORCE)
+set(CGLM_STATIC ON CACHE BOOL "" FORCE)
+add_subdirectory(deps/cglm/)
+target_link_libraries(ccraft PRIVATE cglm)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/cglm/include)
+
+#RenderDoc
+target_link_libraries(ccraft PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/libs/librenderdoc.so")

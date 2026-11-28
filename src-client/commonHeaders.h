@@ -9,5 +9,7 @@
 
 #include <bgfx/c99/bgfx.h>
 
+#include <cglm/cglm.h>
+
 #define TRUE true
 #define FALSE false

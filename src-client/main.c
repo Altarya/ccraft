@@ -1,6 +1,7 @@
 #include "window.h"
 #include "debug.h"
 #include "gui.h"
+#include "camera.h"
 
 void *RmlRender;
 
@@ -18,6 +19,10 @@ int main(int32_t _argc, char** _argv) {
         RmlRender = NULL;
 
         void* RmlContext = initRmlUi(&RmlRender, gamewindow);
+
+        mat4 rml_view;
+        mat4 rml_projection;
+        setupSetupOrthographicView(rml_view, rml_projection);
 
         SDL_Event event;
         bool running = TRUE;
@@ -43,10 +48,6 @@ int main(int32_t _argc, char** _argv) {
                 }
             }
 
-            // Set view 0 default viewport.
-            bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-            bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-
             bgfx_set_view_clear(0
             , BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH
             , 0x000000ff
@@ -60,6 +61,9 @@ int main(int32_t _argc, char** _argv) {
             , 0
             );
 
+            // Set view 0 default viewport.
+            bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+            bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
             bgfx_set_state(BGFX_STATE_WRITE_RGB |
                 BGFX_STATE_WRITE_A |
                 BGFX_STATE_BLEND_FUNC(
@@ -67,6 +71,15 @@ int main(int32_t _argc, char** _argv) {
                     BGFX_STATE_BLEND_INV_SRC_ALPHA
                 ), 0x000000ff);
             bgfx_set_view_mode(1, BGFX_VIEW_MODE_SEQUENTIAL);
+            bgfx_set_view_frame_buffer(1, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE);
+            bgfx_set_view_scissor(1, 0, 0, 0, 0);
+
+            bgfx_set_view_transform(
+                1,
+                (const float*)rml_view,
+                (const float*)rml_projection
+            );
+
             bgfx_touch(1);
 
             // This dummy draw call is here to make sure that view 0 is cleared

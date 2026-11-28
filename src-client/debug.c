@@ -4,7 +4,7 @@ void debugSetup() {
     #ifdef NDEBUG /* For what doesn't run during a debug session */
             
     #else /* For what runs during a debug session */
-        uint32_t debug  = BGFX_DEBUG_TEXT;
+        uint32_t debug  = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER;
         bgfx_set_debug(debug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
     #endif
 }

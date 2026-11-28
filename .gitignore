@@ -5,3 +5,4 @@ resources/shaders/gl
 resources/shaders/vulkan
 resources/shaders/bgfx_shader.sh
 resources/shaders/shaderlib.sh
+temp
