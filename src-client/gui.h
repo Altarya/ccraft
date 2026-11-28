@@ -8,7 +8,6 @@ extern "C" {
     #include <RmlUi/Debugger.h>
     #include <RmlUi/Core/RenderInterface.h>
     #define RMLUI_SDL_VERSION_MAJOR 3
-    #include <RmlUi_Platform_SDL.hpp>
     #include <RmlUi/Core/Context.h>
     #include <RmlUi/Core/ElementDocument.h>
     #include <bgfx/bgfx.h>
@@ -99,6 +98,7 @@ extern "C" {
 void* initRmlUi(void **_rendererptr, void *_window);
 void updateRmlUi(void *_context);
 void shutdownRml();
+void updateRmlUiInput(void *_context, SDL_Event _event);
 #ifdef __cplusplus
 }
 #endif

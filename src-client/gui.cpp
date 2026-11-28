@@ -1,4 +1,6 @@
 #include "gui.h"
+#include "RmlUi_Platform_SDL.hpp"
+#include "SDL3/SDL_log.h"
 
 #include <unordered_map>
 #include <fstream>
@@ -7,7 +9,6 @@
 
 Rml::Context* context;
 
-// Load a precompiled bgfx shader.
 static bgfx::ShaderHandle LoadShader(const char* path)
 {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
@@ -30,16 +31,7 @@ static bgfx::ShaderHandle LoadShader(const char* path)
     );
 }
 
-RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(
-    bgfx::ViewId view,
-    uint16_t width,
-    uint16_t height,
-    const char* vertexShader,
-    const char* fragmentShader
-)
-    : view_(view), width_(width), height_(height)
-{
-    // Vertex layout matching Rml::Vertex.
+RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(bgfx::ViewId view, uint16_t width, uint16_t height, const char* vertexShader, const char* fragmentShader) : view_(view), width_(width), height_(height) {
     vertexLayout_
         .begin()
         .add(bgfx::Attrib::Position, 2, bgfx::AttribType::Float)
@@ -47,13 +39,11 @@ RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .end();
 
-    // Create shader program.
     auto vs = LoadShader(vertexShader);
     auto fs = LoadShader(fragmentShader);
 
     program_ = bgfx::createProgram(vs, fs, true);
 
-    // Texture sampler.
     sampler_ = bgfx::createUniform(
         "s_tex",
         bgfx::UniformType::Sampler
@@ -74,8 +64,7 @@ RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(
     Resize(width, height);
 }
 
-RmlUi_Renderer_bgfx::~RmlUi_Renderer_bgfx()
-{
+RmlUi_Renderer_bgfx::~RmlUi_Renderer_bgfx() {
     for (auto& [id, geometry] : geometries_)
     {
         bgfx::destroy(geometry.vertexBuffer);
@@ -90,8 +79,7 @@ RmlUi_Renderer_bgfx::~RmlUi_Renderer_bgfx()
     bgfx::destroy(program_);
 }
 
-void RmlUi_Renderer_bgfx::Resize(uint16_t width, uint16_t height)
-{
+void RmlUi_Renderer_bgfx::Resize(uint16_t width, uint16_t height) {
     width_ = width;
     height_ = height;
 
@@ -115,13 +103,7 @@ void RmlUi_Renderer_bgfx::Resize(uint16_t width, uint16_t height)
     bgfx::setViewTransform(view_, nullptr, projection);
 }
 
-Rml::CompiledGeometryHandle
-RmlUi_Renderer_bgfx::CompileGeometry(
-    Rml::Span<const Rml::Vertex> vertices,
-    Rml::Span<const int> indices
-)
-{
-    SDL_Log("RmlUi: CompileGeometry");
+Rml::CompiledGeometryHandle RmlUi_Renderer_bgfx::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) {
     if (vertices.empty() || indices.empty())
         return 0;
 
@@ -176,12 +158,7 @@ RmlUi_Renderer_bgfx::CompileGeometry(
     return handle;
 }
 
-void RmlUi_Renderer_bgfx::RenderGeometry(
-    Rml::CompiledGeometryHandle handle,
-    Rml::Vector2f translation,
-    Rml::TextureHandle texture
-)
-{
+void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture) {
     auto it = geometries_.find(handle);
 
     if (it == geometries_.end())
@@ -242,10 +219,7 @@ void RmlUi_Renderer_bgfx::RenderGeometry(
     bgfx::submit(view_, program_, 0, BGFX_DISCARD_ALL);
 }
 
-void RmlUi_Renderer_bgfx::ReleaseGeometry(
-    Rml::CompiledGeometryHandle handle
-)
-{
+void RmlUi_Renderer_bgfx::ReleaseGeometry(Rml::CompiledGeometryHandle handle) {
     auto it = geometries_.find(handle);
 
     if (it == geometries_.end())
@@ -257,12 +231,7 @@ void RmlUi_Renderer_bgfx::ReleaseGeometry(
     geometries_.erase(it);
 }
 
-Rml::TextureHandle RmlUi_Renderer_bgfx::GenerateTexture(
-    Rml::Span<const Rml::byte> source,
-    Rml::Vector2i dimensions
-)
-{
-    SDL_Log("RmlUi: GenerateTexture");
+Rml::TextureHandle RmlUi_Renderer_bgfx::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions) {
     if (dimensions.x <= 0 || dimensions.y <= 0)
         return 0;
 
@@ -293,20 +262,13 @@ Rml::TextureHandle RmlUi_Renderer_bgfx::GenerateTexture(
     return handle;
 }
 
-Rml::TextureHandle RmlUi_Renderer_bgfx::LoadTexture(
-    Rml::Vector2i& dimensions,
-    const Rml::String& source
-)
-{
+Rml::TextureHandle RmlUi_Renderer_bgfx::LoadTexture(Rml::Vector2i& dimensions, const Rml::String& source) {
     // External image loading not implemented yet.
     // Font textures use GenerateTexture().
     return 0;
 }
 
-void RmlUi_Renderer_bgfx::ReleaseTexture(
-    Rml::TextureHandle handle
-)
-{
+void RmlUi_Renderer_bgfx::ReleaseTexture(Rml::TextureHandle handle) {
     auto it = textures_.find(handle);
 
     if (it == textures_.end())
@@ -316,15 +278,11 @@ void RmlUi_Renderer_bgfx::ReleaseTexture(
     textures_.erase(it);
 }
 
-void RmlUi_Renderer_bgfx::EnableScissorRegion(bool enable)
-{
+void RmlUi_Renderer_bgfx::EnableScissorRegion(bool enable) {
     scissorEnabled_ = enable;
 }
 
-void RmlUi_Renderer_bgfx::SetScissorRegion(
-    Rml::Rectanglei region
-)
-{
+void RmlUi_Renderer_bgfx::SetScissorRegion(Rml::Rectanglei region) {
     scissorRegion_ = region;
 }
 
@@ -339,7 +297,7 @@ void* initRmlUi(void **_rendererptr, void *_window) {
 
     *_rendererptr = &renderer;
 
-    SystemInterface_SDL SDLint((SDL_Window*)_window);
+    static SystemInterface_SDL SDLint((SDL_Window*)_window);
     Rml::SetSystemInterface(&SDLint);
 
     Rml::SetRenderInterface((RmlUi_Renderer_bgfx *)*_rendererptr);
@@ -364,6 +322,7 @@ void* initRmlUi(void **_rendererptr, void *_window) {
         document->Show();
 
     SDL_assert(Rml::GetRenderInterface() == *_rendererptr);
+    SDL_assert(Rml::GetSystemInterface() == &SDLint);
 
     return context;
 }
@@ -376,4 +335,57 @@ void updateRmlUi(void *_context) {
 
 void shutdownRml() {
     Rml::Shutdown();
+}
+
+void updateRmlUiInput(void *_context, SDL_Event _event) {
+    Rml::Context* update_context = (Rml::Context*)_context;
+    if (!update_context)
+        return;
+
+    bool result = true;
+
+    switch (_event.type)
+    {
+        case SDL_EVENT_MOUSE_MOTION: {
+            result = update_context->ProcessMouseMove(_event.motion.x, _event.motion.y, SDL_GetModState());
+            break;
+        }
+
+        case SDL_EVENT_MOUSE_BUTTON_DOWN: {
+            result = update_context->ProcessMouseButtonDown(RmlSDL::ConvertMouseButton(_event.button.button), RmlSDL::GetKeyModifierState());
+            break;
+        }
+
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            result = update_context->ProcessMouseButtonUp(RmlSDL::ConvertMouseButton(_event.button.button), RmlSDL::GetKeyModifierState());
+            break;
+        }
+
+        case SDL_EVENT_MOUSE_WHEEL: {
+            result = update_context->ProcessMouseWheel(_event.wheel.y, RmlSDL::GetKeyModifierState());
+            break;
+        }
+
+        case SDL_EVENT_KEY_DOWN: {
+            result = update_context->ProcessKeyDown(RmlSDL::ConvertKey(_event.key.key), RmlSDL::GetKeyModifierState());
+            if (_event.key.key == SDLK_RETURN || _event.key.key == SDLK_KP_ENTER)
+                result &= update_context->ProcessTextInput('\n');
+            break;
+        }
+
+        case SDL_EVENT_KEY_UP: {
+            result = update_context->ProcessKeyUp(RmlSDL::ConvertKey(_event.key.key), RmlSDL::GetKeyModifierState());
+            break;
+        }
+
+        case SDL_EVENT_TEXT_INPUT: {
+            result = update_context->ProcessTextInput(Rml::String(_event.text.text));
+            break;
+        }
+
+        case SDL_EVENT_WINDOW_MOUSE_LEAVE: {
+            update_context->ProcessMouseLeave();
+            break;
+        }
+    }
 }

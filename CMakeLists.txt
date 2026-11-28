@@ -94,12 +94,12 @@ add_custom_command(TARGET ccraft POST_BUILD
 	COMMENT "Compiling RmlUi VERTEX Vulkan"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fd_rmlui.sc -o ./gl/fd_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_rmlui.sc -o ./gl/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fd_rmlui.sc -o ./vulkan/fd_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_rmlui.sc -o ./vulkan/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
 )
