@@ -13,3 +13,9 @@
 [submodule "deps/RmlUi"]
 	path = deps/RmlUi
 	url = https://github.com/mikke89/RmlUi
+[submodule "deps/cglm"]
+	path = deps/cglm
+	url = https://github.com/recp/cglm.git
+[submodule "deps/renderdoc"]
+	path = deps/renderdoc
+	url = https://github.com/baldurk/renderdoc.git
