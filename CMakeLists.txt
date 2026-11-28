@@ -39,6 +39,13 @@ target_compile_definitions(ccraft PRIVATE
     RMLUI_SDL_VERSION_MAJOR=3
 )
 
+#SDL Image
+set(SDLIMAGE_JXL ON CACHE BOOL "" FORCE)
+set(SDLIMAGE_JXL_SHARED OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_SOURCE_DIR}/deps/SDL_image)
+include_directories(${CMAKE_SOURCE_DIR}/deps/SDL_image/include)
+target_link_libraries(ccraft PRIVATE SDL3_image::SDL3_image)
+
 #Standard C++ library
 target_link_libraries(ccraft PRIVATE stdc++)
 
