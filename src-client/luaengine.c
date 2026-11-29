@@ -42,10 +42,10 @@ void startLuaEngine() {
     SDL_Log("Starting Lua...");
     LuaVM.Lua = luaL_newstate();
     if (!LuaVM.Lua) {
-        SDL_Log("FATAL: Lua failed to start!");
+        SDL_Log("Lua failed to start!");
         exit(-1);
     } else {
-        SDL_Log("Lua started successfullly");
+        SDL_Log("Lua started successfully");
     }
     luaL_openlibs(LuaVM.Lua);
     SDL_Log("Running lua dependencies...");
@@ -53,5 +53,4 @@ void startLuaEngine() {
     doFileLua("resources/scripts/compat53/file_mt.lua");
     SDL_Log("Running main.lua...");
     doFileLua("resources/scripts/main.lua");
-    //oFileLua("resources/scripts/test.lua");
 }
