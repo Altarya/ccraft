@@ -356,7 +356,7 @@ void RmlUi_Renderer_bgfx::SetScissorRegion(Rml::Rectanglei region) {
     scissorRegion_ = region;
 }
 
-void* initRmlUi(void **_rendererptr, void *_window) {
+void* initRmlUi(void **_rendererptr, void *_window, lua_State *_L) {
     renderer = new RmlUi_Renderer_bgfx(
         1,
         1280,
@@ -383,6 +383,7 @@ void* initRmlUi(void **_rendererptr, void *_window) {
     );
 
     Rml::LoadFontFace("resources/fonts/Roboto-Regular.ttf");
+    Rml::Lua::Initialise(_L);
 
     Rml::ElementDocument* document = context->LoadDocument("resources/gui/main_menu.rml");
 

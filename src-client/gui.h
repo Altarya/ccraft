@@ -2,11 +2,13 @@
 extern "C" {
 #endif
     #include "window.h"
+    #include "luaengine.h"
 #ifdef __cplusplus
 }
     #include <RmlUi/Core/Core.h>
     #include <RmlUi/Debugger.h>
     #include <RmlUi/Core/RenderInterface.h>
+    #include <RmlUi/Lua.h>
     #define RMLUI_SDL_VERSION_MAJOR 3
     #include <RmlUi/Core/Context.h>
     #include <RmlUi/Core/ElementDocument.h>
@@ -95,7 +97,7 @@ private:
 };
 extern "C" {
 #endif
-void* initRmlUi(void **_rendererptr, void *_window);
+void* initRmlUi(void **_rendererptr, void *_window, lua_State *_L);
 void updateRmlUi(void *_context);
 void shutdownRml();
 void updateRmlUiInput(void *_context, SDL_Event _event);

@@ -2,6 +2,7 @@
     <head>
         <link type="text/rcss" href="./html_style.rcss" />
         <link type="text/rcss" href="./menu.rcss" />
+        <script src="../scripts/test.lua"></script>
         <title>ccraft main menu</title>
     </head>
     <body>
@@ -10,7 +11,7 @@
         </div>
         <img src="../textures/test.png" />
         <div class="buttons">
-            <button>New Game</button>
+            <button onclick="print('Stub')">New Game</button>
             <button>Options</button>
             <button>Quit</button>
         </div>

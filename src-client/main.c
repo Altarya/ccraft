@@ -21,7 +21,7 @@ int main(int32_t _argc, char** _argv) {
 
         RmlRender = NULL;
 
-        void* RmlContext = initRmlUi(&RmlRender, gamewindow);
+        void* RmlContext = initRmlUi(&RmlRender, gamewindow, LuaVM.Lua);
 
         mat4 rml_view;
         mat4 rml_projection;
@@ -139,8 +139,6 @@ int main(int32_t _argc, char** _argv) {
 
             bgfx_frame(false);
         }
-        
-        lua_close(LuaVM.Lua);
 
         shutdownRml();
 
