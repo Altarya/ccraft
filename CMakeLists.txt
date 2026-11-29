@@ -25,6 +25,9 @@ set_target_properties(ccraft PROPERTIES
 	RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/game/"
 )
 
+add_definitions("-fdeclspec")
+target_link_options(ccraft PRIVATE -Wl,--export-dynamic)
+
 #Enforce C 23
 set_property(TARGET ccraft PROPERTY C_STANDARD 23)
 set_property(TARGET ccraft PROPERTY C_STANDARD_REQUIRED ON)
@@ -139,9 +142,33 @@ add_custom_command(TARGET ccraft POST_BUILD
     ${CMAKE_SOURCE_DIR}/build/game/resources
 ) 
 
+#LuaJIT
+set(LUAJIT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/LuaJIT/src")
+include_directories("${LUAJIT_DIR}")
+add_custom_command(
+	COMMAND make
+	WORKING_DIRECTORY ${LUAJIT_DIR}
+	COMMENT "Building LuaJIT"
+	OUTPUT ${LUAJIT_DIR}/libluajit.a
+	USES_TERMINAL
+)
+add_custom_target( luajit DEPENDS ${LUAJIT_DIR}/libluajit.a)
+add_dependencies(ccraft luajit)
+
+file(GLOB LUAJITLibs ${CMAKE_CURRENT_SOURCE_DIR}/deps/LuaJIT/src/*.a)
+
+foreach(LUAJITLib ${LUAJITLibs})
+	add_custom_command(TARGET ccraft PRE_LINK
+					COMMAND ${CMAKE_COMMAND} -E
+						copy ${LUAJITLib} ${CMAKE_SOURCE_DIR}/build)
+endforeach()
+
+target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libluajit.a")
+
 #RmlUi
 set(RMLUI_BACKEND "native" CACHE STRING "" FORCE)
 set(RMLUI_FONT_ENGINE_ENABLED ON CACHE BOOL "" FORCE)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/deps/RmlUi)
 include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Include)
 target_link_libraries(ccraft PRIVATE rmlui)

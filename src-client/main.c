@@ -3,18 +3,21 @@
 #include "gui.h"
 #include "camera.h"
 #include "renderer.h"
+#include "luaengine.h"
 
 void *RmlRender;
 
 int main(int32_t _argc, char** _argv) {
     if (!SDLInit(&gamewindow, &sdl_init, "ccraft", 1280, 720, 0)) {
-        SDL_Log("Main SDL window Initialised");
+        testPrint("Main SDL window Initialised");
     }
 
     if (sdl_init) {
         setup_bgfx(gamewindow, 1280, 720);
         
         debugSetup();
+
+        startLuaEngine();
 
         RmlRender = NULL;
 
@@ -137,6 +140,8 @@ int main(int32_t _argc, char** _argv) {
             bgfx_frame(false);
         }
         
+        lua_close(LuaVM.Lua);
+
         shutdownRml();
 
         renderer_destroy_mesh(&cubeGPU);

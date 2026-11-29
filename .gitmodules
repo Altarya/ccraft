@@ -22,3 +22,6 @@
 [submodule "deps/SDL_image"]
 	path = deps/SDL_image
 	url = https://github.com/libsdl-org/SDL_image.git
+[submodule "deps/LuaJIT"]
+	path = deps/LuaJIT
+	url = https://github.com/LuaJIT/LuaJIT.git
