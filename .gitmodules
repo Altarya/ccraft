@@ -25,3 +25,6 @@
 [submodule "deps/LuaJIT"]
 	path = deps/LuaJIT
 	url = https://github.com/LuaJIT/LuaJIT.git
+[submodule "deps/lua-compat-5.3"]
+	path = deps/lua-compat-5.3
+	url = https://github.com/lunarmodules/lua-compat-5.3.git

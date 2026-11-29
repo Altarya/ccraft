@@ -177,6 +177,15 @@ add_subdirectory(${CMAKE_SOURCE_DIR}/deps/RmlUi)
 include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Include)
 target_link_libraries(ccraft PRIVATE rmlui rmlui_lua)
 
+#LuaCompat
+set(LUACOMPAT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/lua-compat-5.3")
+include_directories("${LUACOMPAT_DIR}")
+include_directories("${LUACOMPAT_DIR}/c-api")
+file(GLOB luacompat_headers ${LUACOMPAT_DIR})
+file(GLOB luacompat_sources ${LUACOMPAT_DIR})
+add_library(luacompat "${LUACOMPAT_DIR}/c-api/compat-5.3.c" "${LUACOMPAT_DIR}/c-api/compat-5.3.h" ${luacompat_sources} ${luacompat_headers})
+target_link_libraries(ccraft PRIVATE luacompat)
+
 #CGLM
 set(CGLM_USE_C99 OFF CACHE BOOL "" FORCE)
 set(CGLM_STATIC ON CACHE BOOL "" FORCE)

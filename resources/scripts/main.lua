@@ -1,12 +1,9 @@
 ---@diagnostic disable: missing-parameter, param-type-mismatch
---[[
-    Setup essential Lua functions and FFI bindings
-]]
-
 --Debugger
 if os.getenv("LOCAL_LUA_DEBUGGER_VSCODE") == "1" then
     require("lldebugger").start()
 end
+require("resources/scripts/compat53/module")
 
 --[[
     FFI Setup

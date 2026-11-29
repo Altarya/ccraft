@@ -48,6 +48,9 @@ void startLuaEngine() {
         SDL_Log("Lua started successfullly");
     }
     luaL_openlibs(LuaVM.Lua);
+    SDL_Log("Running lua dependencies...");
+    doFileLua("resources/scripts/compat53/module.lua");
+    doFileLua("resources/scripts/compat53/file_mt.lua");
     SDL_Log("Running main.lua...");
     doFileLua("resources/scripts/main.lua");
     //oFileLua("resources/scripts/test.lua");
