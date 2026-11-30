@@ -1,10 +1,10 @@
 #include "renderer.h"
 
 bgfx_vertex_layout_t vertexLayout = BGFX_INVALID_HANDLE;
-bgfx_program_handle_t basic_program = BGFX_INVALID_HANDLE;
-bgfx_uniform_handle_t texture_sampler = BGFX_INVALID_HANDLE;
+bgfx_program_handle_t basicProgram = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t textureSampler = BGFX_INVALID_HANDLE;
 
-static GpuTexture default_white_texture = {
+static GPUTexture default_white_texture = {
     .handle = BGFX_INVALID_HANDLE,
     .width = 0,
     .height = 0
@@ -94,7 +94,7 @@ static bgfx_shader_handle_t load_shader(const char *path) {
     return bgfx_create_shader(memory);
 }
 
-void renderer_init() {
+void rendererInit() {
 
     SDL_Log("Initialising 3D renderer...");
 
@@ -112,22 +112,22 @@ void renderer_init() {
         return;
     }
 
-    basic_program = bgfx_create_program(
+    basicProgram = bgfx_create_program(
         vertex_shader,
         fragment_shader,
         true
     );
 
-    if (basic_program.idx == (uint16_t)BGFX_INVALID_HANDLE)
+    if (basicProgram.idx == (uint16_t)BGFX_INVALID_HANDLE)
         return;
 
-    texture_sampler = bgfx_create_uniform(
+    textureSampler = bgfx_create_uniform(
         "s_texColor",
         BGFX_UNIFORM_TYPE_SAMPLER,
         1
     );
 
-    if (texture_sampler.idx == (uint16_t)BGFX_INVALID_HANDLE)
+    if (textureSampler.idx == (uint16_t)BGFX_INVALID_HANDLE)
         return;
 
     bgfx_vertex_layout_begin(
@@ -176,7 +176,7 @@ void renderer_init() {
     create_default_texture();
 }
 
-void transform_mesh(mat4 out, vec3 position, vec3 rotation, vec3 scale) {
+void transformMesh(mat4 out, vec3 position, vec3 rotation, vec3 scale) {
     glm_mat4_identity(out);
 
     // Move the object.
@@ -191,7 +191,7 @@ void transform_mesh(mat4 out, vec3 position, vec3 rotation, vec3 scale) {
     glm_scale(out, scale);
 }
 
-bool renderer_upload_mesh(GpuMesh* gpu, const Mesh* mesh) {
+bool rendererUploadMesh(GPUMesh* gpu, const Mesh* mesh) {
     
     if (!gpu || !mesh ||
         !mesh->vertices || !mesh->indices ||
@@ -224,7 +224,7 @@ bool renderer_upload_mesh(GpuMesh* gpu, const Mesh* mesh) {
     if (gpu->vertexBuffer.idx == UINT16_MAX ||
         gpu->indexBuffer.idx == UINT16_MAX)
     {
-        renderer_destroy_mesh(gpu);
+        rendererDestroyMesh(gpu);
         return false;
     }
 
@@ -233,7 +233,7 @@ bool renderer_upload_mesh(GpuMesh* gpu, const Mesh* mesh) {
     return true;
 }
 
-void renderer_destroy_mesh(GpuMesh* gpu) {
+void rendererDestroyMesh(GPUMesh* gpu) {
     if (!gpu)
         return;
 
@@ -249,7 +249,7 @@ void renderer_destroy_mesh(GpuMesh* gpu) {
     gpu->indexBuffer.idx = UINT16_MAX;
 }
 
-void renderer_draw_mesh(const GpuMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GpuTexture *texture) {
+void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture) {
     if (!mesh || !transform)
         return;
 
@@ -284,14 +284,14 @@ void renderer_draw_mesh(const GpuMesh* mesh, bgfx_program_handle_t program, bgfx
     if (texture && texture->handle.idx != (uint16_t)BGFX_INVALID_HANDLE) {
         bgfx_set_texture(
             0,
-            texture_sampler,
+            textureSampler,
             texture->handle,
             UINT32_MAX
         );
     } else {
         bgfx_set_texture(
             0,
-            texture_sampler,
+            textureSampler,
             default_white_texture.handle,
             UINT32_MAX
         );
@@ -300,7 +300,7 @@ void renderer_draw_mesh(const GpuMesh* mesh, bgfx_program_handle_t program, bgfx
     bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
 }
 
-bool renderer_load_texture(GpuTexture *texture, const char *path)
+bool rendererLoadTexture(GPUTexture *texture, const char *path)
 {
     if (!texture || !path)
         return false;
@@ -399,7 +399,7 @@ bool renderer_load_texture(GpuTexture *texture, const char *path)
     return true;
 }
 
-void renderer_destroy_texture(GpuTexture *texture) {
+void rendererDestroyTexture(GPUTexture *texture) {
     if (!texture)
         return;
 
@@ -412,21 +412,21 @@ void renderer_destroy_texture(GpuTexture *texture) {
     texture->height = 0;
 }
 
-void renderer_shutdown() {
+void rendererShutdown() {
     SDL_Log("Shutting down 3D renderer...");
 
     // Shader program (also destroys shaders created with destroyShaders=true)
-    if (basic_program.idx != (uint16_t)BGFX_INVALID_HANDLE)
+    if (basicProgram.idx != (uint16_t)BGFX_INVALID_HANDLE)
     {
-        bgfx_destroy_program(basic_program);
-        basic_program.idx = (uint16_t)BGFX_INVALID_HANDLE;
+        bgfx_destroy_program(basicProgram);
+        basicProgram.idx = (uint16_t)BGFX_INVALID_HANDLE;
     }
 
     // Sampler uniform
-    if (texture_sampler.idx != (uint16_t)BGFX_INVALID_HANDLE)
+    if (textureSampler.idx != (uint16_t)BGFX_INVALID_HANDLE)
     {
-        bgfx_destroy_uniform(texture_sampler);
-        texture_sampler.idx = (uint16_t)BGFX_INVALID_HANDLE;
+        bgfx_destroy_uniform(textureSampler);
+        textureSampler.idx = (uint16_t)BGFX_INVALID_HANDLE;
     }
 
     // Default white texture

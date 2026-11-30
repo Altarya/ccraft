@@ -8,12 +8,12 @@
 void *RmlRender;
 
 int main(int32_t _argc, char** _argv) {
-    if (!SDLInit(&gamewindow, &sdl_init, "ccraft", 1280, 720, 0)) {
+    if (!SDLInit(&gameWindow, &sdl_init, "ccraft", 1280, 720, 0)) {
         testPrint("Main SDL window Initialised");
     }
 
     if (sdl_init) {
-        setup_bgfx(gamewindow, 1280, 720);
+        setup_bgfx(gameWindow, 1280, 720);
         
         debugSetup();
 
@@ -21,7 +21,7 @@ int main(int32_t _argc, char** _argv) {
 
         RmlRender = NULL;
 
-        void* RmlContext = initRmlUi(&RmlRender, gamewindow, LuaVM.Lua);
+        void* RmlContext = initRmlUi(&RmlRender, gameWindow, LuaVM.Lua);
 
         mat4 rml_view;
         mat4 rml_projection;
@@ -61,7 +61,7 @@ int main(int32_t _argc, char** _argv) {
             (const float*)perspectiveProjection
         );
 
-        renderer_init();
+        rendererInit();
 
         /* Test Meshes */
         vec4 grey = {0.5f, 0.5f, 0.5f, 1.0f};
@@ -77,12 +77,12 @@ int main(int32_t _argc, char** _argv) {
         // Plane: 10x10 units
         Mesh planeCPU = primitivePlane(10.0f, 10.0f, green);
 
-        GpuMesh cubeGPU = {0};
-        GpuMesh sphereGPU = {0};
-        GpuMesh planeGPU = {0};
-        renderer_upload_mesh(&cubeGPU, &cubeCPU);
-        renderer_upload_mesh(&sphereGPU, &sphereCPU);
-        renderer_upload_mesh(&planeGPU, &planeCPU);
+        GPUMesh cubeGPU = {0};
+        GPUMesh sphereGPU = {0};
+        GPUMesh planeGPU = {0};
+        rendererUploadMesh(&cubeGPU, &cubeCPU);
+        rendererUploadMesh(&sphereGPU, &sphereCPU);
+        rendererUploadMesh(&planeGPU, &planeCPU);
         primitiveDestroy(&cubeCPU);
 
         vec3 cube_position = { 0.0f, 0.0f, 0.0f };
@@ -94,8 +94,8 @@ int main(int32_t _argc, char** _argv) {
         mat4 sphere_transform;
         mat4 plane_transform;
 
-        GpuTexture cube_texture = {0};
-        renderer_load_texture(&cube_texture, "./resources/textures/test.png");
+        GPUTexture cube_texture = {0};
+        rendererLoadTexture(&cube_texture, "./resources/textures/test.png");
 
         while (running) {
             while (SDL_PollEvent(&event)) {
@@ -118,18 +118,18 @@ int main(int32_t _argc, char** _argv) {
             bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
             bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-            transform_mesh(cube_transform, cube_position, cube_rotation, cube_scale);
-            transform_mesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
-            transform_mesh(plane_transform, plane_position, cube_rotation, cube_scale);
+            transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
+            transformMesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
+            transformMesh(plane_transform, plane_position, cube_rotation, cube_scale);
 
             bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
             bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
 
             bgfx_set_view_transform(0, perspectiveView, perspectiveProjection);
 
-            renderer_draw_mesh(&cubeGPU, basic_program, 0, cube_transform, &cube_texture);
-            renderer_draw_mesh(&sphereGPU, basic_program, 0, sphere_transform, NULL);
-            renderer_draw_mesh(&planeGPU, basic_program, 0, plane_transform, NULL);
+            rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &cube_texture);
+            rendererDrawMesh(&sphereGPU, basicProgram, 0, sphere_transform, NULL);
+            rendererDrawMesh(&planeGPU, basicProgram, 0, plane_transform, NULL);
 
             bgfx_touch(1);
 
@@ -142,14 +142,14 @@ int main(int32_t _argc, char** _argv) {
 
         shutdownRml();
 
-        renderer_destroy_mesh(&cubeGPU);
-        renderer_destroy_mesh(&sphereGPU);
-        renderer_destroy_mesh(&planeGPU);
-        renderer_destroy_texture(&cube_texture);
+        rendererDestroyMesh(&cubeGPU);
+        rendererDestroyMesh(&sphereGPU);
+        rendererDestroyMesh(&planeGPU);
+        rendererDestroyTexture(&cube_texture);
 
-        renderer_shutdown();
+        rendererShutdown();
         bgfx_shutdown();
-        SDL_DestroyWindow(gamewindow);
+        SDL_DestroyWindow(gameWindow);
         SDL_Quit();
         return 0;
     }

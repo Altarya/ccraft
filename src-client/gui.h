@@ -1,3 +1,6 @@
+#ifndef GUIHED
+#define GUIHED
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -103,4 +106,6 @@ void shutdownRml();
 void updateRmlUiInput(void *_context, SDL_Event _event);
 #ifdef __cplusplus
 }
+#endif
+
 #endif

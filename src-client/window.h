@@ -1,3 +1,6 @@
+#ifndef WINDOWHED
+#define WINDOWHED
+
 #include "commonHeaders.h"
 
 #include <SDL3/SDL_video.h>
@@ -10,7 +13,7 @@
 #endif
 
 /* The game window */
-extern SDL_Window *gamewindow;
+extern SDL_Window *gameWindow;
 
 /* The initialisation state of SDL for the main game window */
 extern int sdl_init;
@@ -20,3 +23,5 @@ int SDLInit(SDL_Window** _window, int* _initState, const char* _windowName, uint
 
 /* Sets up bgfx with SDL's window */
 bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height);
+
+#endif

@@ -1,3 +1,6 @@
+#ifndef COMMONHED
+#define COMMONHED
+
 #include <stdlib.h>
 #include <stdio.h>
 #include <stdarg.h>
@@ -8,8 +11,6 @@
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>
-#include <SDL3/SDL_time.h>
-#include <SDL3_image/SDL_image.h>
 
 #include <bgfx/c99/bgfx.h>
 
@@ -17,3 +18,5 @@
 
 #define TRUE true
 #define FALSE false
+
+#endif

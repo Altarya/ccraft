@@ -1,6 +1,6 @@
 #include "window.h"
 
-SDL_Window *gamewindow = NULL;
+SDL_Window *gameWindow = NULL;
 
 int sdl_init = 0;
 
