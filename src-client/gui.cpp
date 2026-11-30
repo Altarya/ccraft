@@ -1,5 +1,5 @@
 #include "gui.h"
-#include "RmlUi_Platform_SDL.hpp"
+#include <RmlUi_Platform_SDL.h>
 
 #include <unordered_map>
 #include <fstream>

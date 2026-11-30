@@ -175,7 +175,11 @@ set(LUA_LIBRARIES "${CMAKE_BINARY_DIR}/libluajit.a" CACHE STRING "" FORCE)
 set(LUA_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/LuaJIT/src" CACHE STRING "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/deps/RmlUi)
 include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Include)
-target_link_libraries(ccraft PRIVATE rmlui rmlui_lua)
+include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Backends)
+add_compile_definitions(RMLUI_SDL_VERSION_MAJOR=3)
+add_library(rmlui_sdl "${CMAKE_SOURCE_DIR}/deps/RmlUi/Backends/RmlUi_Platform_SDL.cpp" "${CMAKE_SOURCE_DIR}/deps/RmlUi/Backends/RmlUi_Platform_SDL.h")
+target_link_libraries(rmlui_sdl PRIVATE SDL3::SDL3)
+target_link_libraries(ccraft PRIVATE rmlui rmlui_lua rmlui_sdl)
 
 #LuaCompat
 set(LUACOMPAT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/lua-compat-5.3")
