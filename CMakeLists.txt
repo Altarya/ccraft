@@ -65,6 +65,23 @@ include_directories("${BIMG_DIR}/include")
 set(SHADER_DIR "${CMAKE_CURRENT_SOURCE_DIR}/resources/shaders")
 include_directories("${BGFX_DIR}/3rdparty/")
 include_directories("${BGFX_DIR}/include")
+add_custom_command(
+	COMMAND make linux-clang
+	WORKING_DIRECTORY ${BGFX_DIR}
+	COMMENT "Building BGFX, BX & BIMG"
+	OUTPUT ${BGFX_DIR}/.build/libbgfxDebug.a
+	USES_TERMINAL
+)
+add_custom_target(bgfx DEPENDS ${BGFX_DIR}/.build/libbgfxDebug.a)
+add_dependencies(ccraft bgfx)
+
+file(GLOB BGFXITLibs ${BGFX_DIR}/.build/*.a)
+
+foreach(BGFXITLib ${BGFXITLibs})
+	add_custom_command(TARGET ccraft PRE_LINK
+					COMMAND ${CMAKE_COMMAND} -E
+						copy ${BGFXITLib} ${CMAKE_SOURCE_DIR}/build)
+endforeach()
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbgfxDebug.a")
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbxDebug.a")
@@ -152,7 +169,7 @@ add_custom_command(
 	OUTPUT ${LUAJIT_DIR}/libluajit.a
 	USES_TERMINAL
 )
-add_custom_target( luajit DEPENDS ${LUAJIT_DIR}/libluajit.a)
+add_custom_target(luajit DEPENDS ${LUAJIT_DIR}/libluajit.a)
 add_dependencies(ccraft luajit)
 
 file(GLOB LUAJITLibs ${CMAKE_CURRENT_SOURCE_DIR}/deps/LuaJIT/src/*.a)
@@ -189,6 +206,12 @@ file(GLOB luacompat_headers ${LUACOMPAT_DIR})
 file(GLOB luacompat_sources ${LUACOMPAT_DIR})
 add_library(luacompat "${LUACOMPAT_DIR}/c-api/compat-5.3.c" "${LUACOMPAT_DIR}/c-api/compat-5.3.h" ${luacompat_sources} ${luacompat_headers})
 target_link_libraries(ccraft PRIVATE luacompat)
+file(GLOB luacompatscripts ${LUACOMPAT_DIR}/compat53/*.lua)
+foreach(luacompatscript ${luacompatscripts})
+	add_custom_command(TARGET ccraft PRE_LINK
+					COMMAND ${CMAKE_COMMAND} -E
+						copy ${luacompatscript} ${CMAKE_SOURCE_DIR}/resources/scripts/compat53)
+endforeach()
 
 #CGLM
 set(CGLM_USE_C99 OFF CACHE BOOL "" FORCE)
