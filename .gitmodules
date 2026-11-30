@@ -31,3 +31,6 @@
 [submodule "deps/xxHash"]
 	path = deps/xxHash
 	url = https://github.com/Cyan4973/xxHash.git
+[submodule "deps/uuid4"]
+	path = deps/uuid4
+	url = https://github.com/gpakosz/uuid4.git

@@ -222,13 +222,16 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/cglm/include)
 
 #xxHash
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/")
-target_link_libraries(ccraft PRIVATE xxhash)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
 	add_compile_definitions(XXH_DEBUGLEVEL=1)
 endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
 add_library(xxhash ${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/xxhash.c ${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/xxhash.h)
 target_link_libraries(ccraft PRIVATE xxhash)
 
+#uuid4
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/deps/uuid4/src")
+add_library(uuid4 ${CMAKE_CURRENT_SOURCE_DIR}/deps/uuid4/src/uuid4.c ${CMAKE_CURRENT_SOURCE_DIR}/deps/uuid4/src/uuid4.h)
+target_link_libraries(ccraft PRIVATE uuid4)
 
 #RenderDoc
 target_link_libraries(ccraft PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/libs/librenderdoc.so")
