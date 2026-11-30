@@ -34,3 +34,6 @@
 [submodule "deps/uuid4"]
 	path = deps/uuid4
 	url = https://github.com/gpakosz/uuid4.git
+[submodule "deps/STC"]
+	path = deps/STC
+	url = https://github.com/stclib/STC.git

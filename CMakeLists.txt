@@ -233,5 +233,25 @@ include_directories("${CMAKE_CURRENT_SOURCE_DIR}/deps/uuid4/src")
 add_library(uuid4 ${CMAKE_CURRENT_SOURCE_DIR}/deps/uuid4/src/uuid4.c ${CMAKE_CURRENT_SOURCE_DIR}/deps/uuid4/src/uuid4.h)
 target_link_libraries(ccraft PRIVATE uuid4)
 
+#STC
+set(STC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/STC")
+include_directories("${STC_DIR}/include")
+add_custom_command(
+	COMMAND make CC=clang
+	WORKING_DIRECTORY ${STC_DIR}
+	COMMENT "Building STC"
+	OUTPUT ${STC_DIR}/build/Linux_clang/libstc.a
+	USES_TERMINAL
+)
+add_custom_target(stclib DEPENDS ${STC_DIR}/build/Linux_clang/libstc.a)
+add_dependencies(ccraft stclib)
+file(GLOB stclibs ${STC_DIR}/build/Linux_clang/*.a)
+foreach(stclib ${stclibs})
+	add_custom_command(TARGET ccraft PRE_LINK
+					COMMAND ${CMAKE_COMMAND} -E
+						copy ${stclib} ${CMAKE_SOURCE_DIR}/build)
+endforeach()
+target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libstc.a")
+
 #RenderDoc
 target_link_libraries(ccraft PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/libs/librenderdoc.so")
