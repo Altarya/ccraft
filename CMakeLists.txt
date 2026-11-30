@@ -112,43 +112,43 @@ add_custom_command(TARGET ccraft PRE_BUILD
 message("Compiling BGFX Shaders...")
 message("Compiling RmlUI Shaders...")
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_rmlui.sc -o ./gl/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_rmlui.glsl -o ./gl/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi VERTEX GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_rmlui.sc -o ./vulkan/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_rmlui.glsl -o ./vulkan/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi VERTEX Vulkan"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_rmlui.sc -o ./gl/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_rmlui.glsl -o ./gl/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_rmlui.sc -o ./vulkan/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_rmlui.glsl -o ./vulkan/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
 )
 message("Compiling 3D Shaders...")
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_3d.sc -o ./gl/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_3d.glsl -o ./gl/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi VERTEX GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_3d.sc -o ./vulkan/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_3d.glsl -o ./vulkan/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi VERTEX Vulkan"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_3d.sc -o ./gl/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_3d.glsl -o ./gl/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_3d.sc -o ./vulkan/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_3d.glsl -o ./vulkan/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
 )
