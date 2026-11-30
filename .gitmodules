@@ -28,3 +28,6 @@
 [submodule "deps/lua-compat-5.3"]
 	path = deps/lua-compat-5.3
 	url = https://github.com/lunarmodules/lua-compat-5.3.git
+[submodule "deps/xxHash"]
+	path = deps/xxHash
+	url = https://github.com/Cyan4973/xxHash.git

@@ -27,6 +27,7 @@ set_target_properties(ccraft PROPERTIES
 
 add_definitions("-fdeclspec")
 target_link_options(ccraft PRIVATE -Wl,--export-dynamic)
+set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 
 #Enforce C 23
 set_property(TARGET ccraft PROPERTY C_STANDARD 23)
@@ -185,7 +186,6 @@ target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libluajit.a")
 #RmlUi
 set(RMLUI_BACKEND "native" CACHE STRING "" FORCE)
 set(RMLUI_FONT_ENGINE_ENABLED ON CACHE BOOL "" FORCE)
-set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(RMLUI_LUA_BINDINGS ON CACHE BOOL "" FORCE)
 set(RML_LUA_BINDINGS_LIBRARY "luajit" CACHE STRING "" FORCE)
 set(LUA_LIBRARIES "${CMAKE_BINARY_DIR}/libluajit.a" CACHE STRING "" FORCE)
@@ -202,8 +202,8 @@ target_link_libraries(ccraft PRIVATE rmlui rmlui_lua rmlui_sdl)
 set(LUACOMPAT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/lua-compat-5.3")
 include_directories("${LUACOMPAT_DIR}")
 include_directories("${LUACOMPAT_DIR}/c-api")
-file(GLOB luacompat_headers ${LUACOMPAT_DIR})
-file(GLOB luacompat_sources ${LUACOMPAT_DIR})
+file(GLOB luacompat_headers ${LUACOMPAT_DIR}/*.h)
+file(GLOB luacompat_sources ${LUACOMPAT_DIR}/*.c)
 add_library(luacompat "${LUACOMPAT_DIR}/c-api/compat-5.3.c" "${LUACOMPAT_DIR}/c-api/compat-5.3.h" ${luacompat_sources} ${luacompat_headers})
 target_link_libraries(ccraft PRIVATE luacompat)
 file(GLOB luacompatscripts ${LUACOMPAT_DIR}/compat53/*.lua)
@@ -219,6 +219,16 @@ set(CGLM_STATIC ON CACHE BOOL "" FORCE)
 add_subdirectory(deps/cglm/)
 target_link_libraries(ccraft PRIVATE cglm)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/cglm/include)
+
+#xxHash
+include_directories("${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/")
+target_link_libraries(ccraft PRIVATE xxhash)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+	add_compile_definitions(XXH_DEBUGLEVEL=1)
+endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+add_library(xxhash ${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/xxhash.c ${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/xxhash.h)
+target_link_libraries(ccraft PRIVATE xxhash)
+
 
 #RenderDoc
 target_link_libraries(ccraft PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/libs/librenderdoc.so")
