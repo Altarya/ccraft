@@ -1,4 +1,3 @@
----@diagnostic disable: missing-parameter, param-type-mismatch
 --Debugger
 if os.getenv("LOCAL_LUA_DEBUGGER_VSCODE") == "1" then
     require("lldebugger").start()
@@ -8,7 +7,7 @@ require("resources/scripts/compat53/module")
 --[[
     FFI Setup
 ]]
-ffi = require "ffi"
+local ffi = require "ffi"
 package.cpath = "src-client/?.h"
 ffi.cdef [[
     typedef unsigned int ALuint;
