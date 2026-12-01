@@ -37,3 +37,6 @@
 [submodule "deps/STC"]
 	path = deps/STC
 	url = https://github.com/stclib/STC.git
+[submodule "deps/openal-soft"]
+	path = deps/openal-soft
+	url = https://github.com/kcat/openal-soft.git

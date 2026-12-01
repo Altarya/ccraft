@@ -17,13 +17,9 @@ struct LuaEngine {
 extern struct LuaEngine LuaVM;
 
 void testPrint(char *_mess);
-
 void fatalLuaError(lua_State *L);
-
 void nonFatalLuaError(lua_State *L);
-
 void doFileLua(char *path);
-
 void startLuaEngine();
 
 #endif

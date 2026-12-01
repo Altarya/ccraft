@@ -1,5 +1,6 @@
 #include "gui.h"
 #include <RmlUi_Platform_SDL.h>
+#include <SDL3_image/SDL_image.h>
 
 #include <unordered_map>
 #include <fstream>
@@ -11,7 +12,7 @@ Rml::Context* context = nullptr;
 static RmlUi_Renderer_bgfx* renderer = nullptr;
 static SystemInterface_SDL* sdlInterface = nullptr;
 
-static bgfx::ShaderHandle LoadShader(const char* path)
+static bgfx::ShaderHandle cppLoadShader(const char* path)
 {
     std::ifstream file(path, std::ios::binary | std::ios::ate);
 
@@ -39,8 +40,8 @@ RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(bgfx::ViewId view, uint16_t width, uint
         .add(bgfx::Attrib::TexCoord0, 2, bgfx::AttribType::Float)
         .end();
 
-    auto vs = LoadShader(vertexShader);
-    auto fs = LoadShader(fragmentShader);
+    auto vs = cppLoadShader(vertexShader);
+    auto fs = cppLoadShader(fragmentShader);
 
     program_ = bgfx::createProgram(vs, fs, true);
 

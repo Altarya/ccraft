@@ -52,7 +52,7 @@ static bool create_default_texture()
     return true;
 }
 
-static bgfx_shader_handle_t load_shader(const char *path) {
+static bgfx_shader_handle_t loadShader(const char *path) {
     FILE *file = fopen(path, "rb");
 
     if (!file) {
@@ -99,13 +99,13 @@ void rendererInit() {
     SDL_Log("Initialising 3D renderer...");
 
     bgfx_shader_handle_t vertex_shader =
-    load_shader("resources/shaders/gl/vs_3d.bin");
+    loadShader("resources/shaders/gl/vs_3d.bin");
 
     if (vertex_shader.idx == (uint16_t)BGFX_INVALID_HANDLE)
         return;
 
     bgfx_shader_handle_t fragment_shader =
-        load_shader("resources/shaders/gl/fs_3d.bin");
+        loadShader("resources/shaders/gl/fs_3d.bin");
 
     if (fragment_shader.idx == (uint16_t)BGFX_INVALID_HANDLE) {
         bgfx_destroy_shader(vertex_shader);

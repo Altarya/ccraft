@@ -35,13 +35,21 @@ set_property(TARGET ccraft PROPERTY C_STANDARD_REQUIRED ON)
 set_property(TARGET ccraft PROPERTY CXX_STANDARD 23)
 set_property(TARGET ccraft PROPERTY CXX_STANDARD_REQUIRED ON)
 
+#Enforce C++ 23
+set(CMAKE_CXX_STANDARD 23)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS ON)
+add_compile_options(-pthread)
+add_link_options(-pthread)
+
+target_compile_options(ccraft PRIVATE -pthread)
+target_link_options(ccraft PRIVATE -pthread)
+
 #SDL3
 add_subdirectory(${CMAKE_SOURCE_DIR}/deps/SDL)
 include_directories(${CMAKE_SOURCE_DIR}/deps/SDL/include)
 target_link_libraries(ccraft PRIVATE SDL3::SDL3)
-target_compile_definitions(ccraft PRIVATE
-    RMLUI_SDL_VERSION_MAJOR=3
-)
+target_compile_definitions(ccraft PRIVATE RMLUI_SDL_VERSION_MAJOR=3)
 
 #SDL Image
 set(SDLIMAGE_JXL ON CACHE BOOL "" FORCE)
@@ -112,43 +120,43 @@ add_custom_command(TARGET ccraft PRE_BUILD
 message("Compiling BGFX Shaders...")
 message("Compiling RmlUI Shaders...")
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_rmlui.glsl -o ./gl/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_rmlui.glsl -o ./gl/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi VERTEX GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_rmlui.glsl -o ./vulkan/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_rmlui.glsl -o ./vulkan/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi VERTEX Vulkan"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_rmlui.glsl -o ./gl/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_rmlui.glsl -o ./gl/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_rmlui.glsl -o ./vulkan/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_rmlui.glsl -o ./vulkan/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
 )
 message("Compiling 3D Shaders...")
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_3d.glsl -o ./gl/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_3d.glsl -o ./gl/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi VERTEX GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type vertex --depends -f vs_3d.glsl -o ./vulkan/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_3d.glsl -o ./vulkan/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi VERTEX Vulkan"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_3d.glsl -o ./gl/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_3d.glsl -o ./gl/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../build/shadercDebug --type fragment --depends -f fs_3d.glsl -o ./vulkan/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_3d.glsl -o ./vulkan/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
 )
@@ -157,7 +165,7 @@ add_custom_command(TARGET ccraft POST_BUILD
 add_custom_command(TARGET ccraft POST_BUILD
     COMMAND ${CMAKE_COMMAND} -E copy_directory
     "${PROJECT_SOURCE_DIR}/resources" 
-    ${CMAKE_SOURCE_DIR}/build/game/resources
+    ${CMAKE_SOURCE_DIR}/deps/bgfx/.build/linux64_clang/bin/game/resources
 ) 
 
 #LuaJIT
@@ -216,7 +224,7 @@ endforeach()
 #CGLM
 set(CGLM_USE_C99 OFF CACHE BOOL "" FORCE)
 set(CGLM_STATIC ON CACHE BOOL "" FORCE)
-add_subdirectory(deps/cglm/)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/deps/cglm/)
 target_link_libraries(ccraft PRIVATE cglm)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/cglm/include)
 
@@ -254,4 +262,17 @@ endforeach()
 target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libstc.a")
 
 #RenderDoc
-target_link_libraries(ccraft PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/libs/librenderdoc.so")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+	target_link_libraries(ccraft PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/libs/librenderdoc.so")
+endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+
+#OpenAL-soft
+set(SDL3_FOUND TRUE CACHE BOOL "" FORCE)
+set(ALSOFT_REQUIRE_SDL3 OFF CACHE BOOL "" FORCE)
+set(ALSOFT_BACKEND_SDL3 ON CACHE BOOL "" FORCE)
+set(ALSOFT_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(ALSOFT_UTILS OFF CACHE BOOL "" FORCE)
+set(ALSOFT_ENABLE_MODULES OFF CACHE BOOL "" FORCE)
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/deps/openal-soft/)
+target_link_libraries(ccraft PRIVATE OpenAL::OpenAL)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/openal-soft/include)
