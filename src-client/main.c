@@ -4,6 +4,7 @@
 #include "camera.h"
 #include "renderer.h"
 #include "luaengine.h"
+#include "sound.h"
 
 void *RmlRender;
 
@@ -13,6 +14,17 @@ int main(int32_t _argc, char** _argv) {
     }
 
     if (sdl_init) {
+        audioSystemInit();
+
+        beep.buffer = loadSound("./resources/sounds/beep.ogg", FALSE);
+        boop.buffer = loadSound("./resources/sounds/boop.ogg", FALSE);
+        beep.active = TRUE;
+        boop.active = TRUE;
+        guiSoundSource(beep.source);
+        guiSoundSource(boop.source);
+        guiSoundPlay(beep.buffer, 1.0f, FALSE);
+        guiSoundPlay(boop.buffer, 1.0f, FALSE);
+
         setup_bgfx(gameWindow, 1280, 720);
         
         debugSetup();
@@ -149,6 +161,7 @@ int main(int32_t _argc, char** _argv) {
 
         rendererShutdown();
         bgfx_shutdown();
+        audioSystemShutdown();
         SDL_DestroyWindow(gameWindow);
         SDL_Quit();
         return 0;

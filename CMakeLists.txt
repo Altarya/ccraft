@@ -276,3 +276,6 @@ set(ALSOFT_ENABLE_MODULES OFF CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/deps/openal-soft/)
 target_link_libraries(ccraft PRIVATE OpenAL::OpenAL)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/openal-soft/include)
+
+#stb
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/stb)

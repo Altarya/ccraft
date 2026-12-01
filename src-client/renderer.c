@@ -52,7 +52,7 @@ static bool create_default_texture()
     return true;
 }
 
-static bgfx_shader_handle_t loadShader(const char *path) {
+bgfx_shader_handle_t loadShader(const char *path) {
     FILE *file = fopen(path, "rb");
 
     if (!file) {

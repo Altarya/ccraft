@@ -5,7 +5,7 @@
 # 3D Model loader
 - cgltf
 # World generator
-- FastNoiseLite
+- FastNoiseLite or stb_perlin
 # Networking
 - Mongoose
 # Config system
