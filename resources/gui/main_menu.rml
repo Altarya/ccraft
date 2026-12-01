@@ -12,7 +12,7 @@
         <img src="../textures/test.png" />
         <div class="buttons">
             <button onclick="print('Stub')">New Game</button>
-            <button onmouseover="ffi.C.guiSoundPlay(ffi.C.beep.buffer, 1.0, false)" onclick="ffi.C.guiSoundPlay(ffi.C.boop.buffer, 1.0, false)">Options</button>
+            <button onmouseover="C.guiSoundPlay(C.beep.buffer, 1.0, false)" onclick="C.guiSoundPlay(C.boop.buffer, 1.0, false)">Options</button>
             <button>Quit</button>
         </div>
     </body>

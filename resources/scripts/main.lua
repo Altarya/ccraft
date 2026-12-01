@@ -35,11 +35,13 @@ ffi.cdef [[
     void guiSoundFree(ALuint sound);
     void guiSoundFreeAll();
 ]]
+C = ffi.C
+Ccast = ffi.cast
 --Test FFI
-ffi.C.printf("printf() ran\nStandard C library functions work\n")
-ffi.C.testPrint(ffi.cast("char *", "testPrint() ran\nccraft custom functions work"))
-ffi.C.guiSoundPlay(ffi.C.beep.buffer, 1.0, false)
-ffi.C.guiSoundPlay(ffi.C.boop.buffer, 1.0, false)
+C.printf("printf() ran\nStandard C library functions work\n")
+C.testPrint(Ccast("char *", "testPrint() ran\nccraft custom functions work"))
+C.guiSoundPlay(C.beep.buffer, 1.0, false)
+C.guiSoundPlay(C.boop.buffer, 1.0, false)
 
 --[[
     Lua Functions And Globals
