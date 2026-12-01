@@ -2,7 +2,6 @@
 #include <RmlUi_Platform_SDL.h>
 #include <SDL3_image/SDL_image.h>
 
-#include <unordered_map>
 #include <fstream>
 #include <vector>
 #include <cstdint>

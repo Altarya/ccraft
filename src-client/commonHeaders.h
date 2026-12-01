@@ -1,13 +1,10 @@
 #ifndef COMMONHED
 #define COMMONHED
 
-#include <stdlib.h>
-#include <stdio.h>
 #include <stdarg.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <inttypes.h>
-#include <string.h>
 
 #include <SDL3/SDL.h>
 #include <SDL3/SDL_main.h>

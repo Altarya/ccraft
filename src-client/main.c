@@ -5,10 +5,30 @@
 #include "renderer.h"
 #include "luaengine.h"
 #include "sound.h"
+#include "xxhashtable.h"
 
 void *RmlRender;
 
 int main(int32_t _argc, char** _argv) {
+
+    hmap_xxhash map = hmap_xxhash_init();
+
+    UUID4_STATE_T uuidState = uuid4_seed_string("0");
+
+    char* a = "a";
+    char* b = "b";
+    char* c = "c";
+
+    hashEntry a_e = newHashEntry(a, &uuidState);
+    hashEntry b_e = newHashEntry(b, &uuidState);
+    hashEntry c_e = newHashEntry(c, &uuidState);
+
+    hmap_xxhash_put(&map, a_e.key, a_e);
+    hmap_xxhash_put(&map, b_e.key, b_e);
+    hmap_xxhash_put(&map, c_e.key, c_e);
+
+    char *res = (char *)hmap_xxhash_get(&map, a_e.key)->second.value;
+
     if (!SDLInit(&gameWindow, &sdl_init, "ccraft", 1280, 720, 0)) {
         testPrint("Main SDL window Initialised");
     }
