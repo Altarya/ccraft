@@ -40,10 +40,8 @@ int main(int32_t _argc, char** _argv) {
         boop.buffer = loadSound("./resources/sounds/boop.ogg", FALSE);
         beep.active = TRUE;
         boop.active = TRUE;
-        guiSoundSource(beep.source);
-        guiSoundSource(boop.source);
-        guiSoundPlay(beep.buffer, 1.0f, FALSE);
-        guiSoundPlay(boop.buffer, 1.0f, FALSE);
+        soundPlay(beep.buffer, 1.0f, FALSE);
+        soundPlay(boop.buffer, 1.0f, FALSE);
 
         setup_bgfx(gameWindow, 1280, 720);
         
@@ -181,6 +179,7 @@ int main(int32_t _argc, char** _argv) {
 
         rendererShutdown();
         bgfx_shutdown();
+        soundFreeAll();
         audioSystemShutdown();
         SDL_DestroyWindow(gameWindow);
         SDL_Quit();

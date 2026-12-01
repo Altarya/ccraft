@@ -18,29 +18,29 @@ ffi.cdef [[
         ALuint buffer;
         ALuint source;
         bool active;
-    } guiSound;
+    } soundObject;
 
     extern ALCdevice* audioDevice;
     extern ALCcontext* audioContext;
-    extern guiSound beep;
-    extern guiSound boop;
+    extern soundObject beep;
+    extern soundObject boop;
 
     void testPrint(char *_mess);
     int printf (const char *__restrict __format, ...);
     ALuint loadSound(const char* _filename, bool _is3D);
     ALuint guiSoundSource(ALuint _buffer);
-    void guiSoundPlay(ALuint _sound, float _volume, bool _loop);
-    void guiSoundStop(ALuint _sound);
-    void guiSoundFree(ALuint sound);
-    void guiSoundFreeAll();
+    void soundPlay(ALuint _sound, float _volume, bool _loop);
+    void soundStop(ALuint _sound);
+    void soundFree(ALuint sound);
+    void soundFreeAll();
 ]]
 C = ffi.C
 Ccast = ffi.cast
 --Test FFI
 C.printf("printf() ran\nStandard C library functions work\n")
 C.testPrint(Ccast("char *", "testPrint() ran\nccraft custom functions work"))
-C.guiSoundPlay(C.beep.buffer, 1.0, false)
-C.guiSoundPlay(C.boop.buffer, 1.0, false)
+C.soundPlay(C.beep.buffer, 1.0, false)
+C.soundPlay(C.boop.buffer, 1.0, false)
 
 --[[
     Lua Functions And Globals

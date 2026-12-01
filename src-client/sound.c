@@ -3,10 +3,14 @@
 
 ALCdevice* audioDevice = NULL;
 ALCcontext* audioContext = NULL;
-guiSound beep = {0};
-guiSound boop = {0};
+soundObject beep = {0};
+soundObject boop = {0};
 
 static uint64_t guiSoundCount = 0;
+
+#define MAX_GUI_SOUNDS 128
+
+static soundObject guiSounds[MAX_GUI_SOUNDS];
 
 bool audioSystemInit() {
     audioDevice = alcOpenDevice(NULL);
@@ -95,16 +99,56 @@ ALuint loadSound(const char* _filename, bool _is3D) {
 
     SDL_free(samples);
 
+    guiSounds[guiSoundCount].buffer = buffer;
+    guiSounds[guiSoundCount].active = TRUE;
+
     if (!_is3D) {
-        guiSounds[guiSoundCount].buffer = buffer;
-        guiSounds[guiSoundCount].active = TRUE;
         guiSoundSource(buffer);
     }
 
     return buffer;
 }
 
-ALuint guiSoundSource(ALuint _buffer) {
+void soundPlay(ALuint _sound, float _volume, bool _loop) {
+    if (_sound == 0 || _sound > MAX_GUI_SOUNDS) return;
+
+    soundObject* entry = &guiSounds[_sound - 1];
+    if (!entry->active) return;
+
+    alSourcef(entry->source, AL_GAIN, _volume);
+    if (_loop) alSourcei(entry->source, AL_LOOPING, AL_TRUE);
+    alSourcePlay(entry->source);
+
+    ALint state;
+    alGetSourcei(entry->source, AL_SOURCE_STATE, &state);
+}
+
+void soundStop(ALuint _sound) {
+    soundObject* entry = &guiSounds[_sound - 1];
+    if (!entry->active) return;
+    alSourceStop(entry->source);
+}
+
+void soundFree(ALuint _sound) {
+    if (_sound == 0 || _sound > MAX_GUI_SOUNDS) return;
+
+    soundObject* entry = &guiSounds[_sound - 1];
+    if (!entry->active) return;
+
+    alSourceStop(entry->source);
+    alDeleteSources(1, &entry->source);
+    alDeleteBuffers(1, &entry->buffer);
+
+    entry->active = false;
+}
+
+void soundFreeAll() {
+    for (int i = 0; i < MAX_GUI_SOUNDS; i++) {
+        if (guiSounds[i].active) soundFree((ALuint)(i + 1)); 
+    }
+}
+
+static ALuint guiSoundSource(ALuint _buffer) {
     ALuint source;
 
     alGenSources(1, &source);
@@ -118,43 +162,4 @@ ALuint guiSoundSource(ALuint _buffer) {
     guiSoundCount++;
 
     return source;
-}
-
-void guiSoundPlay(ALuint _sound, float _volume, bool _loop) {
-    if (_sound == 0 || _sound > MAX_GUI_SOUNDS) return;
-
-    guiSound* entry = &guiSounds[_sound - 1];
-    if (!entry->active) return;
-
-    alSourcef(entry->source, AL_GAIN, _volume);
-    if (_loop) alSourcei(entry->source, AL_LOOPING, AL_TRUE);
-    alSourcePlay(entry->source);
-
-    ALint state;
-    alGetSourcei(entry->source, AL_SOURCE_STATE, &state);
-}
-
-void guiSoundStop(ALuint _sound) {
-    guiSound* entry = &guiSounds[_sound - 1];
-    if (!entry->active) return;
-    alSourceStop(entry->source);
-}
-
-void guiSoundFree(ALuint sound) {
-    if (sound == 0 || sound > MAX_GUI_SOUNDS) return;
-
-    guiSound* entry = &guiSounds[sound - 1];
-    if (!entry->active) return;
-
-    alSourceStop(entry->source);
-    alDeleteSources(1, &entry->source);
-    alDeleteBuffers(1, &entry->buffer);
-
-    entry->active = false;
-}
-
-void guiSoundFreeAll() {
-    for (int i = 0; i < MAX_GUI_SOUNDS; i++) {
-        if (guiSounds[i].active) guiSoundFree((ALuint)(i + 1)); 
-    }
 }

@@ -12,24 +12,21 @@ typedef struct {
     ALuint buffer;
     ALuint source;
     bool active;
-} guiSound;
-
-#define MAX_GUI_SOUNDS 128
-
-static guiSound guiSounds[MAX_GUI_SOUNDS];
+} soundObject;
 
 extern ALCdevice* audioDevice;
 extern ALCcontext* audioContext;
-extern guiSound beep;
-extern guiSound boop;
+extern soundObject beep;
+extern soundObject boop;
 
 bool audioSystemInit();
 void audioSystemShutdown();
 ALuint loadSound(const char* _filename, bool _is3D);
-ALuint guiSoundSource(ALuint _buffer);
-void guiSoundPlay(ALuint _sound, float _volume, bool _loop);
-void guiSoundStop(ALuint _sound);
-void guiSoundFree(ALuint sound);
-void guiSoundFreeAll();
+void soundPlay(ALuint _sound, float _volume, bool _loop);
+void soundStop(ALuint _sound);
+void soundFree(ALuint _sound);
+void soundFreeAll();
+
+static ALuint guiSoundSource(ALuint _buffer);
 
 #endif
