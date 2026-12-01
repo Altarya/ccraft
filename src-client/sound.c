@@ -132,11 +132,6 @@ void guiSoundPlay(ALuint _sound, float _volume, bool _loop) {
 
     ALint state;
     alGetSourcei(entry->source, AL_SOURCE_STATE, &state);
-
-    SDL_Log("Audio: Source state = %s",
-    state == AL_PLAYING ? "PLAYING" :
-    state == AL_PAUSED ? "PAUSED" :
-    state == AL_STOPPED ? "STOPPED" : "INITIAL");
 }
 
 void guiSoundStop(ALuint _sound) {
