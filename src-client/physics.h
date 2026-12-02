@@ -15,5 +15,7 @@ b3BodyId physicsCreateDynamicCapsule(b3Pos position, float radius, float halfSeg
 void physicsDestroyBody(b3BodyId bodyId);
 bool physicsGetBodyTransform(b3BodyId bodyId, b3WorldTransform *transform);
 b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction);
+b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCount, int32_t *indices, int triangleCount, b3MeshData **meshDataOut);
+void physicsDestroyStaticMesh(b3BodyId bodyId, b3MeshData *meshData);
 
 #endif

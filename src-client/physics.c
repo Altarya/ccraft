@@ -331,3 +331,84 @@ b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction)
 
     return cube;
 }
+
+b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCount, int32_t *indices, int triangleCount, b3MeshData **meshDataOut) {
+    if (meshDataOut)
+        *meshDataOut = NULL;
+
+    if (!physicsInitialized ||
+        !vertices ||
+        !indices ||
+        !meshDataOut ||
+        vertexCount < 3 ||
+        triangleCount < 1)
+        return b3_nullBodyId;
+
+    // Construct the collision mesh.
+    b3MeshDef meshDef = {0};
+
+    meshDef.vertices = vertices;
+    meshDef.stride = sizeof(b3Vec3);
+    meshDef.indices = indices;
+    meshDef.vertexCount = vertexCount;
+    meshDef.triangleCount = triangleCount;
+
+    // Weld shared vertices and identify adjacent triangle edges.
+    meshDef.weldVertices = true;
+    meshDef.identifyEdges = true;
+
+    b3MeshData *meshData = b3CreateMesh(
+        &meshDef,
+        NULL,
+        0
+    );
+
+    if (!meshData)
+        return b3_nullBodyId;
+
+    // Create the static body.
+    b3BodyDef bodyDef = b3DefaultBodyDef();
+
+    bodyDef.type = b3_staticBody;
+    bodyDef.position = position;
+
+    b3BodyId bodyId = b3CreateBody(
+        physicsWorld,
+        &bodyDef
+    );
+
+    if (!b3Body_IsValid(bodyId)) {
+        b3DestroyMesh(meshData);
+        return b3_nullBodyId;
+    }
+
+    // Attach the triangle mesh.
+    b3ShapeDef shapeDef = b3DefaultShapeDef();
+
+    b3ShapeId shapeId = b3CreateMeshShape(
+        bodyId,
+        &shapeDef,
+        meshData,
+        (b3Vec3){1.0f, 1.0f, 1.0f}
+    );
+
+    if (!b3Shape_IsValid(shapeId)) {
+        b3DestroyBody(bodyId);
+        b3DestroyMesh(meshData);
+        return b3_nullBodyId;
+    }
+
+    // The caller now owns meshData.
+    *meshDataOut = meshData;
+
+    return bodyId;
+}
+
+void physicsDestroyStaticMesh(b3BodyId bodyId, b3MeshData *meshData) {
+    // Destroy the shape/body before its referenced mesh data.
+    if (b3Body_IsValid(bodyId))
+        b3DestroyBody(bodyId);
+
+    if (meshData)
+        b3DestroyMesh(meshData);
+}

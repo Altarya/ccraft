@@ -288,7 +288,7 @@ fail:
     return false;
 }
 
-Corner *voxelCornerInit(void) {
+Corner *voxelCornerInit() {
     Corner *corner = SDL_calloc(1, sizeof(*corner));
 
     if (!corner)
@@ -297,7 +297,10 @@ Corner *voxelCornerInit(void) {
     corner->gpuMesh.vertexBuffer.idx = UINT16_MAX;
     corner->gpuMesh.indexBuffer.idx = UINT16_MAX;
 
+    corner->physicsBody = b3_nullBodyId;
+
     corner->dirty = true;
+    corner->collisionDirty = true;
 
     return corner;
 }
@@ -305,6 +308,8 @@ Corner *voxelCornerInit(void) {
 void voxelCornerDestroy(Corner *corner) {
     if (!corner)
         return;
+
+    physicsDestroyStaticMesh(corner->physicsBody, corner->physicsMesh);
 
     rendererDestroyMesh(&corner->gpuMesh);
     primitiveDestroy(&corner->mesh);
@@ -346,6 +351,100 @@ bool voxelRebuildCorner(Corner *corner) {
     }
 
     corner->dirty = false;
+
+    return true;
+}
+
+bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition) {
+    if (!corner)
+        return false;
+
+    // Remove the previous collision representation.
+    physicsDestroyStaticMesh(
+        corner->physicsBody,
+        corner->physicsMesh
+    );
+
+    corner->physicsBody = b3_nullBodyId;
+    corner->physicsMesh = NULL;
+
+    // Empty corners don't need collision.
+    if (corner->mesh.vertexCount == 0 ||
+        corner->mesh.indexCount == 0) {
+        corner->collisionDirty = false;
+        return true;
+    }
+
+    if (corner->mesh.indexCount % 3 != 0)
+        return false;
+
+    // Box3D requires position-only vertices.
+    b3Vec3 *vertices = SDL_malloc(
+        (size_t)corner->mesh.vertexCount * sizeof(b3Vec3)
+    );
+
+    int32_t *indices = SDL_malloc(
+        (size_t)corner->mesh.indexCount * sizeof(int32_t)
+    );
+
+    if (!vertices || !indices) {
+        SDL_free(vertices);
+        SDL_free(indices);
+        return false;
+    }
+
+    // Extract positions from the existing visual mesh.
+    for (uint32_t i = 0; i < corner->mesh.vertexCount; ++i) {
+        const Vertex3D *source = &corner->mesh.vertices[i];
+
+        vertices[i] = (b3Vec3) {
+            source->x,
+            source->y,
+            source->z
+        };
+    }
+
+    // Convert the indices to Box3D's signed index type.
+    for (uint32_t i = 0; i < corner->mesh.indexCount; ++i) {
+        uint32_t index = corner->mesh.indices[i];
+
+        if (index >= corner->mesh.vertexCount ||
+            index > INT32_MAX) {
+            SDL_free(vertices);
+            SDL_free(indices);
+            return false;
+        }
+
+        indices[i] = (int32_t)index;
+    }
+
+    // Reverse triangle winding so collision faces point outward.
+    for (uint32_t i = 0; i < corner->mesh.indexCount; i += 3) {
+        int32_t temp = indices[i + 1];
+        indices[i + 1] = indices[i + 2];
+        indices[i + 2] = temp;
+    }
+
+    corner->physicsBody = physicsCreateStaticMesh(
+        worldPosition,
+        vertices,
+        (int)corner->mesh.vertexCount,
+        indices,
+        (int)(corner->mesh.indexCount / 3),
+        &corner->physicsMesh
+    );
+
+    SDL_free(vertices);
+    SDL_free(indices);
+
+    if (!b3Body_IsValid(corner->physicsBody)) {
+        corner->physicsBody = b3_nullBodyId;
+        corner->physicsMesh = NULL;
+        corner->collisionDirty = true;
+        return false;
+    }
+
+    corner->collisionDirty = false;
 
     return true;
 }

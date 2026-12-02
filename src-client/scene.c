@@ -28,7 +28,7 @@ static GPUMesh physicsTestMeshes[5];
 static bool physicsTestMeshReady[5] = { false };
 static bool physicsTestSceneInitialized = false;
 
-static vec3 physicsTestPlatformPosition = { 0.0f, 0.0f, 0.0f };
+static vec3 physicsTestPlatformPosition = { 0.0f, 5.0f, 0.0f };
 
 #define MAX_THROWN_CUBES 64
 
@@ -305,6 +305,31 @@ static void throwCubeFromCamera() {
     }
 
     thrownCubes[thrownCubeCount++] = cube;
+}
+
+static bool rebuildTerrainCornerCollision(Corner *corner, int64_t globalCornerX, int64_t globalCornerY, int64_t globalCornerZ) {
+    if (!corner || !corner->collisionDirty)
+        return true;
+
+    b3Pos position = {
+        (double)(globalCornerX * CORNER_SIZE),
+        (double)(globalCornerY * CORNER_SIZE),
+        (double)(globalCornerZ * CORNER_SIZE)
+    };
+
+    bool result = voxelRebuildCornerCollision(corner, position);
+    if (!result) {
+        SDL_Log(
+            "Failed to rebuild terrain collision (%lld, %lld, %lld)",
+            (long long)globalCornerX,
+            (long long)globalCornerY,
+            (long long)globalCornerZ
+        );
+
+        return false;
+    }
+
+    return true;
 }
 
 /*
@@ -589,6 +614,7 @@ static Corner *ensureTerrainCorner(int64_t globalCornerX, int64_t globalCornerY,
                 (long long)globalCornerZ
             );
         }
+        rebuildTerrainCornerCollision(corner, globalCornerX, globalCornerY, globalCornerZ);
     }
 
     return corner;
@@ -728,8 +754,19 @@ static void ensureTerrainAroundCamera(void) {
                         (long long)islandY,
                         (long long)z
                     );
+
+                    continue;
                 }
+
+                corner->collisionDirty = true;
             }
+
+            rebuildTerrainCornerCollision(
+                corner,
+                x,
+                islandY,
+                z
+            );
         }
     }
 
@@ -808,15 +845,6 @@ static void mainMenuUnload() {
 static void gameLoad() {
     setScene(INGAME);
 
-    if (!physicsInit()) {
-        SDL_Log("Failed to initialize physics.");
-        return;
-    }
-
-    if (!createPhysicsTestScene()) {
-        SDL_Log("Physics test scene initialization failed.");
-    }
-
     SDL_HideCursor();
     SDL_SetWindowRelativeMouseMode(gameWindow, true);
     SDL_CaptureMouse(true);
@@ -854,6 +882,15 @@ static void setupLoad(void) {
     );
 
     setRmlDocDisplay(loadingScreenDoc, true);
+
+    if (!physicsInit()) {
+        SDL_Log("Failed to initialize physics.");
+        return;
+    }
+
+    if (!createPhysicsTestScene()) {
+        SDL_Log("Physics test scene initialization failed.");
+    }
 
     if (!voxelWorldInit(&testWorld)) {
         SDL_Log("Failed to initialize voxel world.");

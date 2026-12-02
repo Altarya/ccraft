@@ -7,6 +7,7 @@
 
 #include "prims.h"
 #include "renderer.h"
+#include "physics.h"
 
 /*
  * A corner contains 32x32x32 blocks.
@@ -62,12 +63,19 @@ typedef struct {
     Mesh mesh;
     GPUMesh gpuMesh;
 
+    // Static terrain collision body.
+    b3BodyId physicsBody;
+
     bool dirty;
+    bool collisionDirty;
     bool hasBlocks;
+
+    b3MeshData *physicsMesh;
 } Corner;
 
-Corner *voxelCornerInit(void);
+Corner *voxelCornerInit();
 void voxelCornerDestroy(Corner *corner);
 bool voxelRebuildCorner(Corner *corner);
+bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition);
 
 #endif
