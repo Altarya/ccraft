@@ -13,23 +13,43 @@ ffi.cdef [[
     void testPrint(char *_mess);
     int printf (const char *__restrict __format, ...);
 
-    typedef int ivec2[2];
-    typedef int                     ivec3[3];
-    typedef int                     ivec4[4];
+    typedef enum {
+        MAIN_MENU = 0,
+        INGAME
+    } gameStateList;
 
-    typedef float                   vec2[2];
-    typedef float                   vec3[3];
+    typedef struct {
+        void (*load)(void);
+        void (*unload)(void);
+    } gameScene;
+
+
+    extern gameStateList gameState;
+    extern gameScene gameSceneList[2];
+
+    void *loadRmlDoc(char *_docName);
+    void setRmlDocDisplay(void *_doc, bool _state);
+    void unloadRmlDoc(void *_doc);
+    void closeMainMenu();
+    void showMainMenu();
+
+    typedef int ivec2[2];
+    typedef int ivec3[3];
+    typedef int ivec4[4];
+
+    typedef float vec2[2];
+    typedef float vec3[3];
     typedef float vec4[4];
-    typedef vec4                    versor;     /* |x, y, z, w| -> w is the last */
-    typedef vec3                    mat3[3];
-    typedef vec2                    mat3x2[3];  /* [col (3), row (2)] */
-    typedef vec4                    mat3x4[3];  /* [col (3), row (4)] */
-    typedef vec2  mat2[2];
-    typedef vec3                    mat2x3[2];  /* [col (2), row (3)] */
-    typedef vec4                    mat2x4[2];  /* [col (2), row (4)] */
-    typedef vec4  mat4[4];
-    typedef vec2                    mat4x2[4];  /* [col (4), row (2)] */
-    typedef vec3                    mat4x3[4];  /* [col (4), row (3)] */
+    typedef vec4 versor;
+    typedef vec3 mat3[3];
+    typedef vec2 mat3x2[3];
+    typedef vec4 mat3x4[3];
+    typedef vec2 mat2[2];
+    typedef vec3 mat2x3[2];
+    typedef vec4 mat2x4[2];
+    typedef vec4 mat4[4];
+    typedef vec2 mat4x2[4];
+    typedef vec3 mat4x3[4];
 
     typedef char ALboolean;
     typedef char ALchar;

@@ -8,6 +8,7 @@
 #include <cstring>
 
 Rml::Context* context = nullptr;
+Rml::ElementDocument* mainMenuDocument = nullptr;
 static RmlUi_Renderer_bgfx* renderer = nullptr;
 static SystemInterface_SDL* sdlInterface = nullptr;
 
@@ -385,15 +386,37 @@ void* initRmlUi(void **_rendererptr, void *_window, lua_State *_L) {
     Rml::LoadFontFace("resources/fonts/Roboto-Regular.ttf");
     Rml::Lua::Initialise(_L);
 
-    Rml::ElementDocument* document = context->LoadDocument("resources/gui/main_menu.rml");
+    mainMenuDocument = context->LoadDocument("./resources/gui/main_menu.rml");
 
-    if (document)
-        document->Show();
+    if (mainMenuDocument) mainMenuDocument->Show();
 
     SDL_assert(Rml::GetRenderInterface() == renderer);
     SDL_assert(Rml::GetSystemInterface() == sdlInterface);
 
     return context;
+}
+
+void *loadRmlDoc(char *_docName) {
+    Rml::ElementDocument *doc = context->LoadDocument(_docName);
+    return doc;
+}
+
+void setRmlDocDisplay(void *_doc, bool _state) {
+    Rml::ElementDocument *doc = (Rml::ElementDocument *)_doc;
+    _state ? doc->Show() : doc->Hide();
+}
+
+void unloadRmlDoc(void *_doc) {
+    Rml::ElementDocument *doc = (Rml::ElementDocument *)_doc;
+    doc->Close();
+}
+
+void closeMainMenu() {
+    mainMenuDocument->Hide();
+}
+
+void showMainMenu() {
+    mainMenuDocument->Show();
 }
 
 void updateRmlUi(void *_context) {

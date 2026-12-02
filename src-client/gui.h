@@ -104,6 +104,12 @@ void* initRmlUi(void **_rendererptr, void *_window, lua_State *_L);
 void updateRmlUi(void *_context);
 void shutdownRml();
 void updateRmlUiInput(void *_context, SDL_Event _event);
+
+void *loadRmlDoc(char *_docName);
+void setRmlDocDisplay(void *_doc, bool _state);
+void unloadRmlDoc(void *_doc);
+void closeMainMenu();
+void showMainMenu();
 #ifdef __cplusplus
 }
 #endif

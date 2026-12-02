@@ -1,0 +1,19 @@
+#ifndef SCENEHED
+#define SCENEHED
+
+typedef enum {
+    MAIN_MENU = 0,
+    INGAME
+} gameStateList;
+
+typedef struct {
+    void (*load)(void);
+    void (*unload)(void);
+} gameScene;
+
+extern gameStateList gameState;
+extern gameScene gameSceneList[2];
+
+void setupScenes();
+
+#endif

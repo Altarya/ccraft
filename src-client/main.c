@@ -1,3 +1,4 @@
+#include "scene.h"
 #include "window.h"
 #include "debug.h"
 #include "gui.h"
@@ -51,6 +52,8 @@ int main(int32_t _argc, char** _argv) {
 
         void* RmlContext = initRmlUi(&RmlRender, gameWindow, LuaVM.Lua);
 
+        setupScenes();
+
         mat4 rml_view;
         mat4 rml_projection;
         setupOrthographicView(rml_view, rml_projection);
@@ -77,17 +80,9 @@ int main(int32_t _argc, char** _argv) {
         bgfx_set_view_frame_buffer(1, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE);
         bgfx_set_view_scissor(1, 0, 0, 0, 0);
 
-        bgfx_set_view_transform(
-            1,
-            (const float*)rml_view,
-            (const float*)rml_projection
-        );
+        bgfx_set_view_transform(1, (const float*)rml_view, (const float*)rml_projection);
 
-        bgfx_set_view_transform(
-            0,
-            (const float*)perspectiveView,
-            (const float*)perspectiveProjection
-        );
+        bgfx_set_view_transform(0, (const float*)perspectiveView, (const float*)perspectiveProjection);
 
         rendererInit();
 
@@ -112,6 +107,8 @@ int main(int32_t _argc, char** _argv) {
         rendererUploadMesh(&sphereGPU, &sphereCPU);
         rendererUploadMesh(&planeGPU, &planeCPU);
         primitiveDestroy(&cubeCPU);
+        primitiveDestroy(&sphereCPU);
+        primitiveDestroy(&planeCPU);
 
         vec3 cube_position = { 0.0f, 0.0f, 0.0f };
         vec3 plane_position = { 0.0f, -1.0f, 0.0f };
@@ -143,23 +140,36 @@ int main(int32_t _argc, char** _argv) {
                 updateRmlUiInput(RmlContext, event);
             }
 
-            bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
-            bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+            switch(gameState) {
+                case INGAME:
+                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+                    bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-            transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
-            transformMesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
-            transformMesh(plane_transform, plane_position, cube_rotation, cube_scale);
+                    bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+                    bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
 
-            bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-            bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+                    bgfx_touch(0);
+                    bgfx_touch(1);
+                break;
+                case MAIN_MENU:
+                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+                    bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-            bgfx_set_view_transform(0, perspectiveView, perspectiveProjection);
+                    bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+                    bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
 
-            rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &cube_texture);
-            rendererDrawMesh(&sphereGPU, basicProgram, 0, sphere_transform, NULL);
-            rendererDrawMesh(&planeGPU, basicProgram, 0, plane_transform, NULL);
+                    transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
+                    transformMesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
+                    transformMesh(plane_transform, plane_position, cube_rotation, cube_scale);
 
-            bgfx_touch(1);
+                    rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &cube_texture);
+                    rendererDrawMesh(&sphereGPU, basicProgram, 0, sphere_transform, NULL);
+                    rendererDrawMesh(&planeGPU, basicProgram, 0, plane_transform, NULL);
+
+                    bgfx_touch(0);
+                    bgfx_touch(1);
+                break;
+            }
 
             debugLoop();
 

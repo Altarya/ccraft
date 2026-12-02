@@ -13,5 +13,6 @@
 
 #include <cglm/cglm.h>
 #include "direction.h"
+#include "scene.h"
 
 #endif
