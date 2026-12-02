@@ -56,7 +56,7 @@ bgfx_shader_handle_t loadShader(const char *path) {
     FILE *file = fopen(path, "rb");
 
     if (!file) {
-        fprintf(stderr, "Could not open shader: %s\n", path);
+        SDL_Log("Could not open shader: %s", path);
         return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
     }
 
@@ -312,19 +312,16 @@ bool rendererLoadTexture(GPUTexture *texture, const char *path)
     SDL_Surface *loaded = IMG_Load(path);
 
     if (!loaded) {
-        fprintf(stderr, "IMG_Load failed: %s\n", SDL_GetError());
+        SDL_Log("IMG_Load failed: %s", SDL_GetError());
         return false;
     }
 
-    SDL_Surface *rgba = SDL_ConvertSurface(
-        loaded,
-        SDL_PIXELFORMAT_RGBA32
-    );
+    SDL_Surface *rgba = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_RGBA32);
 
     SDL_DestroySurface(loaded);
 
     if (!rgba) {
-        fprintf(stderr, "SDL_ConvertSurface failed: %s\n", SDL_GetError());
+        SDL_Log("SDL_ConvertSurface failed: %s\n", SDL_GetError());
         return false;
     }
 
@@ -400,8 +397,7 @@ bool rendererLoadTexture(GPUTexture *texture, const char *path)
 }
 
 void rendererDestroyTexture(GPUTexture *texture) {
-    if (!texture)
-        return;
+    if (!texture) return;
 
     if (texture->handle.idx != (uint16_t)BGFX_INVALID_HANDLE) {
         bgfx_destroy_texture(texture->handle);
@@ -416,22 +412,19 @@ void rendererShutdown() {
     SDL_Log("Shutting down 3D renderer...");
 
     // Shader program (also destroys shaders created with destroyShaders=true)
-    if (basicProgram.idx != (uint16_t)BGFX_INVALID_HANDLE)
-    {
+    if (basicProgram.idx != (uint16_t)BGFX_INVALID_HANDLE) {
         bgfx_destroy_program(basicProgram);
         basicProgram.idx = (uint16_t)BGFX_INVALID_HANDLE;
     }
 
     // Sampler uniform
-    if (textureSampler.idx != (uint16_t)BGFX_INVALID_HANDLE)
-    {
+    if (textureSampler.idx != (uint16_t)BGFX_INVALID_HANDLE) {
         bgfx_destroy_uniform(textureSampler);
         textureSampler.idx = (uint16_t)BGFX_INVALID_HANDLE;
     }
 
     // Default white texture
-    if (default_white_texture.handle.idx != (uint16_t)BGFX_INVALID_HANDLE)
-    {
+    if (default_white_texture.handle.idx != (uint16_t)BGFX_INVALID_HANDLE) {
         bgfx_destroy_texture(default_white_texture.handle);
         default_white_texture.handle.idx = (uint16_t)BGFX_INVALID_HANDLE;
         default_white_texture.width = 0;
