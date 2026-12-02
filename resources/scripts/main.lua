@@ -27,11 +27,11 @@ ffi.cdef [[
 
     void testPrint(char *_mess);
     int printf (const char *__restrict __format, ...);
-    ALuint loadSound(const char* _filename, bool _is3D);
+    soundObject loadSound(const char* _filename, bool _is3D);
     ALuint guiSoundSource(ALuint _buffer);
-    void soundPlay(ALuint _sound, float _volume, bool _loop);
-    void soundStop(ALuint _sound);
-    void soundFree(ALuint sound);
+    void soundPlay(soundObject _sound, float _volume, bool _loop);
+    void soundStop(soundObject _sound);
+    void soundFree(const soundObject *_sound);
     void soundFreeAll();
 ]]
 C = ffi.C
@@ -39,8 +39,8 @@ Ccast = ffi.cast
 --Test FFI
 C.printf("printf() ran\nStandard C library functions work\n")
 C.testPrint(Ccast("char *", "testPrint() ran\nccraft custom functions work"))
-C.soundPlay(C.beep.buffer, 1.0, false)
-C.soundPlay(C.boop.buffer, 1.0, false)
+C.soundPlay(C.beep, 1.0, false)
+C.soundPlay(C.boop, 1.0, false)
 
 --[[
     Lua Functions And Globals

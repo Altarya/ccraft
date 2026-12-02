@@ -11,7 +11,7 @@
 typedef struct {
     ALuint buffer;
     ALuint source;
-    bool active;
+    bool is3D;
 } soundObject;
 
 extern ALCdevice* audioDevice;
@@ -21,10 +21,10 @@ extern soundObject boop;
 
 bool audioSystemInit();
 void audioSystemShutdown();
-ALuint loadSound(const char* _filename, bool _is3D);
-void soundPlay(ALuint _sound, float _volume, bool _loop);
-void soundStop(ALuint _sound);
-void soundFree(ALuint _sound);
+soundObject loadSound(const char* _filename, bool _is3D);
+void soundPlay(soundObject _sound, float _volume, bool _loop);
+void soundStop(soundObject _sound);
+void soundFree(const soundObject *_sound);
 void soundFreeAll();
 
 static ALuint guiSoundSource(ALuint _buffer);

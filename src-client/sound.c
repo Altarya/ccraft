@@ -1,6 +1,14 @@
 #include <stb_vorbis.c>
 #include "sound.h"
 
+bool compareSounds(const soundObject *a, const soundObject *b) {
+    return a->buffer == b->buffer;
+}
+
+#define T vec_sound, soundObject
+#define i_eq compareSounds
+#include <stc/vec.h>
+
 ALCdevice* audioDevice = NULL;
 ALCcontext* audioContext = NULL;
 soundObject beep = {0};
@@ -8,9 +16,7 @@ soundObject boop = {0};
 
 static uint64_t guiSoundCount = 0;
 
-#define MAX_GUI_SOUNDS 128
-
-static soundObject guiSounds[MAX_GUI_SOUNDS];
+vec_sound sounds;
 
 bool audioSystemInit() {
     audioDevice = alcOpenDevice(NULL);
@@ -51,6 +57,8 @@ bool audioSystemInit() {
 
     alListenerfv(AL_ORIENTATION, orientation);
 
+    sounds = vec_sound_init();
+
     SDL_Log("OpenAL: Initialized successfully");
 
     return true;
@@ -69,16 +77,18 @@ void audioSystemShutdown() {
     }
 }
 
-ALuint loadSound(const char* _filename, bool _is3D) {
+soundObject loadSound(const char* _filename, bool _is3D) {
     int channels;
     int sampleRate;
     short* samples;
+
+    soundObject sound = {0};
 
     int sampleCount = stb_vorbis_decode_filename(_filename, &channels, &sampleRate, &samples);
 
     if (sampleCount < 0) {
         SDL_Log("Audio: Failed to decode OGG: %s", _filename);
-        return 0;
+        return sound;
     }
 
     ALenum format;
@@ -89,62 +99,49 @@ ALuint loadSound(const char* _filename, bool _is3D) {
         format = AL_FORMAT_STEREO16;
     else {
         SDL_free(samples);
-        return 0;
+        return sound;
     }
 
-    ALuint buffer;
-
-    alGenBuffers(1, &buffer);
-    alBufferData(buffer, format, samples, sampleCount * channels * sizeof(short), sampleRate);
+    alGenBuffers(1, &sound.buffer);
+    alBufferData(sound.buffer, format, samples, sampleCount * channels * sizeof(short), sampleRate);
 
     SDL_free(samples);
 
-    guiSounds[guiSoundCount].buffer = buffer;
-    guiSounds[guiSoundCount].active = TRUE;
+    vec_sound_push(&sounds, sound);
 
     if (!_is3D) {
-        guiSoundSource(buffer);
+        sound.source = guiSoundSource(sound.buffer);
     }
 
-    return buffer;
+    return sound;
 }
 
-void soundPlay(ALuint _sound, float _volume, bool _loop) {
-    if (_sound == 0 || _sound > MAX_GUI_SOUNDS) return;
+void soundPlay(soundObject _sound, float _volume, bool _loop) {
 
-    soundObject* entry = &guiSounds[_sound - 1];
-    if (!entry->active) return;
-
-    alSourcef(entry->source, AL_GAIN, _volume);
-    if (_loop) alSourcei(entry->source, AL_LOOPING, AL_TRUE);
-    alSourcePlay(entry->source);
-
-    ALint state;
-    alGetSourcei(entry->source, AL_SOURCE_STATE, &state);
+    alSourcef(_sound.source, AL_GAIN, _volume);
+    if (_loop) alSourcei(_sound.source, AL_LOOPING, AL_TRUE);
+    alSourcePlay(_sound.source);
 }
 
-void soundStop(ALuint _sound) {
-    soundObject* entry = &guiSounds[_sound - 1];
-    if (!entry->active) return;
-    alSourceStop(entry->source);
+void soundStop(soundObject _sound) {
+    alSourceStop(_sound.source);
 }
 
-void soundFree(ALuint _sound) {
-    if (_sound == 0 || _sound > MAX_GUI_SOUNDS) return;
+void soundFree(const soundObject *_sound) {
+    vec_sound_iter i = vec_sound_find(&sounds, *_sound);
 
-    soundObject* entry = &guiSounds[_sound - 1];
-    if (!entry->active) return;
+    alSourceStop(_sound->source);
+    alDeleteSources(1, &_sound->source);
+    alDeleteBuffers(1, &_sound->buffer);
 
-    alSourceStop(entry->source);
-    alDeleteSources(1, &entry->source);
-    alDeleteBuffers(1, &entry->buffer);
-
-    entry->active = false;
+    vec_sound_erase_at(&sounds, i);
 }
 
 void soundFreeAll() {
-    for (int i = 0; i < MAX_GUI_SOUNDS; i++) {
-        if (guiSounds[i].active) soundFree((ALuint)(i + 1)); 
+    while (vec_sound_size(&sounds) > 0) {
+        const soundObject *sound = vec_sound_at(&sounds, 0);
+        soundFree(sound);
+        vec_sound_erase_at(&sounds, vec_sound_begin(&sounds));
     }
 }
 
@@ -155,11 +152,8 @@ static ALuint guiSoundSource(ALuint _buffer) {
     alSourcei(source, AL_BUFFER, _buffer);
 
     alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
-    alSource3f(source, AL_POSITION, 0, 0, 0);
+    alSource3f(source, AL_POSITION, 0, 0, 0); // TODO: sync with player position
     alSourcef(source, AL_ROLLOFF_FACTOR, 0);
-
-    guiSounds[guiSoundCount].source = source;
-    guiSoundCount++;
 
     return source;
 }

@@ -12,7 +12,7 @@
         <img src="../textures/test.png" />
         <div class="buttons">
             <button onclick="print('Stub')">New Game</button>
-            <button onmouseover="C.soundPlay(C.beep.buffer, 1.0, false)" onclick="C.soundPlay(C.boop.buffer, 1.0, false)">Options</button>
+            <button onmouseover="C.soundPlay(C.beep, 1.0, false)" onclick="C.soundPlay(C.boop, 1.0, false)">Options</button>
             <button>Quit</button>
         </div>
     </body>
