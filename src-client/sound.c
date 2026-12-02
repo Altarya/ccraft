@@ -75,6 +75,7 @@ void audioSystemShutdown() {
         alcCloseDevice(audioDevice);
         audioDevice = NULL;
     }
+    vec_sound_drop(&sounds);
 }
 
 soundObject loadSound(const char* _filename, bool _is3D) {
