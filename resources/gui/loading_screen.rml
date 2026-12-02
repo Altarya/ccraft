@@ -1,0 +1,19 @@
+<rml>
+    <head>
+        <link type="text/rcss" href="./html_style.rcss" />
+        <link type="text/rcss" href="./menu.rcss" />
+        <script src="../scripts/test.lua"></script>
+        <title>ccraft main menu</title>
+    </head>
+    <body>
+        <div>
+            <h1>Loading...</h1>
+        </div>
+        <div class="textbox">
+            <h2>LOADING_TEXT</h2>
+        </div>
+        <div class="buttons">
+            <button>Quit</button>
+        </div>
+    </body>
+</rml>

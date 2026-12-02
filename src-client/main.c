@@ -141,16 +141,6 @@ int main(int32_t _argc, char** _argv) {
             }
 
             switch(gameState) {
-                case INGAME:
-                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
-                    bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
-
-                    bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-                    bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-
-                    bgfx_touch(0);
-                    bgfx_touch(1);
-                break;
                 case MAIN_MENU:
                     bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
                     bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
@@ -165,6 +155,34 @@ int main(int32_t _argc, char** _argv) {
                     rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &cube_texture);
                     rendererDrawMesh(&sphereGPU, basicProgram, 0, sphere_transform, NULL);
                     rendererDrawMesh(&planeGPU, basicProgram, 0, plane_transform, NULL);
+
+                    bgfx_touch(0);
+                    bgfx_touch(1);
+                break;
+
+                case LOADING:
+                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+                    bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+
+                    bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+                    bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+
+                    glm_vec3_add(cube_rotation, (float[3]){0.0f, -0.005f, 0.0f}, cube_rotation);
+
+                    transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
+
+                    rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &cube_texture);
+
+                    bgfx_touch(0);
+                    bgfx_touch(1);
+                break;
+
+                case INGAME:
+                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+                    bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+
+                    bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+                    bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
 
                     bgfx_touch(0);
                     bgfx_touch(1);

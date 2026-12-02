@@ -3,7 +3,8 @@
 
 typedef enum {
     MAIN_MENU = 0,
-    INGAME
+    LOADING,
+    INGAME,
 } gameStateList;
 
 typedef struct {
@@ -12,7 +13,7 @@ typedef struct {
 } gameScene;
 
 extern gameStateList gameState;
-extern gameScene gameSceneList[2];
+extern gameScene gameSceneList[3];
 
 void setupScenes();
 

@@ -15,7 +15,8 @@ ffi.cdef [[
 
     typedef enum {
         MAIN_MENU = 0,
-        INGAME
+        LOADING,
+        INGAME,
     } gameStateList;
 
     typedef struct {
@@ -25,7 +26,7 @@ ffi.cdef [[
 
 
     extern gameStateList gameState;
-    extern gameScene gameSceneList[2];
+    extern gameScene gameSceneList[3];
 
     void *loadRmlDoc(char *_docName);
     void setRmlDocDisplay(void *_doc, bool _state);
