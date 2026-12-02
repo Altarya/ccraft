@@ -1,7 +1,9 @@
+
 #ifndef PRIMSHED
 #define PRIMSHED
 
 #include "camera.h"
+#include "physics.h"
 
 typedef struct
 {
@@ -23,6 +25,11 @@ typedef struct
 Mesh primitiveCube(float size, vec4 rgba);
 Mesh primitiveSphere(float radius, uint32_t segments, uint32_t rings, vec4 rgba);
 Mesh primitivePlane(float width, float depth, vec4 rgba);
+Mesh primitiveCapsule(float radius, float halfSegmentLength, uint32_t segments, uint32_t rings, vec4 rgba);
 void primitiveDestroy(Mesh* mesh);
+b3BoxHull physicsPrimitiveCube(float size);
+b3Sphere physicsPrimitiveSphere(float radius);
+b3BoxHull physicsPrimitivePlane(float width, float depth, float thickness);
+b3Capsule physicsPrimitiveCapsule(float radius, float halfSegmentLength);
 
 #endif

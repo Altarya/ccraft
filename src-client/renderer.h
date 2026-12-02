@@ -24,6 +24,7 @@ typedef struct {
 extern bgfx_vertex_layout_t vertexLayout;
 extern bgfx_program_handle_t basicProgram;
 extern bgfx_uniform_handle_t textureSampler;
+extern GPUTexture testTexture;
 
 bgfx_shader_handle_t loadShader(const char *path);
 void rendererInit();

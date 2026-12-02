@@ -80,7 +80,7 @@ int main(int32_t _argc, char** _argv) {
         vec4 red   = {1.0f, 0.0f, 0.0f, 1.0f};
         vec4 green = {0.0f, 1.0f, 0.0f, 1.0f};
 
-        Mesh cubeCPU = primitiveCube(2.0f, grey);
+        Mesh cubeCPU = primitiveCube(2.0f, white);
 
         // Sphere: radius 1, 32 segments, 16 rings
         Mesh sphereCPU = primitiveSphere(1.0f, 32, 16, red);
@@ -107,8 +107,7 @@ int main(int32_t _argc, char** _argv) {
         mat4 sphere_transform;
         mat4 plane_transform;
 
-        GPUTexture cube_texture = {0};
-        rendererLoadTexture(&cube_texture, "./resources/textures/test.png");
+        rendererLoadTexture(&testTexture, "./resources/textures/test.png");
 
         while (gameIsRunning) {
             int width, height;
@@ -152,7 +151,7 @@ int main(int32_t _argc, char** _argv) {
                     transformMesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
                     transformMesh(plane_transform, plane_position, cube_rotation, cube_scale);
 
-                    rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &cube_texture);
+                    rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &testTexture);
                     rendererDrawMesh(&sphereGPU, basicProgram, 0, sphere_transform, NULL);
                     rendererDrawMesh(&planeGPU, basicProgram, 0, plane_transform, NULL);
 
@@ -171,13 +170,15 @@ int main(int32_t _argc, char** _argv) {
 
                     transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
 
-                    rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &cube_texture);
+                    rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &testTexture);
 
                     bgfx_touch(0);
                     bgfx_touch(1);
                 break;
 
                 case INGAME:
+                    physicsUpdate((float)frameDelta/1000000000.0f);
+
                     bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
                     bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
@@ -211,7 +212,7 @@ int main(int32_t _argc, char** _argv) {
         rendererDestroyMesh(&cubeGPU);
         rendererDestroyMesh(&sphereGPU);
         rendererDestroyMesh(&planeGPU);
-        rendererDestroyTexture(&cube_texture);
+        rendererDestroyTexture(&testTexture);
 
         rendererShutdown();
         bgfx_shutdown();

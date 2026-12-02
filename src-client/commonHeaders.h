@@ -14,7 +14,6 @@
 #include <xxhash.h>
 
 #include "direction.h"
-#include "scene.h"
 #include "mathHelpers.h"
 
 #endif

@@ -1,0 +1,19 @@
+
+#ifndef PHYSICSHED
+#define PHYSICSHED
+
+#include "commonHeaders.h"
+#include <box3d/box3d.h>
+
+bool physicsInit();
+void physicsUpdate(float deltaTime);
+void physicsDestroy();
+b3BodyId physicsCreateDynamicBox(b3Pos position, b3Vec3 halfExtents, float density);
+b3BodyId physicsCreateDynamicSphere(b3Pos position, float radius, float density);
+b3BodyId physicsCreateStaticPlane(b3Pos position, float width, float depth);
+b3BodyId physicsCreateDynamicCapsule(b3Pos position, float radius, float halfSegmentLength, float density);
+void physicsDestroyBody(b3BodyId bodyId);
+bool physicsGetBodyTransform(b3BodyId bodyId, b3WorldTransform *transform);
+b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction);
+
+#endif

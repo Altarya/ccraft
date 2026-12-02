@@ -3,6 +3,7 @@
 bgfx_vertex_layout_t vertexLayout = BGFX_INVALID_HANDLE;
 bgfx_program_handle_t basicProgram = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t textureSampler = BGFX_INVALID_HANDLE;
+GPUTexture testTexture = {0};
 
 static GPUTexture default_white_texture = {
     .handle = BGFX_INVALID_HANDLE,

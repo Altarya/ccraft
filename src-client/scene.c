@@ -1,9 +1,12 @@
 #include "scene.h"
 
 #include "gui.h"
+#include "renderer.h"
 #include "voxelWorld.h"
 #include "district.h"
 #include "corner.h"
+#include "physics.h"
+#include "window.h"
 
 gameStateList gameState = 0;
 gameScene gameSceneList[3] = {0};
@@ -16,6 +19,293 @@ static void *loadingScreenDoc = NULL;
 static int64_t lastTerrainCenterX = INT64_MIN;
 static int64_t lastTerrainCenterY = INT64_MIN;
 static int64_t lastTerrainCenterZ = INT64_MIN;
+
+// Physics test scene
+static b3BodyId physicsTestPlatformBody = {0};
+static b3BodyId physicsTestBodies[3] = {0};
+static GPUMesh physicsTestMeshes[5];
+
+static bool physicsTestMeshReady[5] = { false };
+static bool physicsTestSceneInitialized = false;
+
+static vec3 physicsTestPlatformPosition = { 0.0f, 0.0f, 0.0f };
+
+#define MAX_THROWN_CUBES 64
+
+static b3BodyId thrownCubes[MAX_THROWN_CUBES] = {0};
+static int thrownCubeCount = 0;
+
+static void destroyPhysicsTestScene() {
+    if (b3Body_IsValid(physicsTestBodies[0]))
+        physicsDestroyBody(physicsTestBodies[0]);
+
+    if (b3Body_IsValid(physicsTestBodies[1]))
+        physicsDestroyBody(physicsTestBodies[1]);
+
+    if (b3Body_IsValid(physicsTestBodies[2]))
+        physicsDestroyBody(physicsTestBodies[2]);
+
+    if (b3Body_IsValid(physicsTestPlatformBody))
+        physicsDestroyBody(physicsTestPlatformBody);
+
+    for (int i = 0; i < 5; ++i) {
+        if (physicsTestMeshReady[i]) {
+            rendererDestroyMesh(&physicsTestMeshes[i]);
+            physicsTestMeshReady[i] = false;
+        }
+    }
+
+    for (int i = 0; i < 3; ++i)
+        physicsTestBodies[i] = b3_nullBodyId;
+
+    for (int i = 0; i < thrownCubeCount; ++i) {
+        if (b3Body_IsValid(thrownCubes[i]))
+            physicsDestroyBody(thrownCubes[i]);
+
+        thrownCubes[i] = b3_nullBodyId;
+    }
+
+    thrownCubeCount = 0;
+
+    physicsTestSceneInitialized = false;
+}
+
+static bool uploadPhysicsTestMesh(int index, Mesh *mesh) {
+    if (!mesh)
+        return false;
+
+    bool success = rendererUploadMesh(
+        &physicsTestMeshes[index],
+        mesh
+    );
+
+    primitiveDestroy(mesh);
+
+    if (success)
+        physicsTestMeshReady[index] = true;
+
+    return success;
+}
+
+static bool createPhysicsTestScene() {
+    if (physicsTestSceneInitialized)
+        return true;
+
+    physicsTestPlatformBody = b3_nullBodyId;
+
+    for (int i = 0; i < 3; ++i)
+        physicsTestBodies[i] = b3_nullBodyId;
+
+    /*
+     * Calculate a horizontal forward direction.
+     * The platform should remain horizontal regardless
+     * of where the camera is looking vertically.
+     */
+    vec3 forward = {
+        camera.direction[0],
+        0.0f,
+        camera.direction[2]
+    };
+
+    if (glm_vec3_norm(forward) < 0.001f) {
+        glm_vec3_copy((vec3){ 0.0f, 0.0f, -1.0f}, forward);
+    }
+
+    glm_vec3_normalize(forward);
+
+    vec3 right = {
+        -forward[2],
+        0.0f,
+        forward[0]
+    };
+
+    /*
+     * Platform position.
+     */
+    glm_vec3_scale(forward, 7.0f, physicsTestPlatformPosition);
+    glm_vec3_add(
+        physicsTestPlatformPosition,
+        camera.position,
+        physicsTestPlatformPosition
+    );
+
+    // Place the platform below the camera's spawn height.
+    physicsTestPlatformPosition[1] = camera.position[1] - 2.5f;
+
+    const float platformWidth = 10.0f;
+    const float platformDepth = 8.0f;
+
+    /*
+     * Create the visible pink platform.
+     */
+    Mesh platform = primitivePlane(
+        platformWidth,
+        platformDepth,
+        (vec4){ 1.0f, 0.15f, 0.65f, 1.0f }
+    );
+
+    if (!uploadPhysicsTestMesh(0, &platform))
+        goto fail;
+
+    /*
+     * Create the static physics platform.
+     *
+     * physicsCreateStaticPlane expects the position of
+     * the upper surface, matching the graphical plane.
+     */
+    physicsTestPlatformBody = physicsCreateStaticPlane(
+        (b3Pos){
+            physicsTestPlatformPosition[0],
+            physicsTestPlatformPosition[1],
+            physicsTestPlatformPosition[2]
+        },
+        platformWidth,
+        platformDepth
+    );
+
+    if (!b3Body_IsValid(physicsTestPlatformBody))
+        goto fail;
+
+    /*
+     * Calculate the three object positions.
+     */
+    vec3 objectPosition;
+
+    // Cube: left side.
+    glm_vec3_scale(right, -2.5f, objectPosition);
+    glm_vec3_add(objectPosition, physicsTestPlatformPosition, objectPosition);
+    objectPosition[1] += 8.0f;
+
+    physicsTestBodies[0] = physicsCreateDynamicBox(
+        (b3Pos){
+            objectPosition[0],
+            objectPosition[1],
+            objectPosition[2]
+        },
+        (b3Vec3){ 0.5f, 0.5f, 0.5f },
+        1.0f
+    );
+
+    if (!b3Body_IsValid(physicsTestBodies[0])) goto fail;
+
+    // Sphere: middle.
+    glm_vec3_copy(physicsTestPlatformPosition, objectPosition);
+    objectPosition[1] += 5.0f;
+
+    physicsTestBodies[1] = physicsCreateDynamicSphere(
+        (b3Pos){
+            objectPosition[0],
+            objectPosition[1],
+            objectPosition[2]
+        },
+        0.5f,
+        1.0f
+    );
+
+    if (!b3Body_IsValid(physicsTestBodies[1])) goto fail;
+
+    // Capsule: right side.
+    glm_vec3_scale(right, 2.5f, objectPosition);
+    glm_vec3_add(objectPosition, physicsTestPlatformPosition, objectPosition);
+    objectPosition[1] += 6.0f;
+
+    physicsTestBodies[2] = physicsCreateDynamicCapsule(
+        (b3Pos){
+            objectPosition[0],
+            objectPosition[1],
+            objectPosition[2]
+        },
+        0.4f,
+        0.6f,
+        1.0f
+    );
+
+    if (!b3Body_IsValid(physicsTestBodies[2])) goto fail;
+
+    /*
+     * Upload the graphical objects.
+     */
+    Mesh cube = primitiveCube(
+        1.0f,
+        (vec4){ 1.0f, 0.45f, 0.1f, 1.0f }
+    );
+
+    if (!uploadPhysicsTestMesh(1, &cube))
+        goto fail;
+
+    Mesh sphere = primitiveSphere(
+        0.5f,
+        24,
+        16,
+        (vec4){ 0.1f, 0.75f, 1.0f, 1.0f }
+    );
+
+    if (!uploadPhysicsTestMesh(2, &sphere))
+        goto fail;
+
+    Mesh capsule = primitiveCapsule(
+        0.4f,
+        0.6f,
+        24,
+        8,
+        (vec4){ 0.3f, 1.0f, 0.3f, 1.0f }
+    );
+
+    if (!uploadPhysicsTestMesh(3, &capsule))
+        goto fail;
+
+    Mesh cube2 = primitiveCube(
+        1.0f,
+        (vec4){ 1.0f, 1.0f, 1.0f, 1.0f }
+    );
+
+    if (!uploadPhysicsTestMesh(4, &cube2))
+        goto fail;
+
+    physicsTestSceneInitialized = true;
+
+    SDL_Log("Physics test scene created.");
+
+    return true;
+
+fail:
+    SDL_Log("Failed to create physics test scene.");
+    destroyPhysicsTestScene();
+    return false;
+}
+
+static void throwCubeFromCamera() {
+    if (!physicsTestSceneInitialized)
+        return;
+
+    b3Pos origin = {
+        camera.position[0],
+        camera.position[1],
+        camera.position[2]
+    };
+
+    b3Vec3 direction = {
+        camera.direction[0],
+        camera.direction[1],
+        camera.direction[2]
+    };
+
+    b3BodyId cube = physicsThrowCube(origin, direction);
+
+    if (!b3Body_IsValid(cube))
+        return;
+
+    if (thrownCubeCount >= MAX_THROWN_CUBES) {
+        physicsDestroyBody(thrownCubes[0]);
+
+        for (int i = 1; i < MAX_THROWN_CUBES; ++i)
+            thrownCubes[i - 1] = thrownCubes[i];
+
+        --thrownCubeCount;
+    }
+
+    thrownCubes[thrownCubeCount++] = cube;
+}
 
 /*
  * Returns true if an axis-aligned corner intersects the camera frustum.
@@ -473,17 +763,59 @@ static void getCornerWorldPosition(
     );
 }
 
-static void mainMenuLoad(void) {
+static void renderPhysicsTestBody(b3BodyId bodyId, const GPUMesh *mesh, GPUTexture *tex) {
+    if (!b3Body_IsValid(bodyId) || !mesh)
+        return;
+
+    b3WorldTransform bodyTransform;
+
+    if (!physicsGetBodyTransform(bodyId, &bodyTransform))
+        return;
+
+    versor rotation = {
+        bodyTransform.q.v.x,
+        bodyTransform.q.v.y,
+        bodyTransform.q.v.z,
+        bodyTransform.q.s
+    };
+
+    mat4 transform;
+
+    glm_quat_mat4(rotation, transform);
+
+    transform[3][0] = (float)bodyTransform.p.x;
+    transform[3][1] = (float)bodyTransform.p.y;
+    transform[3][2] = (float)bodyTransform.p.z;
+
+    rendererDrawMesh(
+        mesh,
+        basicProgram,
+        0,
+        transform,
+        tex
+    );
+}
+
+static void mainMenuLoad() {
     setScene(MAIN_MENU);
     showMainMenu();
 }
 
-static void mainMenuUnload(void) {
+static void mainMenuUnload() {
     closeMainMenu();
 }
 
-static void gameLoad(void) {
+static void gameLoad() {
     setScene(INGAME);
+
+    if (!physicsInit()) {
+        SDL_Log("Failed to initialize physics.");
+        return;
+    }
+
+    if (!createPhysicsTestScene()) {
+        SDL_Log("Physics test scene initialization failed.");
+    }
 
     SDL_HideCursor();
     SDL_SetWindowRelativeMouseMode(gameWindow, true);
@@ -505,6 +837,11 @@ static void gameUnload(void) {
     lastTerrainCenterX = INT64_MIN;
     lastTerrainCenterY = INT64_MIN;
     lastTerrainCenterZ = INT64_MIN;
+
+    destroyPhysicsTestScene();
+    physicsDestroy();
+
+    gameSceneList[MAIN_MENU].load();
 }
 
 static void setupLoad(void) {
@@ -550,6 +887,32 @@ static void setupUnload(void) {
 static void gameRender(void) {
     if (!testWorldInitialized)
         return;
+
+    if (physicsTestSceneInitialized) {
+        // Draw the platform.
+        vec3 rotation = { 0.0f, 0.0f, 0.0f };
+        vec3 scale = { 1.0f, 1.0f, 1.0f };
+
+        mat4 transform;
+
+        transformMesh(
+            transform,
+            physicsTestPlatformPosition,
+            rotation,
+            scale
+        );
+
+        rendererDrawMesh(&physicsTestMeshes[0], basicProgram, 0, transform, NULL);
+
+        // Draw the dynamic bodies.
+        renderPhysicsTestBody(physicsTestBodies[0], &physicsTestMeshes[1], NULL);
+        renderPhysicsTestBody(physicsTestBodies[1], &physicsTestMeshes[2], NULL);
+        renderPhysicsTestBody(physicsTestBodies[2], &physicsTestMeshes[3], NULL);
+
+        for (int i = 0; i < thrownCubeCount; ++i) {
+            renderPhysicsTestBody(thrownCubes[i], &physicsTestMeshes[4], &testTexture);
+        }
+    }
 
     /*
      * Generate more terrain as the camera explores.
@@ -639,12 +1002,17 @@ static void tickGame(void *_event) {
         case SDL_EVENT_QUIT:
             gameIsRunning = false;
             break;
-
         case SDL_EVENT_KEY_DOWN:
             if (event->key.key == SDLK_ESCAPE)
                 gameIsRunning = false;
             break;
-
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (event->button.button == SDL_BUTTON_LEFT) {
+                const bool *keys = SDL_GetKeyboardState(NULL);
+                if (keys[SDL_SCANCODE_LSHIFT])
+                    throwCubeFromCamera();
+            }
+            break;
         case SDL_EVENT_MOUSE_MOTION: {
             vec2 pos = {
                 event->motion.x,

@@ -1,0 +1,333 @@
+
+#include "physics.h"
+#include "prims.h"
+
+#define PHYSICS_TIMESTEP (1.0f / 60.0f)
+#define PHYSICS_SUBSTEPS 4
+#define PHYSICS_MAX_STEPS 8
+
+#define PHYSICS_PLANE_THICKNESS 0.2f
+
+static b3WorldId physicsWorld = {0};
+static bool physicsInitialized = false;
+static float physicsAccumulator = 0.0f;
+
+bool physicsInit() {
+    if (physicsInitialized)
+        return true;
+
+    b3WorldDef worldDef = b3DefaultWorldDef();
+
+    // Engine coordinate system is Y-up.
+    worldDef.gravity = (b3Vec3){ 0.0f, -9.81f, 0.0f };
+
+    physicsWorld = b3CreateWorld(&worldDef);
+
+    if (!b3World_IsValid(physicsWorld))
+    {
+        physicsWorld = b3_nullWorldId;
+        return false;
+    }
+
+    physicsAccumulator = 0.0f;
+    physicsInitialized = true;
+
+    return true;
+}
+
+void physicsUpdate(float deltaTime) {
+    if (!physicsInitialized || !(deltaTime > 0.0f))
+        return;
+
+    const float maxDeltaTime =
+        PHYSICS_TIMESTEP * PHYSICS_MAX_STEPS;
+
+    if (deltaTime > maxDeltaTime)
+        deltaTime = maxDeltaTime;
+
+    physicsAccumulator += deltaTime;
+
+    int steps = 0;
+
+    while (physicsAccumulator >= PHYSICS_TIMESTEP &&
+           steps < PHYSICS_MAX_STEPS)
+    {
+        b3World_Step(
+            physicsWorld,
+            PHYSICS_TIMESTEP,
+            PHYSICS_SUBSTEPS
+        );
+
+        physicsAccumulator -= PHYSICS_TIMESTEP;
+        steps++;
+    }
+}
+
+void physicsDestroy() {
+    if (!physicsInitialized)
+        return;
+
+    b3DestroyWorld(physicsWorld);
+
+    physicsWorld = b3_nullWorldId;
+    physicsAccumulator = 0.0f;
+    physicsInitialized = false;
+}
+
+static b3BodyId createDynamicBody(b3Pos position, float density) {
+    if (!physicsInitialized || !(density > 0.0f))
+        return b3_nullBodyId;
+
+    b3BodyDef bodyDef = b3DefaultBodyDef();
+
+    bodyDef.type = b3_dynamicBody;
+    bodyDef.position = position;
+
+    return b3CreateBody(physicsWorld, &bodyDef);
+}
+
+b3BodyId physicsCreateDynamicBox(b3Pos position, b3Vec3 halfExtents, float density) {
+    if (!(halfExtents.x > 0.0f) ||
+        !(halfExtents.y > 0.0f) ||
+        !(halfExtents.z > 0.0f))
+        return b3_nullBodyId;
+
+    b3BodyId bodyId = createDynamicBody(position, density);
+
+    if (!b3Body_IsValid(bodyId))
+        return b3_nullBodyId;
+
+    b3BoxHull box = b3MakeBoxHull(
+        halfExtents.x,
+        halfExtents.y,
+        halfExtents.z
+    );
+
+    b3ShapeDef shapeDef = b3DefaultShapeDef();
+    shapeDef.density = density;
+
+    b3ShapeId shapeId = b3CreateHullShape(
+        bodyId,
+        &shapeDef,
+        &box.base
+    );
+
+    if (!b3Shape_IsValid(shapeId))
+    {
+        b3DestroyBody(bodyId);
+        return b3_nullBodyId;
+    }
+
+    return bodyId;
+}
+
+b3BodyId physicsCreateDynamicSphere(b3Pos position, float radius, float density) {
+    if (!(radius > 0.0f))
+        return b3_nullBodyId;
+
+    b3BodyId bodyId = createDynamicBody(position, density);
+
+    if (!b3Body_IsValid(bodyId))
+        return b3_nullBodyId;
+
+    b3Sphere sphere = physicsPrimitiveSphere(radius);
+
+    b3ShapeDef shapeDef = b3DefaultShapeDef();
+    shapeDef.density = density;
+
+    b3ShapeId shapeId = b3CreateSphereShape(
+        bodyId,
+        &shapeDef,
+        &sphere
+    );
+
+    if (!b3Shape_IsValid(shapeId))
+    {
+        b3DestroyBody(bodyId);
+        return b3_nullBodyId;
+    }
+
+    return bodyId;
+}
+
+b3BodyId physicsCreateStaticPlane(b3Pos position, float width, float depth) {
+    if (!physicsInitialized ||
+        !(width > 0.0f) ||
+        !(depth > 0.0f))
+        return b3_nullBodyId;
+
+    const float halfThickness =
+        PHYSICS_PLANE_THICKNESS * 0.5f;
+
+    // The supplied position represents the upper surface.
+    position.y -= halfThickness;
+
+    b3BodyDef bodyDef = b3DefaultBodyDef();
+    bodyDef.type = b3_staticBody;
+    bodyDef.position = position;
+
+    b3BodyId bodyId = b3CreateBody(physicsWorld, &bodyDef);
+
+    if (!b3Body_IsValid(bodyId))
+        return b3_nullBodyId;
+
+    b3BoxHull plane = physicsPrimitivePlane(
+        width,
+        depth,
+        PHYSICS_PLANE_THICKNESS
+    );
+
+    b3ShapeDef shapeDef = b3DefaultShapeDef();
+
+    b3ShapeId shapeId = b3CreateHullShape(
+        bodyId,
+        &shapeDef,
+        &plane.base
+    );
+
+    if (!b3Shape_IsValid(shapeId))
+    {
+        b3DestroyBody(bodyId);
+        return b3_nullBodyId;
+    }
+
+    return bodyId;
+}
+
+b3BodyId physicsCreateDynamicCapsule(b3Pos position, float radius, float halfSegmentLength, float density) {
+    if (!(radius > 0.0f) ||
+        halfSegmentLength < 0.0f)
+        return b3_nullBodyId;
+
+    b3BodyId bodyId = createDynamicBody(position, density);
+
+    if (!b3Body_IsValid(bodyId))
+        return b3_nullBodyId;
+
+    b3Capsule capsule = physicsPrimitiveCapsule(
+        radius,
+        halfSegmentLength
+    );
+
+    b3ShapeDef shapeDef = b3DefaultShapeDef();
+    shapeDef.density = density;
+
+    b3ShapeId shapeId = b3CreateCapsuleShape(
+        bodyId,
+        &shapeDef,
+        &capsule
+    );
+
+    if (!b3Shape_IsValid(shapeId))
+    {
+        b3DestroyBody(bodyId);
+        return b3_nullBodyId;
+    }
+
+    return bodyId;
+}
+
+void physicsDestroyBody(b3BodyId bodyId)
+{
+    if (!physicsInitialized || !b3Body_IsValid(bodyId))
+        return;
+
+    b3DestroyBody(bodyId);
+}
+
+bool physicsGetBodyTransform(b3BodyId bodyId, b3WorldTransform *transform) {
+    if (!physicsInitialized ||
+        !transform ||
+        !b3Body_IsValid(bodyId))
+        return false;
+
+    *transform = b3Body_GetTransform(bodyId);
+
+    return true;
+}
+
+b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction)
+{
+    if (!physicsInitialized)
+        return b3_nullBodyId;
+
+    // Normalize the supplied direction.
+    float length = sqrtf(
+        direction.x * direction.x +
+        direction.y * direction.y +
+        direction.z * direction.z
+    );
+
+    if (length < 0.0001f)
+        return b3_nullBodyId;
+
+    direction.x /= length;
+    direction.y /= length;
+    direction.z /= length;
+
+    // Cast a ray from the camera into the world.
+    const float rayDistance = 100.0f;
+
+    b3Vec3 rayTranslation = {
+        direction.x * rayDistance,
+        direction.y * rayDistance,
+        direction.z * rayDistance
+    };
+
+    b3RayResult hit = b3World_CastRayClosest(
+        physicsWorld,
+        origin,
+        rayTranslation,
+        b3DefaultQueryFilter()
+    );
+
+    // Spawn the cube just in front of the camera.
+    b3Pos spawnPosition = {
+        origin.x + direction.x * 1.0f,
+        origin.y + direction.y * 1.0f,
+        origin.z + direction.z * 1.0f
+    };
+
+    // Aim towards the raycast hit, if one exists.
+    if (hit.hit) {
+        b3Vec3 toTarget = {
+            hit.point.x - spawnPosition.x,
+            hit.point.y - spawnPosition.y,
+            hit.point.z - spawnPosition.z
+        };
+
+        float targetLength = sqrtf(
+            toTarget.x * toTarget.x +
+            toTarget.y * toTarget.y +
+            toTarget.z * toTarget.z
+        );
+
+        // Avoid reversing direction when the hit is very close.
+        if (targetLength > 0.25f) {
+            direction.x = toTarget.x / targetLength;
+            direction.y = toTarget.y / targetLength;
+            direction.z = toTarget.z / targetLength;
+        }
+    }
+
+    // Create a 1x1x1 dynamic cube.
+    b3BodyId cube = physicsCreateDynamicBox(
+        spawnPosition,
+        (b3Vec3){ 0.5f, 0.5f, 0.5f },
+        1.0f
+    );
+
+    if (!b3Body_IsValid(cube))
+        return b3_nullBodyId;
+
+    // Launch it.
+    const float throwSpeed = 20.0f;
+
+    b3Body_SetLinearVelocity(cube, (b3Vec3) {
+        direction.x * throwSpeed,
+        direction.y * throwSpeed,
+        direction.z * throwSpeed
+    });
+
+    return cube;
+}

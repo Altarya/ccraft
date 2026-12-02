@@ -1,5 +1,5 @@
-#ifndef DISTRICT_H
-#define DISTRICT_H
+#ifndef DISTRICTHED
+#define DISTRICTHED
 
 #include "corner.h"
 

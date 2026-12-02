@@ -1,5 +1,5 @@
-#ifndef CORNER_H
-#define CORNER_H
+#ifndef CORNERHED
+#define CORNERHED
 
 #include <stdint.h>
 #include <stdbool.h>

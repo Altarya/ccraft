@@ -279,3 +279,8 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/openal-soft/include)
 
 #stb
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/stb)
+
+#box3d
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/deps/box3d/)
+target_link_libraries(ccraft PRIVATE box3d::box3d)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/box3d/include)

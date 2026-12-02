@@ -230,6 +230,145 @@ Mesh primitivePlane(float width, float depth, vec4 rgba)
     return mesh;
 }
 
+Mesh primitiveCapsule(float radius, float halfSegmentLength, uint32_t segments, uint32_t rings, vec4 rgba) {
+    Mesh mesh = {0};
+
+    if (!(radius > 0.0f) ||
+        halfSegmentLength < 0.0f ||
+        segments < 3 ||
+        rings < 2)
+        return mesh;
+
+    const uint64_t columns = (uint64_t)segments + 1;
+    const uint64_t rowCount64 = (uint64_t)rings * 2 + 2;
+
+    if (rowCount64 > UINT32_MAX)
+        return mesh;
+
+    const uint64_t vertexCount = columns * rowCount64;
+    const uint64_t quadCount = (uint64_t)segments * (rowCount64 - 1);
+
+    if (vertexCount > UINT32_MAX ||
+        quadCount > UINT32_MAX / 6 ||
+        vertexCount > SIZE_MAX / sizeof(Vertex3D))
+        return mesh;
+
+    const uint64_t indexCount = quadCount * 6;
+
+    if (indexCount > SIZE_MAX / sizeof(uint32_t))
+        return mesh;
+
+    mesh.vertexCount = (uint32_t)vertexCount;
+    mesh.indexCount = (uint32_t)indexCount;
+
+    mesh.vertices = SDL_malloc(sizeof(Vertex3D) * mesh.vertexCount);
+    mesh.indices = SDL_malloc(sizeof(uint32_t) * mesh.indexCount);
+
+    if (!mesh.vertices || !mesh.indices)
+    {
+        primitiveDestroy(&mesh);
+        return (Mesh){0};
+    }
+
+    const uint32_t rowCount = (uint32_t)rowCount64;
+
+    // Generate vertices.
+    for (uint32_t i = 0; i < rowCount; ++i)
+    {
+        float radial;
+        float y;
+
+        if (i <= rings)
+        {
+            // Upper hemisphere.
+            const float t = (float)i / (float)rings;
+            const float angle = t * GLM_PI * 0.5f;
+
+            radial = radius * sinf(angle);
+            y = halfSegmentLength + radius * cosf(angle);
+        }
+        else if (i == rings + 1)
+        {
+            // Bottom of the cylindrical section.
+            radial = radius;
+            y = -halfSegmentLength;
+        }
+        else
+        {
+            // Lower hemisphere.
+            const uint32_t bottomRing = i - (rings + 1);
+            const float t = (float)bottomRing / (float)rings;
+            const float angle = t * GLM_PI * 0.5f;
+
+            radial = radius * cosf(angle);
+            y = -halfSegmentLength - radius * sinf(angle);
+        }
+
+        for (uint32_t j = 0; j <= segments; ++j)
+        {
+            const float u = (float)j / (float)segments;
+            const float theta = u * GLM_PI * 2.0f;
+
+            const float cosTheta = cosf(theta);
+            const float sinTheta = sinf(theta);
+
+            const uint32_t index = i * (segments + 1) + j;
+
+            Vertex3D *vertex = &mesh.vertices[index];
+
+            vertex->x = radial * cosTheta;
+            vertex->y = y;
+            vertex->z = radial * sinTheta;
+
+            // Surface normals.
+            vertex->nx = cosTheta * (radial / radius);
+            vertex->nz = sinTheta * (radial / radius);
+
+            if (i <= rings)
+                vertex->ny = (y - halfSegmentLength) / radius;
+            else if (i == rings + 1)
+                vertex->ny = 0.0f;
+            else
+                vertex->ny = (y + halfSegmentLength) / radius;
+
+            // UV coordinates.
+            vertex->u = u;
+            vertex->v = (float)i / (float)(rowCount - 1);
+
+            // Colour.
+            vertex->r = rgba[0];
+            vertex->g = rgba[1];
+            vertex->b = rgba[2];
+            vertex->a = rgba[3];
+        }
+    }
+
+    // Generate triangle indices.
+    uint32_t index = 0;
+
+    for (uint32_t i = 0; i < rowCount - 1; ++i)
+    {
+        for (uint32_t j = 0; j < segments; ++j)
+        {
+            const uint32_t a = i * (segments + 1) + j;
+            const uint32_t b = a + segments + 1;
+            const uint32_t c = b + 1;
+            const uint32_t d = a + 1;
+
+            // Outward-facing triangles.
+            mesh.indices[index++] = a;
+            mesh.indices[index++] = d;
+            mesh.indices[index++] = b;
+
+            mesh.indices[index++] = d;
+            mesh.indices[index++] = c;
+            mesh.indices[index++] = b;
+        }
+    }
+
+    return mesh;
+}
+
 void primitiveDestroy(Mesh* mesh) {
     if (!mesh)
         return;
@@ -237,4 +376,49 @@ void primitiveDestroy(Mesh* mesh) {
     SDL_free(mesh->vertices);
     SDL_free(mesh->indices);
     *mesh = (Mesh){0};
+}
+
+b3BoxHull physicsPrimitiveCube(float size)
+{
+    if (!(size > 0.0f))
+        return (b3BoxHull){0};
+
+    const float half = size * 0.5f;
+
+    return b3MakeBoxHull(half, half, half);
+}
+
+b3Sphere physicsPrimitiveSphere(float radius)
+{
+    if (!(radius > 0.0f))
+        return (b3Sphere){0};
+
+    return (b3Sphere){
+        { 0.0f, 0.0f, 0.0f },
+        radius
+    };
+}
+
+b3BoxHull physicsPrimitivePlane(float width, float depth, float thickness) {
+    if (!(width > 0.0f) ||
+        !(depth > 0.0f) ||
+        !(thickness > 0.0f))
+        return (b3BoxHull){0};
+
+    return b3MakeBoxHull(
+        width * 0.5f,
+        thickness * 0.5f,
+        depth * 0.5f
+    );
+}
+
+b3Capsule physicsPrimitiveCapsule(float radius, float halfSegmentLength) {
+    if (!(radius > 0.0f) || halfSegmentLength < 0.0f)
+        return (b3Capsule){0};
+
+    return (b3Capsule){
+        { 0.0f, -halfSegmentLength, 0.0f },
+        { 0.0f,  halfSegmentLength, 0.0f },
+        radius
+    };
 }
