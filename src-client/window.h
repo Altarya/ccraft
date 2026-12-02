@@ -30,10 +30,7 @@ extern uint64_t TPS;
 extern uint64_t CUC;
 extern uint64_t PHY;
 
-/* Initialises SDL and opens a window */
 int SDLInit(SDL_Window** _window, int* _initState, const char* _windowName, uint _width, uint _height, SDL_WindowFlags _windowFlags);
-
-/* Sets up bgfx with SDL's window */
 bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height);
 
 #endif

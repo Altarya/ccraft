@@ -1,11 +1,6 @@
 #include "voxelWorld.h"
 #include "district.h"
 
-
-// --------------------------------------------------
-// Initialization
-// --------------------------------------------------
-
 bool voxelWorldInit(VoxelWorld *world)
 {
     if (!world)
@@ -18,17 +13,7 @@ bool voxelWorldInit(VoxelWorld *world)
     return true;
 }
 
-
-// --------------------------------------------------
-// District lookup
-// --------------------------------------------------
-
-District *voxelWorldFindDistrict(
-    VoxelWorld *world,
-    int64_t x,
-    int64_t y,
-    int64_t z)
-{
+District *voxelWorldFindDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z) {
     if (!world)
         return NULL;
 
@@ -46,17 +31,7 @@ District *voxelWorldFindDistrict(
     return it.ref ? it.ref->second : NULL;
 }
 
-
-// --------------------------------------------------
-// District creation
-// --------------------------------------------------
-
-bool voxelWorldAddDistrict(
-    VoxelWorld *world,
-    int64_t x,
-    int64_t y,
-    int64_t z)
-{
+bool voxelWorldAddDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z) {
     if (!world)
         return false;
 
@@ -85,12 +60,7 @@ bool voxelWorldAddDistrict(
 }
 
 
-// --------------------------------------------------
-// Destruction
-// --------------------------------------------------
-
-void voxelWorldDestroy(VoxelWorld *world)
-{
+void voxelWorldDestroy(VoxelWorld *world) {
     if (!world)
         return;
 
@@ -106,12 +76,7 @@ void voxelWorldDestroy(VoxelWorld *world)
     SDL_memset(world, 0, sizeof(*world));
 }
 
-bool voxelWorldRemoveDistrict(
-    VoxelWorld *world,
-    int64_t x,
-    int64_t y,
-    int64_t z
-) {
+bool voxelWorldRemoveDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z) {
     if (!world)
         return false;
 

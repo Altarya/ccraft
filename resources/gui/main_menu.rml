@@ -11,9 +11,9 @@
         </div>
         <img src="../textures/test.png" />
         <div class="buttons">
-            <button onclick="LoadGame()">New Game</button>
+            <button onmouseover="C.soundPlay(C.beep, 1.0, false)" onclick="C.soundPlay(C.boop, 1.0, false);LoadGame()">New Game</button>
             <button onmouseover="C.soundPlay(C.beep, 1.0, false)" onclick="C.soundPlay(C.boop, 1.0, false)">Options</button>
-            <button>Quit</button>
+            <button onmouseover="C.soundPlay(C.beep, 1.0, false)" onclick="C.soundPlay(C.boop, 1.0, false);C.gameIsRunning =false">Quit</button>
         </div>
     </body>
 </rml>

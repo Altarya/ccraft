@@ -13,6 +13,8 @@ ffi.cdef [[
     void testPrint(char *_mess);
     int printf (const char *__restrict __format, ...);
 
+    extern bool gameIsRunning;
+
     typedef enum {
         MAIN_MENU = 0,
         LOADING,

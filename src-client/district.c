@@ -5,8 +5,7 @@
 District *voxelDistrictInit(int64_t x, int64_t y, int64_t z) {
     District *district = SDL_calloc(1, sizeof(*district));
 
-    if (!district)
-        return NULL;
+    if (!district) return NULL;
 
     district->x = x;
     district->y = y;

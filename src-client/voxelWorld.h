@@ -66,28 +66,9 @@ typedef struct {
 // --------------------------------------------------
 
 bool voxelWorldInit(VoxelWorld *world);
-
-District *voxelWorldFindDistrict(
-    VoxelWorld *world,
-    int64_t x,
-    int64_t y,
-    int64_t z
-);
-
-bool voxelWorldAddDistrict(
-    VoxelWorld *world,
-    int64_t x,
-    int64_t y,
-    int64_t z
-);
-
+District *voxelWorldFindDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z);
+bool voxelWorldAddDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z);
 void voxelWorldDestroy(VoxelWorld *world);
-
-bool voxelWorldRemoveDistrict(
-    VoxelWorld *world,
-    int64_t x,
-    int64_t y,
-    int64_t z
-);
+bool voxelWorldRemoveDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z);
 
 #endif

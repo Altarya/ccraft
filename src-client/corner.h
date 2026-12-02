@@ -66,11 +66,8 @@ typedef struct {
     bool hasBlocks;
 } Corner;
 
-/* Lifecycle */
 Corner *voxelCornerInit(void);
 void voxelCornerDestroy(Corner *corner);
-
-/* Meshing */
 bool voxelRebuildCorner(Corner *corner);
 
 #endif

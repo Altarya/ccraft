@@ -25,11 +25,7 @@ static unsigned char block_geometry[] = {
     [BLOCK_WATER] = STBVOX_GEOM_solid
 };
 
-static bool buildStbInput(
-    const Corner *corner,
-    stbvox_block_type *blocktypes,
-    stbvox_rgb *colors
-) {
+static bool buildStbInput(const Corner *corner, stbvox_block_type *blocktypes, stbvox_rgb *colors) {
     for (int z = 0; z < CORNER_STRIDE; ++z) {
         for (int y = 0; y < CORNER_STRIDE; ++y) {
             for (int x = 0; x < CORNER_STRIDE; ++x) {
@@ -72,11 +68,7 @@ static const float stb_normals[6][3] = {
     {  0,  0, -1 }  // Down
 };
 
-static void decodeVertex(
-    Vertex3D *vertex,
-    uint32_t packed,
-    const uint8_t face[4]
-) {
+static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4]) {
     float sx = (float)( packed        & 127u);
     float sy = (float)((packed >>  7) & 127u);
     float sz = (float)((packed >> 14) & 511u) * 0.5f;
@@ -255,17 +247,9 @@ static bool buildStbMesh(const Corner *corner, Mesh *out) {
             const uint8_t *record =
                 quad + (size_t)v * 8;
 
-            SDL_memcpy(
-                &packed,
-                record,
-                sizeof(packed)
-            );
+            SDL_memcpy(&packed, record, sizeof(packed));
 
-            decodeVertex(
-                &result.vertices[base_vertex + v],
-                packed,
-                record + 4
-            );
+            decodeVertex(&result.vertices[base_vertex + v], packed, record + 4);
         }
 
         // Reverse winding after swapping Y and Z.
