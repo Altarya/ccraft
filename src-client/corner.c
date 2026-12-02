@@ -1,0 +1,370 @@
+#include "corner.h"
+
+#define STBVOX_CONFIG_MODE 20
+#define STBVOX_CONFIG_PRECISION_Z 1
+#define STB_VOXEL_RENDER_IMPLEMENTATION
+#include <stb_voxel_render.h>
+
+static const stbvox_rgb block_palette[] = {
+    [BLOCK_AIR]   = {   0,   0,   0 },
+    [BLOCK_GRASS] = {  80, 180,  60 },
+    [BLOCK_DIRT]  = { 120,  80,  45 },
+    [BLOCK_STONE] = { 130, 130, 135 },
+    [BLOCK_SAND]  = { 220, 200, 130 },
+    [BLOCK_WATER] = {  50, 110, 220 }
+};
+
+static unsigned char block_geometry[] = {
+    [BLOCK_AIR]   = STBVOX_GEOM_empty,
+    [BLOCK_GRASS] = STBVOX_GEOM_solid,
+    [BLOCK_DIRT]  = STBVOX_GEOM_solid,
+    [BLOCK_STONE] = STBVOX_GEOM_solid,
+    [BLOCK_SAND]  = STBVOX_GEOM_solid,
+    [BLOCK_WATER] = STBVOX_GEOM_solid
+};
+
+static bool buildStbInput(const Corner *corner, stbvox_block_type *blocktypes, stbvox_rgb *colors) {
+    for (int z = 0; z < CORNER_STRIDE; ++z) {
+        for (int y = 0; y < CORNER_STRIDE; ++y) {
+            for (int x = 0; x < CORNER_STRIDE; ++x) {
+
+                // Engine Y-up -> stb Z-up.
+                int src = CORNER_INDEX(x, z, y);
+
+                // stb requires Z to be consecutive.
+                int dst =
+                    x * CORNER_STRIDE * CORNER_STRIDE +
+                    y * CORNER_STRIDE +
+                    z;
+
+                uint8_t type = corner->blocks[src];
+
+                if (type > BLOCK_WATER)
+                    return false;
+
+                blocktypes[dst] = type;
+                colors[dst] = block_palette[type];
+            }
+        }
+    }
+
+    return true;
+}
+
+#define STB_QUAD_SIZE 32
+
+static const float stb_normals[6][3] = {
+    {  1,  0,  0 }, // East
+    {  0,  1,  0 }, // North
+    { -1,  0,  0 }, // West
+    {  0, -1,  0 }, // South
+    {  0,  0,  1 }, // Up
+    {  0,  0, -1 }  // Down
+};
+
+static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4]) {
+    float sx = (float)( packed        & 127u);
+    float sy = (float)((packed >>  7) & 127u);
+    float sz = (float)((packed >> 14) & 511u) * 0.5f;
+
+    // Convert stb Z-up coordinates back into engine Y-up.
+    // Subtract one to remove the padded-border offset.
+    vertex->x = sx - 1.0f;
+    vertex->y = sz - 1.0f;
+    vertex->z = sy - 1.0f;
+
+    uint8_t normal_index = (face[3] >> 2) & 31u;
+
+    if (normal_index < 6) {
+        vertex->nx = stb_normals[normal_index][0];
+        vertex->ny = stb_normals[normal_index][2];
+        vertex->nz = stb_normals[normal_index][1];
+    } else {
+        vertex->nx = 0.0f;
+        vertex->ny = 1.0f;
+        vertex->nz = 0.0f;
+    }
+
+    vertex->u = 0.0f;
+    vertex->v = 0.0f;
+
+    vertex->r = face[0] / 255.0f;
+    vertex->g = face[1] / 255.0f;
+    vertex->b = face[2] / 255.0f;
+    vertex->a = 1.0f;
+}
+
+static bool buildStbMesh(const Corner *corner, Mesh *out)
+{
+    if (!corner || !out)
+        return false;
+
+    SDL_memset(out, 0, sizeof(*out));
+
+    stbvox_mesh_maker maker;
+    stbvox_init_mesh_maker(&maker);
+
+    const size_t padded_volume = CORNER_PADDED_VOLUME;
+    const size_t max_quads = (size_t)CORNER_VOLUME * 6;
+
+    int buffer_count = stbvox_get_buffer_count(&maker);
+    int bytes_per_quad = stbvox_get_buffer_size_per_quad(&maker, 0);
+
+    if (buffer_count != 1 || bytes_per_quad <= 0) {
+        SDL_Log("Invalid stb voxel output configuration: buffers=%d, bytes_per_quad=%d",
+                buffer_count, bytes_per_quad);
+        return false;
+    }
+
+    const size_t output_capacity = max_quads * (size_t)bytes_per_quad;
+
+    stbvox_block_type *blocktypes = NULL;
+    stbvox_rgb *colors = NULL;
+    uint8_t *stb_output = NULL;
+
+    Mesh result = {0};
+
+    if (bytes_per_quad <= 0) {
+        SDL_Log("Invalid stb voxel output buffer size.");
+        goto fail;
+    }
+
+    blocktypes = SDL_malloc(
+        padded_volume * sizeof(*blocktypes)
+    );
+
+    colors = SDL_malloc(
+        padded_volume * sizeof(*colors)
+    );
+
+    stb_output = SDL_malloc(output_capacity);
+
+    if (!blocktypes || !colors || !stb_output) {
+        SDL_Log("Failed to allocate stb voxel input/output buffers.");
+        goto fail;
+    }
+
+    if (!buildStbInput(corner, blocktypes, colors)) {
+        SDL_Log("Failed to construct stb voxel input.");
+        goto fail;
+    }
+
+    // Configure the mesh maker.
+    stbvox_input_description *input =
+        stbvox_get_input_description(&maker);
+
+    SDL_memset(input, 0, sizeof(*input));
+
+    input->blocktype = blocktypes;
+    input->block_geometry = block_geometry;
+    input->rgb = colors;
+
+    // Z is consecutive in memory.
+    stbvox_set_input_stride(
+        &maker,
+        CORNER_STRIDE * CORNER_STRIDE,
+        CORNER_STRIDE
+    );
+
+    // Upper bounds are exclusive.
+    stbvox_set_input_range(
+        &maker,
+        CORNER_PAD,
+        CORNER_PAD,
+        CORNER_PAD,
+        CORNER_PAD + CORNER_SIZE,
+        CORNER_PAD + CORNER_SIZE,
+        CORNER_PAD + CORNER_SIZE
+    );
+
+    stbvox_set_buffer(
+        &maker,
+        0,
+        0,
+        stb_output,
+        output_capacity
+    );
+
+    // Generate the mesh EXACTLY ONCE.
+    int success = stbvox_make_mesh(&maker);
+
+    int quad_count = stbvox_get_quad_count(&maker, 0);
+
+    SDL_Log(
+        "STB result: success=%d, quads=%d, capacity=%zu, bytes/quad=%d",
+        success,
+        quad_count,
+        output_capacity,
+        bytes_per_quad
+    );
+
+    // A return value of zero means the output buffer was insufficient.
+    if (!success) {
+        SDL_Log("STB voxel mesh generation ran out of output buffer space.");
+        goto fail;
+    }
+
+    if (quad_count < 0)
+        goto fail;
+
+    if (quad_count == 0)
+        goto success_empty;
+
+    if ((uint64_t)quad_count * 4 > UINT32_MAX ||
+        (uint64_t)quad_count * 6 > UINT32_MAX)
+        goto fail;
+
+    result.vertexCount = (uint32_t)quad_count * 4;
+    result.indexCount = (uint32_t)quad_count * 6;
+
+    result.vertices = SDL_malloc(
+        (size_t)result.vertexCount * sizeof(Vertex3D)
+    );
+
+    result.indices = SDL_malloc(
+        (size_t)result.indexCount * sizeof(uint32_t)
+    );
+
+    if (!result.vertices || !result.indices) {
+        SDL_Log("Failed to allocate converted voxel mesh.");
+        goto fail;
+    }
+
+    // Convert stb's packed quads into ordinary indexed triangles.
+    for (int q = 0; q < quad_count; ++q) {
+
+        const uint8_t *quad =
+            stb_output + (size_t)q * (size_t)bytes_per_quad;
+
+        uint32_t base_vertex = (uint32_t)q * 4;
+        uint32_t base_index = (uint32_t)q * 6;
+
+        for (int v = 0; v < 4; ++v) {
+
+            uint32_t packed;
+
+            const uint8_t *record =
+                quad + (size_t)v * 8;
+
+            SDL_memcpy(
+                &packed,
+                record,
+                sizeof(packed)
+            );
+
+            decodeVertex(
+                &result.vertices[base_vertex + v],
+                packed,
+                record + 4
+            );
+        }
+
+        // Reverse winding after swapping Y and Z.
+        result.indices[base_index + 0] = base_vertex + 0;
+        result.indices[base_index + 1] = base_vertex + 2;
+        result.indices[base_index + 2] = base_vertex + 1;
+
+        result.indices[base_index + 3] = base_vertex + 0;
+        result.indices[base_index + 4] = base_vertex + 3;
+        result.indices[base_index + 5] = base_vertex + 2;
+    }
+
+    *out = result;
+
+    SDL_free(blocktypes);
+    SDL_free(colors);
+    SDL_free(stb_output);
+
+    return true;
+
+success_empty:
+    SDL_free(blocktypes);
+    SDL_free(colors);
+    SDL_free(stb_output);
+
+    return true;
+
+fail:
+    SDL_free(result.vertices);
+    SDL_free(result.indices);
+
+    SDL_free(blocktypes);
+    SDL_free(colors);
+    SDL_free(stb_output);
+
+    return false;
+}
+
+Corner * voxelCornerInit() {
+    Corner *corner = SDL_malloc(sizeof(Corner));
+    if (!corner)
+        return NULL;
+
+    SDL_memset(corner,0, sizeof(Corner));
+
+    corner->gpuMesh.vertexBuffer.idx = UINT16_MAX;
+    corner->gpuMesh.indexBuffer.idx = UINT16_MAX;
+
+    corner->dirty = true;
+
+    return corner;
+}
+
+void voxelCornerDestroy(Corner *corner) {
+    if (!corner)
+        return;
+
+    rendererDestroyMesh(&corner->gpuMesh);
+    primitiveDestroy(&corner->mesh);
+
+    memset(&corner->mesh, 0, sizeof(corner->mesh));
+}
+
+bool voxelRebuildCorner(Corner *corner) {
+    if (!corner)
+        return false;
+
+    Mesh generated = {0};
+
+    if (!buildStbMesh(corner, &generated))
+        return false;
+
+    // Replace the old CPU mesh.
+    primitiveDestroy(&corner->mesh);
+    corner->mesh = generated;
+
+    // Replace the old GPU mesh.
+    rendererDestroyMesh(&corner->gpuMesh);
+
+    // Empty corners don't need GPU buffers.
+    if (corner->mesh.indexCount > 0) {
+        if (!rendererUploadMesh(
+            &corner->gpuMesh,
+            &corner->mesh))
+        {
+            corner->dirty = true;
+            return false;
+        }
+    }
+
+    corner->dirty = false;
+    return true;
+}
+
+bool voxelRebuildCorners(Corner *corners, size_t count) {
+    if (!corners && count > 0)
+        return false;
+
+    bool success = true;
+
+    for (size_t i = 0; i < count; ++i) {
+        if (!corners[i].dirty)
+            continue;
+
+        if (!voxelRebuildCorner(&corners[i]))
+            success = false;
+    }
+
+    return success;
+}
+

@@ -184,6 +184,8 @@ int main(int32_t _argc, char** _argv) {
                     bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
                     bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
 
+                    gameSceneList[INGAME].render();
+
                     bgfx_touch(0);
                     bgfx_touch(1);
                 break;

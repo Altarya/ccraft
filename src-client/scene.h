@@ -9,6 +9,8 @@ typedef enum {
 
 typedef struct {
     void (*load)(void);
+    void (*render)(void);
+    void (*tick)(void);
     void (*unload)(void);
 } gameScene;
 
