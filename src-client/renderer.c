@@ -69,7 +69,7 @@ bgfx_shader_handle_t loadShader(const char *path) {
         return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
     }
 
-    void *data = malloc((size_t)size);
+    void *data = SDL_malloc((size_t)size);
 
     if (!data) {
         fclose(file);
@@ -80,13 +80,13 @@ bgfx_shader_handle_t loadShader(const char *path) {
     fclose(file);
 
     if (bytes_read != (size_t)size) {
-        free(data);
+        SDL_free(data);
         return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
     }
 
     const bgfx_memory_t *memory = bgfx_copy(data, (uint32_t)size);
 
-    free(data);
+    SDL_free(data);
 
     if (!memory)
         return (bgfx_shader_handle_t)BGFX_INVALID_HANDLE;
@@ -337,7 +337,7 @@ bool rendererLoadTexture(GPUTexture *texture, const char *path)
     size_t row_size = (size_t)rgba->w * 4;
     size_t image_size = row_size * (size_t)rgba->h;
 
-    uint8_t *pixels = malloc(image_size);
+    uint8_t *pixels = SDL_malloc(image_size);
 
     if (!pixels) {
         SDL_DestroySurface(rgba);
@@ -345,7 +345,7 @@ bool rendererLoadTexture(GPUTexture *texture, const char *path)
     }
 
     if (SDL_MUSTLOCK(rgba) && !SDL_LockSurface(rgba)) {
-        free(pixels);
+        SDL_free(pixels);
         SDL_DestroySurface(rgba);
         return false;
     }
@@ -367,7 +367,7 @@ bool rendererLoadTexture(GPUTexture *texture, const char *path)
         (uint32_t)image_size
     );
 
-    free(pixels);
+    SDL_free(pixels);
 
     if (!memory) {
         SDL_DestroySurface(rgba);

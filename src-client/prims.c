@@ -8,8 +8,8 @@ Mesh primitiveCube(float size, vec4 rgba) {
     mesh.vertexCount = 24;
     mesh.indexCount = 36;
 
-    mesh.vertices = malloc(sizeof(Vertex3D) * mesh.vertexCount);
-    mesh.indices = malloc(sizeof(uint32_t) * mesh.indexCount);
+    mesh.vertices = SDL_malloc(sizeof(Vertex3D) * mesh.vertexCount);
+    mesh.indices = SDL_malloc(sizeof(uint32_t) * mesh.indexCount);
 
     if (!mesh.vertices || !mesh.indices)
     {
@@ -102,8 +102,8 @@ Mesh primitiveSphere(float radius, uint32_t segments, uint32_t rings, vec4 rgba)
     if ((size_t)mesh.indexCount > SIZE_MAX / sizeof(uint32_t))
         return (Mesh){0};
 
-    mesh.vertices = malloc(sizeof(Vertex3D) * mesh.vertexCount);
-    mesh.indices = malloc(sizeof(uint32_t) * mesh.indexCount);
+    mesh.vertices = SDL_malloc(sizeof(Vertex3D) * mesh.vertexCount);
+    mesh.indices = SDL_malloc(sizeof(uint32_t) * mesh.indexCount);
 
     if (!mesh.vertices || !mesh.indices)
     {
@@ -189,8 +189,8 @@ Mesh primitivePlane(float width, float depth, vec4 rgba)
     mesh.vertexCount = 4;
     mesh.indexCount = 6;
 
-    mesh.vertices = malloc(sizeof(Vertex3D) * mesh.vertexCount);
-    mesh.indices = malloc(sizeof(uint32_t) * mesh.indexCount);
+    mesh.vertices = SDL_malloc(sizeof(Vertex3D) * mesh.vertexCount);
+    mesh.indices = SDL_malloc(sizeof(uint32_t) * mesh.indexCount);
 
     if (!mesh.vertices || !mesh.indices)
     {
@@ -234,7 +234,7 @@ void primitiveDestroy(Mesh* mesh) {
     if (!mesh)
         return;
 
-    free(mesh->vertices);
-    free(mesh->indices);
+    SDL_free(mesh->vertices);
+    SDL_free(mesh->indices);
     *mesh = (Mesh){0};
 }
