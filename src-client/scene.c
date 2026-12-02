@@ -107,10 +107,7 @@ static uint8_t positiveMod32(int64_t value) {
  * and horizontally uniform, its neighbouring blocks can be
  * calculated without looking up other corners.
  */
-static void generateTerrainCorner(
-    Corner *corner,
-    int64_t globalCornerY
-) {
+static void generateTerrainCorner(Corner *corner, int64_t globalCornerY) {
     for (int z = -CORNER_PAD; z < CORNER_SIZE + CORNER_PAD; ++z) {
         for (int y = -CORNER_PAD; y < CORNER_SIZE + CORNER_PAD; ++y) {
             for (int x = -CORNER_PAD; x < CORNER_SIZE + CORNER_PAD; ++x) {
@@ -141,8 +138,75 @@ static void generateTerrainCorner(
             }
         }
     }
-
+    corner->hasBlocks = true;
     corner->dirty = true;
+}
+
+static Corner *ensureCorner(int64_t globalCornerX, int64_t globalCornerY, int64_t globalCornerZ, bool *created) {
+    if (created) *created = false;
+
+    int64_t districtX = floorDiv32(globalCornerX);
+    int64_t districtY = floorDiv32(globalCornerY);
+    int64_t districtZ = floorDiv32(globalCornerZ);
+
+    uint8_t localX = positiveMod32(globalCornerX);
+    uint8_t localY = positiveMod32(globalCornerY);
+    uint8_t localZ = positiveMod32(globalCornerZ);
+
+    District *district = voxelWorldFindDistrict(
+        &testWorld, districtX, districtY, districtZ
+    );
+
+    if (!district) {
+        if (!voxelWorldAddDistrict(
+            &testWorld, districtX, districtY, districtZ
+        )) {
+            district = voxelWorldFindDistrict(
+                &testWorld, districtX, districtY, districtZ
+            );
+
+            if (!district)
+                return NULL;
+        }
+        else {
+            district = voxelWorldFindDistrict(
+                &testWorld, districtX, districtY, districtZ
+            );
+        }
+    }
+
+    if (!district)
+        return NULL;
+
+    Corner *corner = voxelDistrictFindCorner(
+        district, localX, localY, localZ
+    );
+
+    if (!corner) {
+        if (!voxelDistrictAddCorner(
+            district, localX, localY, localZ
+        )) {
+            corner = voxelDistrictFindCorner(
+                district, localX, localY, localZ
+            );
+
+            if (!corner)
+                return NULL;
+        }
+        else {
+            corner = voxelDistrictFindCorner(
+                district, localX, localY, localZ
+            );
+
+            if (!corner)
+                return NULL;
+
+            if (created)
+                *created = true;
+        }
+    }
+
+    return corner;
 }
 
 static void unloadDistantTerrainCorners(int64_t centerX, int64_t centerY, int64_t centerZ) {
@@ -178,7 +242,7 @@ static void unloadDistantTerrainCorners(int64_t centerX, int64_t centerY, int64_
             CornerMap_iter next = cit;
             CornerMap_next(&next);
 
-            if (outside) {
+            if (outside || !corner->hasBlocks) {
                 voxelDistrictRemoveCorner(
                     district,
                     corner->x,
@@ -210,99 +274,21 @@ static void unloadDistantTerrainCorners(int64_t centerX, int64_t centerY, int64_
  * Ensure a terrain corner exists at the supplied global corner
  * coordinates.
  */
-static Corner *ensureTerrainCorner(
-    int64_t globalCornerX,
-    int64_t globalCornerY,
-    int64_t globalCornerZ
-) {
-    int64_t districtX = floorDiv32(globalCornerX);
-    int64_t districtY = floorDiv32(globalCornerY);
-    int64_t districtZ = floorDiv32(globalCornerZ);
+static Corner *ensureTerrainCorner(int64_t globalCornerX, int64_t globalCornerY, int64_t globalCornerZ) {
+    bool created = false;
 
-    uint8_t localX = positiveMod32(globalCornerX);
-    uint8_t localY = positiveMod32(globalCornerY);
-    uint8_t localZ = positiveMod32(globalCornerZ);
-
-    District *district = voxelWorldFindDistrict(
-        &testWorld,
-        districtX,
-        districtY,
-        districtZ
+    Corner *corner = ensureCorner(
+        globalCornerX,
+        globalCornerY,
+        globalCornerZ,
+        &created
     );
 
-    if (!district) {
-        if (!voxelWorldAddDistrict(
-            &testWorld,
-            districtX,
-            districtY,
-            districtZ
-        )) {
-            /*
-             * AddDistrict returns false if the district already
-             * exists, so check again before treating this as an
-             * allocation failure.
-             */
-            district = voxelWorldFindDistrict(
-                &testWorld,
-                districtX,
-                districtY,
-                districtZ
-            );
-
-            if (!district)
-                return NULL;
-        }
-        else {
-            district = voxelWorldFindDistrict(
-                &testWorld,
-                districtX,
-                districtY,
-                districtZ
-            );
-        }
-    }
-
-    if (!district)
+    if (!corner)
         return NULL;
 
-    Corner *corner = voxelDistrictFindCorner(
-        district,
-        localX,
-        localY,
-        localZ
-    );
-
-    if (!corner) {
-        if (!voxelDistrictAddCorner(
-            district,
-            localX,
-            localY,
-            localZ
-        )) {
-            corner = voxelDistrictFindCorner(
-                district,
-                localX,
-                localY,
-                localZ
-            );
-
-            if (!corner)
-                return NULL;
-        }
-        else {
-            corner = voxelDistrictFindCorner(
-                district,
-                localX,
-                localY,
-                localZ
-            );
-        }
-
-        if (!corner)
-            return NULL;
-
+    if (created)
         generateTerrainCorner(corner, globalCornerY);
-    }
 
     if (corner->dirty) {
         if (!voxelRebuildCorner(corner)) {
@@ -318,6 +304,68 @@ static Corner *ensureTerrainCorner(
     return corner;
 }
 
+static uint64_t mixHash(uint64_t value) {
+    value ^= value >> 30;
+    value *= UINT64_C(0xbf58476d1ce4e5b9);
+    value ^= value >> 27;
+    value *= UINT64_C(0x94d049bb133111eb);
+    value ^= value >> 31;
+
+    return value;
+}
+
+static uint64_t islandHash(int64_t x, int64_t z) {
+    uint64_t hx = mixHash((uint64_t)x + UINT64_C(0x9e3779b97f4a7c15));
+    uint64_t hz = mixHash((uint64_t)z + UINT64_C(0x6a09e667f3bcc909));
+
+    return mixHash(hx ^ hz);
+}
+
+static void generateFloatingIsland(Corner *corner) {
+    const float centerX = 16.0f;
+    const float centerY = 16.0f;
+    const float centerZ = 16.0f;
+
+    const float radiusX = 10.0f;
+    const float radiusY = 5.0f;
+    const float radiusZ = 10.0f;
+
+    SDL_memset(corner->blocks, BLOCK_AIR, sizeof(corner->blocks));
+
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int x = 0; x < CORNER_SIZE; ++x) {
+            float dx = (x - centerX) / radiusX;
+            float dz = (z - centerZ) / radiusZ;
+
+            float remaining = 1.0f - dx * dx - dz * dz;
+
+            if (remaining <= 0.0f)
+                continue;
+
+            float halfHeight = radiusY * sqrtf(remaining);
+
+            int bottom = (int)ceilf(centerY - halfHeight);
+            int top = (int)floorf(centerY + halfHeight);
+
+            for (int y = bottom; y <= top; ++y) {
+                uint8_t blockType;
+
+                if (y == top)
+                    blockType = BLOCK_GRASS;
+                else if (y >= top - TERRAIN_DIRT_DEPTH)
+                    blockType = BLOCK_DIRT;
+                else
+                    blockType = BLOCK_STONE;
+
+                corner->blocks[CORNER_BLOCK_INDEX(x, y, z)] = blockType;
+            }
+        }
+    }
+
+    corner->hasBlocks = true;
+    corner->dirty = true;
+}
+
 /*
  * Generate a square of terrain corners around the camera.
  *
@@ -329,7 +377,11 @@ static void ensureTerrainAroundCamera(void) {
     int64_t centerY = floorDiv32((int64_t)floorf(camera.position[1]));
     int64_t centerZ = floorDiv32((int64_t)floorf(camera.position[2]));
 
-    if (centerX == lastTerrainCenterX && centerY == lastTerrainCenterY && centerZ == lastTerrainCenterZ) {
+    if (
+        centerX == lastTerrainCenterX &&
+        centerY == lastTerrainCenterY &&
+        centerZ == lastTerrainCenterZ
+    ) {
         return;
     }
 
@@ -337,21 +389,56 @@ static void ensureTerrainAroundCamera(void) {
     lastTerrainCenterY = centerY;
     lastTerrainCenterZ = centerZ;
 
-    static int64_t previousCenterY = INT64_MIN;
-
-    const int64_t terrainMaxY = floorDiv32(TERRAIN_SURFACE_Y);
-
     const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
     const int64_t maxX = centerX + TERRAIN_RENDER_DISTANCE;
     const int64_t minY = centerY - TERRAIN_RENDER_DISTANCE;
-    const int64_t maxY = (centerY + TERRAIN_RENDER_DISTANCE)>terrainMaxY ? terrainMaxY : centerY + TERRAIN_RENDER_DISTANCE;
+    const int64_t maxY = centerY + TERRAIN_RENDER_DISTANCE;
     const int64_t minZ = centerZ - TERRAIN_RENDER_DISTANCE;
     const int64_t maxZ = centerZ + TERRAIN_RENDER_DISTANCE;
 
+    const int64_t terrainY = floorDiv32(TERRAIN_SURFACE_Y);
+
     for (int64_t x = minX; x <= maxX; ++x) {
-        for (int64_t y = minY; y <= maxY; ++y) {
-            for (int64_t z = minZ; z <= maxZ; ++z) {
-                ensureTerrainCorner(x, y, z);
+        for (int64_t z = minZ; z <= maxZ; ++z) {
+
+            // Generate the surface terrain if it is within range.
+            if (terrainY >= minY && terrainY <= maxY) {
+                ensureTerrainCorner(x, terrainY, z);
+            }
+
+            // Determine whether this horizontal position has an island.
+            uint64_t hash = islandHash(x, z);
+
+            if ((hash & UINT64_C(127)) != 0)
+                continue;
+
+            // Island height: corner Y = 2 through 13.
+            int64_t islandY = 2 + (int64_t)((hash >> 8) % 12);
+
+            if (islandY < minY || islandY > maxY)
+                continue;
+
+            bool created = false;
+
+            Corner *corner = ensureCorner(
+                x, islandY, z, &created
+            );
+
+            if (!corner)
+                continue;
+
+            if (created)
+                generateFloatingIsland(corner);
+
+            if (corner->dirty) {
+                if (!voxelRebuildCorner(corner)) {
+                    SDL_Log(
+                        "Failed to rebuild island corner (%lld, %lld, %lld)",
+                        (long long)x,
+                        (long long)islandY,
+                        (long long)z
+                    );
+                }
             }
         }
     }

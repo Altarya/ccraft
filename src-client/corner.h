@@ -55,26 +55,15 @@ typedef enum {
 } BlockType;
 
 typedef struct {
-    /*
-     * Local coordinates within the containing district.
-     * Each axis ranges from 0 to 31.
-     */
-    uint8_t x;
-    uint8_t y;
-    uint8_t z;
+    uint8_t x, y, z;
 
-    /*
-     * Padded block storage.
-     */
     uint8_t blocks[CORNER_PADDED_VOLUME];
 
-    /*
-     * CPU-side and GPU-side mesh resources.
-     */
     Mesh mesh;
     GPUMesh gpuMesh;
 
     bool dirty;
+    bool hasBlocks;
 } Corner;
 
 /* Lifecycle */
