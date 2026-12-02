@@ -16,7 +16,7 @@ extern "C" {
     #include <RmlUi/Core/Context.h>
     #include <RmlUi/Core/ElementDocument.h>
     #include <bgfx/bgfx.h>
-    #define BX_CONFIG_DEBUG TRUE
+    #define BX_CONFIG_DEBUG true
     #include <bx/math.h>
 #endif
 

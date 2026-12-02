@@ -36,10 +36,10 @@ int main(int32_t _argc, char** _argv) {
     if (sdl_init) {
         audioSystemInit();
 
-        beep = loadSound("./resources/sounds/beep.ogg", FALSE);
-        boop = loadSound("./resources/sounds/boop.ogg", FALSE);
-        soundPlay(beep, 1.0f, FALSE);
-        soundPlay(boop, 1.0f, FALSE);
+        beep = loadSound("./resources/sounds/beep.ogg", false);
+        boop = loadSound("./resources/sounds/boop.ogg", false);
+        soundPlay(beep, 1.0f, false);
+        soundPlay(boop, 1.0f, false);
 
         setup_bgfx(gameWindow, 1280, 720);
         
@@ -61,7 +61,7 @@ int main(int32_t _argc, char** _argv) {
         setupPerspectiveView(perspectiveView, perspectiveProjection, 1280, 720);
 
         SDL_Event event;
-        bool running = TRUE;
+        bool running = true;
 
         SDL_FRect mouseRect;
         mouseRect.x = mouseRect.y = -1000; // ensure it's offscreen at startup
@@ -129,11 +129,11 @@ int main(int32_t _argc, char** _argv) {
             while (SDL_PollEvent(&event)) {
                 switch (event.type) {
                     case SDL_EVENT_QUIT: // triggered on window close
-                        running = FALSE;
+                        running = false;
                         break;
                     case SDL_EVENT_KEY_DOWN: // triggered when user presses ESC key
                         if (event.key.key == SDLK_ESCAPE) {
-                            running = FALSE;
+                            running = false;
                         }
                     case SDL_EVENT_MOUSE_MOTION:
                         mouseRect.x = event.motion.x - (mouseRect.w / 2.0f);
