@@ -142,7 +142,7 @@ int main(int32_t _argc, char** _argv) {
 
             switch(gameState) {
                 case MAIN_MENU:
-                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
                     bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
                     bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
@@ -161,7 +161,7 @@ int main(int32_t _argc, char** _argv) {
                 break;
 
                 case LOADING:
-                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
                     bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
                     bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
@@ -178,7 +178,7 @@ int main(int32_t _argc, char** _argv) {
                 break;
 
                 case INGAME:
-                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
                     bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
                     bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
