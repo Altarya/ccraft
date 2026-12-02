@@ -28,7 +28,7 @@ static GPUMesh physicsTestMeshes[5];
 static bool physicsTestMeshReady[5] = { false };
 static bool physicsTestSceneInitialized = false;
 
-static vec3 physicsTestPlatformPosition = { 0.0f, 5.0f, 0.0f };
+static vec3 physicsTestPlatformPosition = { 0.0f, 0.0f, 0.0f };
 
 #define MAX_THROWN_CUBES 64
 
@@ -130,7 +130,7 @@ static bool createPhysicsTestScene() {
     );
 
     // Place the platform below the camera's spawn height.
-    physicsTestPlatformPosition[1] = camera.position[1] - 2.5f;
+    physicsTestPlatformPosition[1] = camera.position[1] + 2.5f;
 
     const float platformWidth = 10.0f;
     const float platformDepth = 8.0f;
@@ -675,11 +675,19 @@ static void generateFloatingIsland(Corner *corner) {
 
                 corner->blocks[CORNER_BLOCK_INDEX(x, y, z)] = blockType;
             }
+
+            // Cloud layer beneath the island.
+            int cloudY = bottom - 1;
+
+            if (cloudY >= 0 && cloudY < CORNER_SIZE) {
+                corner->blocks[CORNER_BLOCK_INDEX(x, cloudY, z)] = BLOCK_CLOUD;
+            }
         }
     }
 
     corner->hasBlocks = true;
     corner->dirty = true;
+    corner->collisionDirty = true;
 }
 
 /*

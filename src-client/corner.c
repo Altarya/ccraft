@@ -13,7 +13,8 @@ static const stbvox_rgb block_palette[] = {
     [BLOCK_DIRT]  = { 120,  80,  45 },
     [BLOCK_STONE] = { 130, 130, 135 },
     [BLOCK_SAND]  = { 220, 200, 130 },
-    [BLOCK_WATER] = {  50, 110, 220 }
+    [BLOCK_WATER] = {  50, 110, 220 },
+    [BLOCK_CLOUD] = { 255, 255, 255 },
 };
 
 static unsigned char block_geometry[] = {
@@ -22,7 +23,8 @@ static unsigned char block_geometry[] = {
     [BLOCK_DIRT]  = STBVOX_GEOM_solid,
     [BLOCK_STONE] = STBVOX_GEOM_solid,
     [BLOCK_SAND]  = STBVOX_GEOM_solid,
-    [BLOCK_WATER] = STBVOX_GEOM_solid
+    [BLOCK_WATER] = STBVOX_GEOM_solid,
+    [BLOCK_CLOUD] = STBVOX_GEOM_solid,
 };
 
 static bool buildStbInput(const Corner *corner, stbvox_block_type *blocktypes, stbvox_rgb *colors) {
@@ -41,7 +43,7 @@ static bool buildStbInput(const Corner *corner, stbvox_block_type *blocktypes, s
 
                 uint8_t type = corner->blocks[src];
 
-                if (type > BLOCK_WATER)
+                if (type > BLOCK_TYPE_COUNT)
                     return false;
 
                 blocktypes[dst] = type;
