@@ -24,9 +24,10 @@ void audioSystemShutdown();
 soundObject loadSound(const char* _filename, bool _is3D);
 void soundPlay(soundObject _sound, float _volume, bool _loop);
 void soundStop(soundObject _sound);
+void newSoundSource(soundObject *_sound);
+void updateSoundSource(ALuint _source, vec3 _pos, vec3 _vel);
+void updateSoundListener(vec3 _pos, vec3 _vel, ALfloat *_orientation);
 void soundFree(const soundObject *_sound);
 void soundFreeAll();
-
-static ALuint guiSoundSource(ALuint _buffer);
 
 #endif

@@ -61,6 +61,8 @@ bool audioSystemInit() {
 
     SDL_Log("OpenAL: Initialized successfully");
 
+    alDopplerFactor(1.0f);
+
     return true;
 }
 
@@ -111,11 +113,8 @@ soundObject loadSound(const char* _filename, bool _is3D) {
 
     vec_sound_push(&sounds, sound);
 
-    if (!_is3D) {
-        sound.source = guiSoundSource(sound.buffer);
-    }
-
     sound.is3D = _is3D;
+    newSoundSource(&sound);
 
     return sound;
 }
@@ -148,15 +147,22 @@ void soundFreeAll() {
     }
 }
 
-static ALuint guiSoundSource(ALuint _buffer) {
-    ALuint source;
+void updateSoundSource(ALuint _source, vec3 _pos, vec3 _vel) {
+    alSourcefv(_source, AL_POSITION, _pos);
+    alSourcefv(_source, AL_VELOCITY, _vel);
+}
 
-    alGenSources(1, &source);
-    alSourcei(source, AL_BUFFER, _buffer);
+void updateSoundListener(vec3 _pos, vec3 _vel, ALfloat *_orientation) {
+    alListenerfv(AL_POSITION, _pos);
+    alListenerfv(AL_VELOCITY, _vel);
+    alListenerfv(AL_ORIENTATION, _orientation);
+}
 
-    alSourcei(source, AL_SOURCE_RELATIVE, AL_TRUE);
-    alSource3f(source, AL_POSITION, 0, 0, 0); // TODO: sync with player position
-    alSourcef(source, AL_ROLLOFF_FACTOR, 0);
+void newSoundSource(soundObject *_sound) {
+    alGenSources(1, &_sound->source);
+    alSourcei(_sound->source, AL_BUFFER, _sound->buffer);
 
-    return source;
+    alSourcei(_sound->source, AL_SOURCE_RELATIVE, _sound->is3D ? AL_FALSE : AL_TRUE);
+    alSource3f(_sound->source, AL_POSITION, 0, 0, 0);
+    alSourcef(_sound->source, AL_ROLLOFF_FACTOR, 0);
 }

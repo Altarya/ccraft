@@ -10,7 +10,41 @@ require("resources/scripts/compat53/module")
 local ffi = require "ffi"
 package.cpath = "src-client/?.h"
 ffi.cdef [[
+    void testPrint(char *_mess);
+    int printf (const char *__restrict __format, ...);
+
+    typedef int ivec2[2];
+    typedef int                     ivec3[3];
+    typedef int                     ivec4[4];
+
+    typedef float                   vec2[2];
+    typedef float                   vec3[3];
+    typedef float vec4[4];
+    typedef vec4                    versor;     /* |x, y, z, w| -> w is the last */
+    typedef vec3                    mat3[3];
+    typedef vec2                    mat3x2[3];  /* [col (3), row (2)] */
+    typedef vec4                    mat3x4[3];  /* [col (3), row (4)] */
+    typedef vec2  mat2[2];
+    typedef vec3                    mat2x3[2];  /* [col (2), row (3)] */
+    typedef vec4                    mat2x4[2];  /* [col (2), row (4)] */
+    typedef vec4  mat4[4];
+    typedef vec2                    mat4x2[4];  /* [col (4), row (2)] */
+    typedef vec3                    mat4x3[4];  /* [col (4), row (3)] */
+
+    typedef char ALboolean;
+    typedef char ALchar;
+    typedef signed char ALbyte;
+    typedef unsigned char ALubyte;
+    typedef short ALshort;
+    typedef unsigned short ALushort;
+    typedef int ALint;
     typedef unsigned int ALuint;
+    typedef int ALsizei;
+    typedef int ALenum;
+    typedef float ALfloat;
+    typedef double ALdouble;
+    typedef void ALvoid;
+    
     typedef struct ALCdevice_struct ALCdevice;
     typedef struct ALCcontext_struct ALCcontext;
 
@@ -25,14 +59,14 @@ ffi.cdef [[
     extern soundObject beep;
     extern soundObject boop;
 
-    void testPrint(char *_mess);
-    int printf (const char *__restrict __format, ...);
     soundObject loadSound(const char* _filename, bool _is3D);
-    ALuint guiSoundSource(ALuint _buffer);
+    soundObject loadSound(const char* _filename, bool _is3D);
     void soundPlay(soundObject _sound, float _volume, bool _loop);
     void soundStop(soundObject _sound);
+    void newSoundSource(soundObject *_sound);
+    void updateSoundSource(ALuint _source, vec3 _pos, vec3 _vel);
+    void updateSoundListener(vec3 _pos, vec3 _vel, ALfloat *_orientation);
     void soundFree(const soundObject *_sound);
-    void soundFreeAll();
 ]]
 C = ffi.C
 Ccast = ffi.cast
