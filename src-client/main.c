@@ -54,17 +54,9 @@ int main(int32_t _argc, char** _argv) {
 
         setupScenes();
 
-        mat4 rml_view;
-        mat4 rml_projection;
-        setupOrthographicView(rml_view, rml_projection);
-
-        mat4 perspectiveView;
-        mat4 perspectiveProjection;
-
-        setupPerspectiveView(perspectiveView, perspectiveProjection, 1280, 720);
+        camera = createCamera(75.0f, frameDelta, 0.5f);
 
         SDL_Event event;
-        bool running = true;
 
         SDL_FRect mouseRect;
         mouseRect.x = mouseRect.y = -1000; // ensure it's offscreen at startup
@@ -79,10 +71,6 @@ int main(int32_t _argc, char** _argv) {
         bgfx_set_view_mode(1, BGFX_VIEW_MODE_SEQUENTIAL);
         bgfx_set_view_frame_buffer(1, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE);
         bgfx_set_view_scissor(1, 0, 0, 0, 0);
-
-        bgfx_set_view_transform(1, (const float*)rml_view, (const float*)rml_projection);
-
-        bgfx_set_view_transform(0, (const float*)perspectiveView, (const float*)perspectiveProjection);
 
         rendererInit();
 
@@ -110,9 +98,9 @@ int main(int32_t _argc, char** _argv) {
         primitiveDestroy(&sphereCPU);
         primitiveDestroy(&planeCPU);
 
-        vec3 cube_position = { 0.0f, 0.0f, 0.0f };
-        vec3 plane_position = { 0.0f, -1.0f, 0.0f };
-        vec3 sphere_position = { 0.0f, 2.0f, 0.0f };
+        vec3 cube_position = { 0.0f, 0.0f, 3.0f };
+        vec3 plane_position = { 0.0f, -1.0f, 3.0f };
+        vec3 sphere_position = { 0.0f, 2.0f, 3.0f };
         vec3 cube_rotation = { 0.0f, 0.0f, 0.0f };
         vec3 cube_scale    = { 1.0f, 1.0f, 1.0f };
         mat4 cube_transform;
@@ -122,22 +110,34 @@ int main(int32_t _argc, char** _argv) {
         GPUTexture cube_texture = {0};
         rendererLoadTexture(&cube_texture, "./resources/textures/test.png");
 
-        while (running) {
+        while (gameIsRunning) {
+            int width, height;
+            SDL_GetWindowSizeInPixels(gameWindow, &width, &height);
+            SDL_Time sdl_now = 0;
+            SDL_GetCurrentTime(&sdl_now);
+            uint64_t now = (uint64_t)sdl_now;
+            frameDelta = now - lastFrame;
+            if (frameDelta == 0) {
+                frameDelta = 1;
+            }
+            lastFrame = now;
+            uint64_t resetTiming = now - lastSecond;
+            if (resetTiming > 1000000000)
+            {
+                TPS = ticks;
+                FPS = frames;
+                ticks = 0;
+                frames = 0;
+                lastSecond = now;
+                //PHY = level.physicsWorld->physicsObjects.length;
+                CUC = 0;
+            }
+            //tickTime = frameDelta + tickRemainder;
+            frames++;
+
             while (SDL_PollEvent(&event)) {
-                switch (event.type) {
-                    case SDL_EVENT_QUIT: // triggered on window close
-                        running = false;
-                        break;
-                    case SDL_EVENT_KEY_DOWN: // triggered when user presses ESC key
-                        if (event.key.key == SDLK_ESCAPE) {
-                            running = false;
-                        }
-                    case SDL_EVENT_MOUSE_MOTION:
-                        mouseRect.x = event.motion.x - (mouseRect.w / 2.0f);
-                        mouseRect.y = event.motion.y - (mouseRect.h / 2.0f);
-                        break;
-                }
                 updateRmlUiInput(RmlContext, event);
+                gameSceneList[gameState].tick(&event);
             }
 
             switch(gameState) {
@@ -145,8 +145,8 @@ int main(int32_t _argc, char** _argv) {
                     bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
                     bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-                    bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-                    bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+                    bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
+                    bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
 
                     transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
                     transformMesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
@@ -164,8 +164,8 @@ int main(int32_t _argc, char** _argv) {
                     bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
                     bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-                    bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-                    bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+                    bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
+                    bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
 
                     glm_vec3_add(cube_rotation, (float[3]){0.0f, -0.005f, 0.0f}, cube_rotation);
 
@@ -181,8 +181,8 @@ int main(int32_t _argc, char** _argv) {
                     bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
                     bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-                    bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-                    bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+                    bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
+                    bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
 
                     gameSceneList[INGAME].render();
 
@@ -191,11 +191,19 @@ int main(int32_t _argc, char** _argv) {
                 break;
             }
 
+            bgfx_set_view_transform(0, &camera.view[0][0], &camera.proj[0][0]);
+            bgfx_set_view_transform(1, &camera.hud[0][0], &camera.hudproj[0][0]);
+
             debugLoop();
+
+            updateCamera(&camera, frameDelta, width, height);
 
             updateRmlUi(RmlContext);
 
             bgfx_frame(false);
+
+            mouse.delta[0] = 0.0f;
+            mouse.delta[1] = 0.0f;
         }
 
         shutdownRml();

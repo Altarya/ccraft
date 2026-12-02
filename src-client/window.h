@@ -12,11 +12,23 @@
 #include <wayland-client.h>
 #endif
 
-/* The game window */
-extern SDL_Window *gameWindow;
+struct Mouse {
+    vec2 position, delta, scrollPos, scrollDelta;
+};
 
-/* The initialisation state of SDL for the main game window */
+extern struct Mouse mouse;
+extern SDL_Window *gameWindow;
 extern int sdl_init;
+extern bool gameIsRunning;
+extern uint64_t frames;
+extern uint64_t ticks;
+extern uint64_t lastFrame;
+extern uint64_t frameDelta;
+extern uint64_t lastSecond;
+extern uint64_t FPS;
+extern uint64_t TPS;
+extern uint64_t CUC;
+extern uint64_t PHY;
 
 /* Initialises SDL and opens a window */
 int SDLInit(SDL_Window** _window, int* _initState, const char* _windowName, uint _width, uint _height, SDL_WindowFlags _windowFlags);

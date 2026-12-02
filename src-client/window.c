@@ -1,6 +1,17 @@
 #include "window.h"
 
 SDL_Window *gameWindow = NULL;
+bool gameIsRunning = true;
+struct Mouse mouse;
+uint64_t frames = 0;
+uint64_t ticks = 0;
+uint64_t lastFrame = 0;
+uint64_t frameDelta = 0;
+uint64_t lastSecond = 0;
+uint64_t FPS = 0;
+uint64_t TPS = 0;
+uint64_t CUC = 0;
+uint64_t PHY = 0;
 
 int sdl_init = 0;
 

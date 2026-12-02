@@ -3,6 +3,28 @@
 
 #include "commonHeaders.h"
 
+enum FrustumPlanes {
+    LEFT_FRUSTUM = 0,
+    RIGHT_FRUSTUM,
+    BOTTOM_FRUSTUM,
+    TOP_FRUSTUM,
+    NEAR_FRUSTUM,
+    FAR_FRUSTUM,
+};
+
+struct Camera {
+    mat4 view, proj, hudproj, hud;
+    vec3 position, direction, up, right, movement;
+    float pitch, yaw, fov, aspect, zNear, zFar, sensitivity;
+    bool enableHUD, isAttached, controlEnabled;
+    vec4 frustum[6];
+    vec3 frustumBox[2];
+};
+extern struct Camera camera;
+
+struct Camera createCamera(float fov, uint64_t frameDelta, float sensitivity);
+void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _height);
+void tickCamera(vec3 position, float offset);
 void setupOrthographicView(mat4 _view, mat4 _projection);
 void setupPerspectiveView(mat4 _view, mat4 _projection, int _width, int _height);
 

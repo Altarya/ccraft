@@ -1,5 +1,7 @@
 #include "corner.h"
 
+#include <SDL3/SDL_stdinc.h>
+
 #define STBVOX_CONFIG_MODE 20
 #define STBVOX_CONFIG_PRECISION_Z 1
 #define STB_VOXEL_RENDER_IMPLEMENTATION
@@ -23,7 +25,11 @@ static unsigned char block_geometry[] = {
     [BLOCK_WATER] = STBVOX_GEOM_solid
 };
 
-static bool buildStbInput(const Corner *corner, stbvox_block_type *blocktypes, stbvox_rgb *colors) {
+static bool buildStbInput(
+    const Corner *corner,
+    stbvox_block_type *blocktypes,
+    stbvox_rgb *colors
+) {
     for (int z = 0; z < CORNER_STRIDE; ++z) {
         for (int y = 0; y < CORNER_STRIDE; ++y) {
             for (int x = 0; x < CORNER_STRIDE; ++x) {
@@ -51,6 +57,10 @@ static bool buildStbInput(const Corner *corner, stbvox_block_type *blocktypes, s
     return true;
 }
 
+/*
+ * Mode 20 produces four vertices per quad,
+ * with each vertex occupying 8 bytes.
+ */
 #define STB_QUAD_SIZE 32
 
 static const float stb_normals[6][3] = {
@@ -62,7 +72,11 @@ static const float stb_normals[6][3] = {
     {  0,  0, -1 }  // Down
 };
 
-static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4]) {
+static void decodeVertex(
+    Vertex3D *vertex,
+    uint32_t packed,
+    const uint8_t face[4]
+) {
     float sx = (float)( packed        & 127u);
     float sy = (float)((packed >>  7) & 127u);
     float sz = (float)((packed >> 14) & 511u) * 0.5f;
@@ -94,8 +108,7 @@ static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4
     vertex->a = 1.0f;
 }
 
-static bool buildStbMesh(const Corner *corner, Mesh *out)
-{
+static bool buildStbMesh(const Corner *corner, Mesh *out) {
     if (!corner || !out)
         return false;
 
@@ -107,27 +120,32 @@ static bool buildStbMesh(const Corner *corner, Mesh *out)
     const size_t padded_volume = CORNER_PADDED_VOLUME;
     const size_t max_quads = (size_t)CORNER_VOLUME * 6;
 
+    /*
+     * Query the buffer count first. This refreshes the
+     * maker's configuration before querying its quad size.
+     */
     int buffer_count = stbvox_get_buffer_count(&maker);
     int bytes_per_quad = stbvox_get_buffer_size_per_quad(&maker, 0);
 
-    if (buffer_count != 1 || bytes_per_quad <= 0) {
-        SDL_Log("Invalid stb voxel output configuration: buffers=%d, bytes_per_quad=%d",
-                buffer_count, bytes_per_quad);
+    if (buffer_count != 1 || bytes_per_quad != STB_QUAD_SIZE) {
+        SDL_Log(
+            "Invalid stb voxel output configuration: "
+            "buffers=%d, bytes_per_quad=%d",
+            buffer_count,
+            bytes_per_quad
+        );
+
         return false;
     }
 
-    const size_t output_capacity = max_quads * (size_t)bytes_per_quad;
+    const size_t output_capacity =
+        max_quads * (size_t)bytes_per_quad;
 
     stbvox_block_type *blocktypes = NULL;
     stbvox_rgb *colors = NULL;
     uint8_t *stb_output = NULL;
 
     Mesh result = {0};
-
-    if (bytes_per_quad <= 0) {
-        SDL_Log("Invalid stb voxel output buffer size.");
-        goto fail;
-    }
 
     blocktypes = SDL_malloc(
         padded_volume * sizeof(*blocktypes)
@@ -185,20 +203,11 @@ static bool buildStbMesh(const Corner *corner, Mesh *out)
         output_capacity
     );
 
-    // Generate the mesh EXACTLY ONCE.
+    // Generate the mesh exactly once.
     int success = stbvox_make_mesh(&maker);
 
     int quad_count = stbvox_get_quad_count(&maker, 0);
 
-    SDL_Log(
-        "STB result: success=%d, quads=%d, capacity=%zu, bytes/quad=%d",
-        success,
-        quad_count,
-        output_capacity,
-        bytes_per_quad
-    );
-
-    // A return value of zero means the output buffer was insufficient.
     if (!success) {
         SDL_Log("STB voxel mesh generation ran out of output buffer space.");
         goto fail;
@@ -230,7 +239,7 @@ static bool buildStbMesh(const Corner *corner, Mesh *out)
         goto fail;
     }
 
-    // Convert stb's packed quads into ordinary indexed triangles.
+    // Convert stb's packed quads into indexed triangles.
     for (int q = 0; q < quad_count; ++q) {
 
         const uint8_t *quad =
@@ -295,12 +304,11 @@ fail:
     return false;
 }
 
-Corner * voxelCornerInit() {
-    Corner *corner = SDL_malloc(sizeof(Corner));
+Corner *voxelCornerInit(void) {
+    Corner *corner = SDL_calloc(1, sizeof(*corner));
+
     if (!corner)
         return NULL;
-
-    SDL_memset(corner,0, sizeof(Corner));
 
     corner->gpuMesh.vertexBuffer.idx = UINT16_MAX;
     corner->gpuMesh.indexBuffer.idx = UINT16_MAX;
@@ -317,13 +325,19 @@ void voxelCornerDestroy(Corner *corner) {
     rendererDestroyMesh(&corner->gpuMesh);
     primitiveDestroy(&corner->mesh);
 
-    memset(&corner->mesh, 0, sizeof(corner->mesh));
+    SDL_memset(&corner->mesh, 0, sizeof(corner->mesh));
+
+    SDL_free(corner);
 }
 
 bool voxelRebuildCorner(Corner *corner) {
     if (!corner)
         return false;
 
+    /*
+     * Padding must already have been updated by the
+     * district/world layer before calling this function.
+     */
     Mesh generated = {0};
 
     if (!buildStbMesh(corner, &generated))
@@ -340,31 +354,14 @@ bool voxelRebuildCorner(Corner *corner) {
     if (corner->mesh.indexCount > 0) {
         if (!rendererUploadMesh(
             &corner->gpuMesh,
-            &corner->mesh))
-        {
+            &corner->mesh
+        )) {
             corner->dirty = true;
             return false;
         }
     }
 
     corner->dirty = false;
+
     return true;
 }
-
-bool voxelRebuildCorners(Corner *corners, size_t count) {
-    if (!corners && count > 0)
-        return false;
-
-    bool success = true;
-
-    for (size_t i = 0; i < count; ++i) {
-        if (!corners[i].dirty)
-            continue;
-
-        if (!voxelRebuildCorner(&corners[i]))
-            success = false;
-    }
-
-    return success;
-}
-
