@@ -13,6 +13,46 @@ static bool testWorldInitialized = false;
 
 static void *loadingScreenDoc = NULL;
 
+static int64_t lastTerrainCenterX = INT64_MIN;
+static int64_t lastTerrainCenterY = INT64_MIN;
+static int64_t lastTerrainCenterZ = INT64_MIN;
+
+/*
+ * Returns true if an axis-aligned corner intersects the camera frustum.
+ *
+ * Assumes frustum planes point inward, with points inside the
+ * frustum having a non-negative signed distance.
+ */
+static bool cornerInFrustum(const vec3 position) {
+    const float halfSize = CORNER_SIZE * 0.5f;
+
+    // Corner bounding-box center.
+    const float centerX = position[0] + halfSize;
+    const float centerY = position[1] + halfSize;
+    const float centerZ = position[2] + halfSize;
+
+    for (int i = 0; i < 6; ++i) {
+        const float *plane = camera.frustum[i];
+
+        const float distance =
+            plane[0] * centerX +
+            plane[1] * centerY +
+            plane[2] * centerZ +
+            plane[3];
+
+        const float radius = halfSize * (
+            fabsf(plane[0]) +
+            fabsf(plane[1]) +
+            fabsf(plane[2])
+        );
+
+        if (distance + radius < 0.0f)
+            return false;
+    }
+
+    return true;
+}
+
 /*
  * Number of corners to generate in each horizontal direction
  * around the camera.
@@ -105,11 +145,7 @@ static void generateTerrainCorner(
     corner->dirty = true;
 }
 
-static void unloadDistantTerrainCorners(
-    int64_t centerX,
-    int64_t centerY,
-    int64_t centerZ
-) {
+static void unloadDistantTerrainCorners(int64_t centerX, int64_t centerY, int64_t centerZ) {
     const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
     const int64_t maxX = centerX + TERRAIN_RENDER_DISTANCE;
     const int64_t minY = centerY - TERRAIN_RENDER_DISTANCE;
@@ -293,23 +329,22 @@ static void ensureTerrainAroundCamera(void) {
     int64_t centerY = floorDiv32((int64_t)floorf(camera.position[1]));
     int64_t centerZ = floorDiv32((int64_t)floorf(camera.position[2]));
 
+    if (centerX == lastTerrainCenterX && centerY == lastTerrainCenterY && centerZ == lastTerrainCenterZ) {
+        return;
+    }
+
+    lastTerrainCenterX = centerX;
+    lastTerrainCenterY = centerY;
+    lastTerrainCenterZ = centerZ;
+
     static int64_t previousCenterY = INT64_MIN;
 
-    if (centerY != previousCenterY) {
-        SDL_Log(
-            "Camera corner Y: %lld | Vertical range: %lld to %lld | Ground corner: -1",
-            (long long)centerY,
-            (long long)(centerY - TERRAIN_RENDER_DISTANCE),
-            (long long)(centerY + TERRAIN_RENDER_DISTANCE)
-        );
-
-        previousCenterY = centerY;
-    }
+    const int64_t terrainMaxY = floorDiv32(TERRAIN_SURFACE_Y);
 
     const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
     const int64_t maxX = centerX + TERRAIN_RENDER_DISTANCE;
     const int64_t minY = centerY - TERRAIN_RENDER_DISTANCE;
-    const int64_t maxY = centerY + TERRAIN_RENDER_DISTANCE;
+    const int64_t maxY = (centerY + TERRAIN_RENDER_DISTANCE)>terrainMaxY ? terrainMaxY : centerY + TERRAIN_RENDER_DISTANCE;
     const int64_t minZ = centerZ - TERRAIN_RENDER_DISTANCE;
     const int64_t maxZ = centerZ + TERRAIN_RENDER_DISTANCE;
 
@@ -379,6 +414,10 @@ static void gameUnload(void) {
         voxelWorldDestroy(&testWorld);
         testWorldInitialized = false;
     }
+
+    lastTerrainCenterX = INT64_MIN;
+    lastTerrainCenterY = INT64_MIN;
+    lastTerrainCenterZ = INT64_MIN;
 }
 
 static void setupLoad(void) {
@@ -405,6 +444,10 @@ static void setupLoad(void) {
     ensureTerrainAroundCamera();
 
     camera.position[1] = 4.0f;
+
+    lastTerrainCenterX = INT64_MIN;
+    lastTerrainCenterY = INT64_MIN;
+    lastTerrainCenterZ = INT64_MIN;
 
     gameSceneList[LOADING].unload();
     gameSceneList[INGAME].load();
@@ -451,6 +494,9 @@ static void gameRender(void) {
                 position
             );
 
+            if (!cornerInFrustum(position))
+                continue;
+
             transformMesh(
                 transform,
                 position,
@@ -493,18 +539,25 @@ static void tickGame(void *_event) {
 
     vec3 camPos = { 0 };
 
+    const bool *keys = SDL_GetKeyboardState(NULL);
+
+    if (keys[SDL_SCANCODE_W])     camPos[2] += 5.0f;
+    if (keys[SDL_SCANCODE_S])     camPos[2] -= 5.0f;
+    if (keys[SDL_SCANCODE_A])     camPos[0] -= 5.0f;
+    if (keys[SDL_SCANCODE_D])     camPos[0] += 5.0f;
+    if (keys[SDL_SCANCODE_SPACE]) camPos[1] += 5.0f;
+
+    if (keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL])
+        camPos[1] -= 5.0f;
+
     switch (event->type) {
         case SDL_EVENT_QUIT:
             gameIsRunning = false;
             break;
 
         case SDL_EVENT_KEY_DOWN:
-            if (event->key.key == SDLK_W) camPos[2] += 5.0f;
-            if (event->key.key == SDLK_A) camPos[0] -= 5.0f;
-            if (event->key.key == SDLK_S) camPos[2] -= 5.0f;
-            if (event->key.key == SDLK_D) camPos[0] += 5.0f;
-            if (event->key.key == SDLK_SPACE) camPos[1] += 5.0f;
-            if (event->key.key == SDLK_LCTRL) camPos[1] -= 5.0f;
+            if (event->key.key == SDLK_ESCAPE)
+                gameIsRunning = false;
             break;
 
         case SDL_EVENT_MOUSE_MOTION: {
