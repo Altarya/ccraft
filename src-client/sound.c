@@ -100,6 +100,7 @@ soundObject loadSound(const char* _filename, bool _is3D) {
         format = AL_FORMAT_STEREO16;
     else {
         SDL_free(samples);
+        SDL_Log("Sound %s has too many channels and thus cannot be loaded!", _filename);
         return sound;
     }
 
@@ -114,11 +115,12 @@ soundObject loadSound(const char* _filename, bool _is3D) {
         sound.source = guiSoundSource(sound.buffer);
     }
 
+    sound.is3D = _is3D;
+
     return sound;
 }
 
 void soundPlay(soundObject _sound, float _volume, bool _loop) {
-
     alSourcef(_sound.source, AL_GAIN, _volume);
     if (_loop) alSourcei(_sound.source, AL_LOOPING, AL_TRUE);
     alSourcePlay(_sound.source);
