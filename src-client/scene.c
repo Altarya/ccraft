@@ -628,14 +628,12 @@ static void tickGame(void *_event) {
 
     const bool *keys = SDL_GetKeyboardState(NULL);
 
-    if (keys[SDL_SCANCODE_W])     camPos[2] += 5.0f;
-    if (keys[SDL_SCANCODE_S])     camPos[2] -= 5.0f;
-    if (keys[SDL_SCANCODE_A])     camPos[0] -= 5.0f;
-    if (keys[SDL_SCANCODE_D])     camPos[0] += 5.0f;
-    if (keys[SDL_SCANCODE_SPACE]) camPos[1] += 5.0f;
-
-    if (keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL])
-        camPos[1] -= 5.0f;
+    if (keys[SDL_SCANCODE_W]) glm_vec3_add(camPos, camera.direction, camPos);
+    if (keys[SDL_SCANCODE_S]) glm_vec3_sub(camPos, camera.direction, camPos);
+    if (keys[SDL_SCANCODE_A]) glm_vec3_sub(camPos, camera.right, camPos);
+    if (keys[SDL_SCANCODE_D]) glm_vec3_add(camPos, camera.right, camPos);
+    if (keys[SDL_SCANCODE_SPACE]) camPos[1] += 1.0f;
+    if (keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_RCTRL]) camPos[1] -= 1.0f;
 
     switch (event->type) {
         case SDL_EVENT_QUIT:
@@ -669,6 +667,11 @@ static void tickGame(void *_event) {
 
             break;
         }
+    }
+
+    if (glm_vec3_norm(camPos) > 0.0f) {
+        glm_vec3_normalize(camPos);
+        glm_vec3_scale(camPos, 5.0f, camPos);
     }
 
     tickCamera(camPos, 0.0f);
