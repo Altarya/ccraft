@@ -10,6 +10,10 @@
 #include "window.h"
 #include "selection.h"
 
+#include <SDL3/SDL.h>
+#include <string.h>
+#include <math.h>
+
 #define STB_PERLIN_IMPLEMENTATION
 #include <stb_perlin.h>
 
@@ -413,25 +417,129 @@ static void throwCubeFromCamera(void) {
 #define CAVE_NOISE_CAVERN                8
 #define CAVE_NOISE_CAVERN_DETAIL         9
 
-/*
- * Cave generation settings.
- *
- * These values control the approximate appearance and density
- * of the underground cave network.
- *
- * Lower tunnel thresholds produce narrower, rarer passages.
- * Higher thresholds produce wider, more frequent passages.
- */
-#define CAVE_MINIMUM_DEPTH               5
+#define CAVE_MINIMUM_DEPTH          8
 
-#define CAVE_TUNNEL_FREQUENCY            0.035f
-#define CAVE_TUNNEL_THRESHOLD            0.055f
+#define CAVE_TUNNEL_FREQUENCY       0.010f
+#define CAVE_TUNNEL_THRESHOLD       0.12f
 
-#define CAVE_CAVERN_FREQUENCY            0.012f
-#define CAVE_CAVERN_THRESHOLD            0.38f
+#define CAVE_CAVERN_FREQUENCY       0.004f
+#define CAVE_CAVERN_THRESHOLD       0.52f
 
-#define CAVE_DETAIL_FREQUENCY            0.045f
-#define CAVE_DETAIL_THRESHOLD            0.15f
+#define CAVE_DETAIL_FREQUENCY       0.020f
+#define CAVE_DETAIL_THRESHOLD       0.22f
+
+// --------------------------------------------------
+// Terrain worker pool
+// --------------------------------------------------
+
+#define TERRAIN_WORKER_COUNT             8
+#define TERRAIN_JOB_QUEUE_CAPACITY       4096
+#define TERRAIN_RESULT_QUEUE_CAPACITY    64
+#define TERRAIN_PENDING_CAPACITY         8192
+
+#define TERRAIN_QUEUE_PER_FRAME          32
+#define TERRAIN_RESULTS_PER_FRAME        8
+
+typedef struct {
+    int64_t x;
+    int64_t y;
+    int64_t z;
+} TerrainCoord;
+
+typedef struct {
+    TerrainCoord coord;
+} TerrainJob;
+
+typedef struct {
+    TerrainCoord coord;
+
+    uint8_t *blocks;
+    Mesh mesh;
+
+    bool hasBlocks;
+    bool meshReady;
+} TerrainResult;
+
+typedef struct {
+    SDL_Thread *threads[TERRAIN_WORKER_COUNT];
+    int threadCount;
+
+    SDL_Mutex *mutex;
+    SDL_Condition *workCondition;
+    SDL_Condition *resultCondition;
+
+    TerrainJob jobs[TERRAIN_JOB_QUEUE_CAPACITY];
+    size_t jobRead;
+    size_t jobWrite;
+    size_t jobCount;
+
+    TerrainResult results[TERRAIN_RESULT_QUEUE_CAPACITY];
+    size_t resultRead;
+    size_t resultWrite;
+    size_t resultCount;
+
+    TerrainCoord pending[TERRAIN_PENDING_CAPACITY];
+    size_t pendingCount;
+
+    bool running;
+    bool initialized;
+} TerrainWorkers;
+
+static TerrainWorkers terrainWorkers;
+
+static size_t terrainQueueCursor = 0;
+
+static bool terrainCoordEqual(
+    TerrainCoord a,
+    TerrainCoord b
+) {
+    return
+        a.x == b.x &&
+        a.y == b.y &&
+        a.z == b.z;
+}
+
+static bool terrainCoordPending(TerrainCoord coord) {
+    for (size_t i = 0; i < terrainWorkers.pendingCount; ++i) {
+        if (terrainCoordEqual(
+            terrainWorkers.pending[i],
+            coord
+        )) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+static void terrainRemovePending(TerrainCoord coord) {
+    for (size_t i = 0; i < terrainWorkers.pendingCount; ++i) {
+        if (!terrainCoordEqual(
+            terrainWorkers.pending[i],
+            coord
+        )) {
+            continue;
+        }
+
+        terrainWorkers.pending[i] =
+            terrainWorkers.pending[terrainWorkers.pendingCount - 1];
+
+        --terrainWorkers.pendingCount;
+        return;
+    }
+}
+
+static void terrainFreeResult(TerrainResult *result) {
+    if (!result)
+        return;
+
+    SDL_free(result->blocks);
+
+    SDL_free(result->mesh.vertices);
+    SDL_free(result->mesh.indices);
+
+    SDL_memset(result, 0, sizeof(*result));
+}
 
 // --------------------------------------------------
 // Seeded terrain noise
@@ -537,13 +645,6 @@ static bool isCave(
     int64_t worldY,
     int64_t worldZ
 ) {
-    /*
-     * Two independent 3D noise fields form intersecting
-     * irregular sheets.
-     *
-     * Their intersection produces winding tunnel-like
-     * structures instead of simple spherical holes.
-     */
     float tunnelA = terrainNoise3D(
         worldX,
         worldY,
@@ -569,11 +670,6 @@ static bool isCave(
     if (tunnel)
         return true;
 
-    /*
-     * A lower-frequency noise field creates larger chambers.
-     * The detail field breaks up their boundaries so that
-     * caverns do not look like perfectly smooth blobs.
-     */
     float cavern = terrainNoise3D(
         worldX,
         worldY,
@@ -682,10 +778,6 @@ static uint8_t getGeneratedTerrainBlock(
 ) {
     uint8_t blockType;
 
-    /*
-     * Above the surface, the world is air unless it is
-     * underwater.
-     */
     if (worldY > terrainHeight) {
         if (worldY <= TERRAIN_SEA_LEVEL)
             return BLOCK_WATER;
@@ -693,46 +785,25 @@ static uint8_t getGeneratedTerrainBlock(
         return BLOCK_AIR;
     }
 
-    /*
-     * The surface is sand near or below sea level.
-     */
     bool beach =
         terrainHeight <= TERRAIN_SEA_LEVEL + TERRAIN_BEACH_DEPTH;
 
     if (worldY == terrainHeight) {
         blockType = beach ? BLOCK_SAND : BLOCK_GRASS;
     }
-    /*
-     * A shallow sand layer beneath beaches.
-     */
     else if (
         beach &&
         worldY >= terrainHeight - TERRAIN_BEACH_DEPTH
     ) {
         blockType = BLOCK_SAND;
     }
-    /*
-     * Dirt is limited to the surface layer.
-     */
     else if (worldY >= terrainHeight - TERRAIN_DIRT_DEPTH) {
         blockType = BLOCK_DIRT;
     }
-    /*
-     * There is deliberately no bottom boundary.
-     * Every block below the surface layers is stone forever.
-     */
     else {
         blockType = BLOCK_STONE;
     }
 
-    /*
-     * Caves are carved only into deep stone.
-     *
-     * The surface, dirt, and sand layers are never affected.
-     * Since isCave() uses absolute world coordinates and
-     * worldSeed-derived offsets, caves are seamless across
-     * independently generated corners.
-     */
     if (blockType == BLOCK_STONE) {
         int64_t depth = terrainHeight - worldY;
 
@@ -746,23 +817,28 @@ static uint8_t getGeneratedTerrainBlock(
 }
 
 // --------------------------------------------------
-// Terrain corner generation
+// Terrain block generation
 // --------------------------------------------------
 
-static void generateTerrainCorner(
-    Corner *corner,
+static bool generateTerrainBlocks(
+    uint8_t *blocks,
     int64_t globalCornerX,
     int64_t globalCornerY,
     int64_t globalCornerZ
 ) {
-    if (!corner)
-        return;
+    if (!blocks)
+        return false;
 
     bool hasBlocks = false;
 
-    const int64_t baseWorldX = globalCornerX * CORNER_SIZE;
-    const int64_t baseWorldY = globalCornerY * CORNER_SIZE;
-    const int64_t baseWorldZ = globalCornerZ * CORNER_SIZE;
+    const int64_t baseWorldX =
+        globalCornerX * CORNER_SIZE;
+
+    const int64_t baseWorldY =
+        globalCornerY * CORNER_SIZE;
+
+    const int64_t baseWorldZ =
+        globalCornerZ * CORNER_SIZE;
 
     int64_t heights[
         CORNER_SIZE + CORNER_PAD * 2
@@ -770,9 +846,6 @@ static void generateTerrainCorner(
         CORNER_SIZE + CORNER_PAD * 2
     ];
 
-    /*
-     * Generate the heightmap for the corner and its padding.
-     */
     for (int z = -CORNER_PAD; z < CORNER_SIZE + CORNER_PAD; ++z) {
         for (int x = -CORNER_PAD; x < CORNER_SIZE + CORNER_PAD; ++x) {
             heights[z + CORNER_PAD][x + CORNER_PAD] =
@@ -783,10 +856,6 @@ static void generateTerrainCorner(
         }
     }
 
-    /*
-     * Generate every voxel using absolute world coordinates.
-     * This makes generation independent of corner loading order.
-     */
     for (int z = -CORNER_PAD; z < CORNER_SIZE + CORNER_PAD; ++z) {
         for (int y = -CORNER_PAD; y < CORNER_SIZE + CORNER_PAD; ++y) {
             for (int x = -CORNER_PAD; x < CORNER_SIZE + CORNER_PAD; ++x) {
@@ -805,7 +874,7 @@ static void generateTerrainCorner(
                     height
                 );
 
-                corner->blocks[CORNER_INDEX(
+                blocks[CORNER_INDEX(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
                     z + CORNER_PAD
@@ -817,9 +886,299 @@ static void generateTerrainCorner(
         }
     }
 
-    corner->hasBlocks = hasBlocks;
-    corner->dirty = true;
-    corner->collisionDirty = true;
+    return hasBlocks;
+}
+
+// --------------------------------------------------
+// Terrain worker thread
+// --------------------------------------------------
+
+static int SDLCALL terrainWorkerThread(void *userdata) {
+    TerrainWorkers *workers = userdata;
+
+    for (;;) {
+        TerrainJob job;
+
+        SDL_LockMutex(workers->mutex);
+
+        while (
+            workers->running &&
+            workers->jobCount == 0
+        ) {
+            SDL_WaitCondition(
+                workers->workCondition,
+                workers->mutex
+            );
+        }
+
+        if (!workers->running) {
+            SDL_UnlockMutex(workers->mutex);
+            break;
+        }
+
+        job = workers->jobs[workers->jobRead];
+
+        workers->jobRead =
+            (workers->jobRead + 1) %
+            TERRAIN_JOB_QUEUE_CAPACITY;
+
+        --workers->jobCount;
+
+        SDL_UnlockMutex(workers->mutex);
+
+        TerrainResult result = {0};
+
+        result.coord = job.coord;
+
+        result.blocks = SDL_malloc(CORNER_PADDED_VOLUME);
+
+        if (result.blocks) {
+            result.hasBlocks = generateTerrainBlocks(
+                result.blocks,
+                job.coord.x,
+                job.coord.y,
+                job.coord.z
+            );
+
+            result.meshReady = voxelBuildMeshFromBlocks(
+                result.blocks,
+                &result.mesh,
+                false
+            );
+        }
+
+        SDL_LockMutex(workers->mutex);
+
+        while (
+            workers->running &&
+            workers->resultCount >= TERRAIN_RESULT_QUEUE_CAPACITY
+        ) {
+            SDL_WaitCondition(
+                workers->resultCondition,
+                workers->mutex
+            );
+        }
+
+        if (!workers->running) {
+            SDL_UnlockMutex(workers->mutex);
+            terrainFreeResult(&result);
+            break;
+        }
+
+        workers->results[workers->resultWrite] = result;
+
+        workers->resultWrite =
+            (workers->resultWrite + 1) %
+            TERRAIN_RESULT_QUEUE_CAPACITY;
+
+        ++workers->resultCount;
+
+        SDL_SignalCondition(workers->resultCondition);
+
+        SDL_UnlockMutex(workers->mutex);
+    }
+
+    return 0;
+}
+
+// --------------------------------------------------
+// Worker pool lifecycle
+// --------------------------------------------------
+
+static bool terrainWorkersInit(void) {
+    if (terrainWorkers.initialized)
+        return true;
+
+    SDL_memset(&terrainWorkers, 0, sizeof(terrainWorkers));
+
+    terrainWorkers.mutex = SDL_CreateMutex();
+    terrainWorkers.workCondition = SDL_CreateCondition();
+    terrainWorkers.resultCondition = SDL_CreateCondition();
+
+    if (
+        !terrainWorkers.mutex ||
+        !terrainWorkers.workCondition ||
+        !terrainWorkers.resultCondition
+    ) {
+        SDL_Log(
+            "Failed to create terrain worker synchronization: %s",
+            SDL_GetError()
+        );
+
+        goto fail;
+    }
+
+    terrainWorkers.running = true;
+
+    for (int i = 0; i < TERRAIN_WORKER_COUNT; ++i) {
+        terrainWorkers.threads[i] = SDL_CreateThread(
+            terrainWorkerThread,
+            "Terrain Worker",
+            &terrainWorkers
+        );
+
+        if (!terrainWorkers.threads[i]) {
+            SDL_Log(
+                "Failed to create terrain worker: %s",
+                SDL_GetError()
+            );
+
+            goto fail;
+        }
+
+        ++terrainWorkers.threadCount;
+    }
+
+    terrainWorkers.initialized = true;
+
+    SDL_Log(
+        "Terrain worker pool started with %d threads.",
+        terrainWorkers.threadCount
+    );
+
+    return true;
+
+fail:
+    terrainWorkers.running = false;
+
+    if (terrainWorkers.workCondition)
+        SDL_BroadcastCondition(terrainWorkers.workCondition);
+
+    if (terrainWorkers.resultCondition)
+        SDL_BroadcastCondition(terrainWorkers.resultCondition);
+
+    for (int i = 0; i < terrainWorkers.threadCount; ++i) {
+        SDL_WaitThread(terrainWorkers.threads[i], NULL);
+        terrainWorkers.threads[i] = NULL;
+    }
+
+    if (terrainWorkers.workCondition)
+        SDL_DestroyCondition(terrainWorkers.workCondition);
+
+    if (terrainWorkers.resultCondition)
+        SDL_DestroyCondition(terrainWorkers.resultCondition);
+
+    if (terrainWorkers.mutex)
+        SDL_DestroyMutex(terrainWorkers.mutex);
+
+    SDL_memset(&terrainWorkers, 0, sizeof(terrainWorkers));
+
+    return false;
+}
+
+static void terrainWorkersShutdown(void) {
+    if (!terrainWorkers.initialized)
+        return;
+
+    SDL_LockMutex(terrainWorkers.mutex);
+
+    terrainWorkers.running = false;
+
+    SDL_BroadcastCondition(terrainWorkers.workCondition);
+    SDL_BroadcastCondition(terrainWorkers.resultCondition);
+
+    SDL_UnlockMutex(terrainWorkers.mutex);
+
+    for (int i = 0; i < terrainWorkers.threadCount; ++i) {
+        if (terrainWorkers.threads[i]) {
+            SDL_WaitThread(
+                terrainWorkers.threads[i],
+                NULL
+            );
+
+            terrainWorkers.threads[i] = NULL;
+        }
+    }
+
+    for (size_t i = 0; i < terrainWorkers.resultCount; ++i) {
+        size_t index =
+            (terrainWorkers.resultRead + i) %
+            TERRAIN_RESULT_QUEUE_CAPACITY;
+
+        terrainFreeResult(&terrainWorkers.results[index]);
+    }
+
+    SDL_DestroyCondition(terrainWorkers.workCondition);
+    SDL_DestroyCondition(terrainWorkers.resultCondition);
+    SDL_DestroyMutex(terrainWorkers.mutex);
+
+    SDL_memset(&terrainWorkers, 0, sizeof(terrainWorkers));
+
+    terrainQueueCursor = 0;
+}
+
+// --------------------------------------------------
+// Terrain job queue
+// --------------------------------------------------
+
+static bool terrainQueueJob(TerrainCoord coord) {
+    if (!terrainWorkers.initialized)
+        return false;
+
+    if (terrainCoordPending(coord))
+        return true;
+
+    if (
+        terrainWorkers.pendingCount >=
+        TERRAIN_PENDING_CAPACITY
+    ) {
+        return false;
+    }
+
+    SDL_LockMutex(terrainWorkers.mutex);
+
+    if (
+        !terrainWorkers.running ||
+        terrainWorkers.jobCount >= TERRAIN_JOB_QUEUE_CAPACITY
+    ) {
+        SDL_UnlockMutex(terrainWorkers.mutex);
+        return false;
+    }
+
+    terrainWorkers.jobs[terrainWorkers.jobWrite].coord = coord;
+
+    terrainWorkers.jobWrite =
+        (terrainWorkers.jobWrite + 1) %
+        TERRAIN_JOB_QUEUE_CAPACITY;
+
+    ++terrainWorkers.jobCount;
+
+    terrainWorkers.pending[
+        terrainWorkers.pendingCount++
+    ] = coord;
+
+    SDL_SignalCondition(terrainWorkers.workCondition);
+
+    SDL_UnlockMutex(terrainWorkers.mutex);
+
+    return true;
+}
+
+static void terrainCancelQueuedJobs(void) {
+    if (!terrainWorkers.initialized)
+        return;
+
+    SDL_LockMutex(terrainWorkers.mutex);
+
+    while (terrainWorkers.jobCount > 0) {
+        TerrainJob *job =
+            &terrainWorkers.jobs[terrainWorkers.jobRead];
+
+        terrainRemovePending(job->coord);
+
+        terrainWorkers.jobRead =
+            (terrainWorkers.jobRead + 1) %
+            TERRAIN_JOB_QUEUE_CAPACITY;
+
+        --terrainWorkers.jobCount;
+    }
+
+    terrainWorkers.jobRead = 0;
+    terrainWorkers.jobWrite = 0;
+
+    SDL_UnlockMutex(terrainWorkers.mutex);
+
+    terrainQueueCursor = 0;
 }
 
 // --------------------------------------------------
@@ -1027,51 +1386,239 @@ static bool rebuildTerrainCornerCollision(
     return true;
 }
 
-static Corner *ensureTerrainCorner(
-    int64_t globalCornerX,
-    int64_t globalCornerY,
-    int64_t globalCornerZ
+// --------------------------------------------------
+// Terrain result application
+// --------------------------------------------------
+
+static bool terrainCoordInsideStreamingRange(
+    TerrainCoord coord,
+    int64_t centerX,
+    int64_t centerY,
+    int64_t centerZ
 ) {
+    return
+        coord.x >= centerX - TERRAIN_RENDER_DISTANCE &&
+        coord.x <= centerX + TERRAIN_RENDER_DISTANCE &&
+        coord.y >= centerY - TERRAIN_VERTICAL_RENDER_DISTANCE &&
+        coord.y <= centerY + TERRAIN_VERTICAL_RENDER_DISTANCE &&
+        coord.z >= centerZ - TERRAIN_RENDER_DISTANCE &&
+        coord.z <= centerZ + TERRAIN_RENDER_DISTANCE;
+}
+
+static void applyTerrainResult(TerrainResult *result) {
+    if (!result || !result->blocks)
+        return;
+
     bool created = false;
 
     Corner *corner = ensureCorner(
-        globalCornerX,
-        globalCornerY,
-        globalCornerZ,
+        result->coord.x,
+        result->coord.y,
+        result->coord.z,
         &created
     );
 
-    if (!corner)
-        return NULL;
-
-    if (created) {
-        generateTerrainCorner(
-            corner,
-            globalCornerX,
-            globalCornerY,
-            globalCornerZ
+    if (!corner) {
+        SDL_Log(
+            "Failed to create terrain corner (%lld, %lld, %lld)",
+            (long long)result->coord.x,
+            (long long)result->coord.y,
+            (long long)result->coord.z
         );
+
+        return;
     }
 
-    if (corner->dirty) {
-        if (!voxelRebuildCorner(corner)) {
-            SDL_Log(
-                "Failed to rebuild terrain corner (%lld, %lld, %lld)",
-                (long long)globalCornerX,
-                (long long)globalCornerY,
-                (long long)globalCornerZ
+    /*
+     * A corner may have been created by another operation
+     * while this job was running. Do not overwrite existing
+     * terrain or player edits.
+     */
+    if (!created && corner->hasBlocks)
+        return;
+
+    SDL_memcpy(
+        corner->blocks,
+        result->blocks,
+        CORNER_PADDED_VOLUME
+    );
+
+    corner->hasBlocks = result->hasBlocks;
+    corner->collisionDirty = true;
+
+    if (result->meshReady) {
+        primitiveDestroy(&corner->mesh);
+
+        corner->mesh = result->mesh;
+
+        SDL_memset(&result->mesh, 0, sizeof(result->mesh));
+
+        rendererDestroyMesh(&corner->gpuMesh);
+
+        bool uploaded = true;
+
+        if (corner->mesh.indexCount > 0) {
+            uploaded = rendererUploadMesh(
+                &corner->gpuMesh,
+                &corner->mesh
             );
         }
 
-        rebuildTerrainCornerCollision(
-            corner,
-            globalCornerX,
-            globalCornerY,
-            globalCornerZ
-        );
+        corner->dirty = !uploaded;
+
+        if (!uploaded) {
+            SDL_Log(
+                "Failed to upload terrain mesh (%lld, %lld, %lld)",
+                (long long)result->coord.x,
+                (long long)result->coord.y,
+                (long long)result->coord.z
+            );
+        }
+    }
+    else {
+        /*
+         * This is an allocation or mesh-generation failure.
+         * Fall back to the regular main-thread rebuild.
+         */
+        corner->dirty = true;
+
+        if (!voxelRebuildCorner(corner)) {
+            SDL_Log(
+                "Failed to build terrain mesh (%lld, %lld, %lld)",
+                (long long)result->coord.x,
+                (long long)result->coord.y,
+                (long long)result->coord.z
+            );
+        }
     }
 
-    return corner;
+    rebuildTerrainCornerCollision(
+        corner,
+        result->coord.x,
+        result->coord.y,
+        result->coord.z
+    );
+}
+
+static void processTerrainResults(
+    int64_t centerX,
+    int64_t centerY,
+    int64_t centerZ
+) {
+    if (!terrainWorkers.initialized)
+        return;
+
+    for (int i = 0; i < TERRAIN_RESULTS_PER_FRAME; ++i) {
+        TerrainResult result = {0};
+
+        SDL_LockMutex(terrainWorkers.mutex);
+
+        if (terrainWorkers.resultCount == 0) {
+            SDL_UnlockMutex(terrainWorkers.mutex);
+            break;
+        }
+
+        result = terrainWorkers.results[
+            terrainWorkers.resultRead
+        ];
+
+        SDL_memset(
+            &terrainWorkers.results[terrainWorkers.resultRead],
+            0,
+            sizeof(TerrainResult)
+        );
+
+        terrainWorkers.resultRead =
+            (terrainWorkers.resultRead + 1) %
+            TERRAIN_RESULT_QUEUE_CAPACITY;
+
+        --terrainWorkers.resultCount;
+
+        SDL_SignalCondition(terrainWorkers.resultCondition);
+
+        SDL_UnlockMutex(terrainWorkers.mutex);
+
+        terrainRemovePending(result.coord);
+
+        if (terrainCoordInsideStreamingRange(
+            result.coord,
+            centerX,
+            centerY,
+            centerZ
+        )) {
+            applyTerrainResult(&result);
+        }
+
+        terrainFreeResult(&result);
+    }
+}
+
+// --------------------------------------------------
+// Terrain scheduling
+// --------------------------------------------------
+
+static void queueTerrainAroundCamera(
+    int64_t centerX,
+    int64_t centerY,
+    int64_t centerZ
+) {
+    if (!terrainWorkers.initialized)
+        return;
+
+    const int horizontalDiameter =
+        TERRAIN_RENDER_DISTANCE * 2 + 1;
+
+    const int verticalDiameter =
+        TERRAIN_VERTICAL_RENDER_DISTANCE * 2 + 1;
+
+    const size_t totalCorners =
+        (size_t)horizontalDiameter *
+        (size_t)horizontalDiameter *
+        (size_t)verticalDiameter;
+
+    const int64_t minX =
+        centerX - TERRAIN_RENDER_DISTANCE;
+
+    const int64_t minY =
+        centerY - TERRAIN_VERTICAL_RENDER_DISTANCE;
+
+    const int64_t minZ =
+        centerZ - TERRAIN_RENDER_DISTANCE;
+
+    int queued = 0;
+
+    while (
+        terrainQueueCursor < totalCorners &&
+        queued < TERRAIN_QUEUE_PER_FRAME
+    ) {
+        size_t index = terrainQueueCursor;
+
+        int yIndex = (int)(
+            index % (size_t)verticalDiameter
+        );
+
+        index /= (size_t)verticalDiameter;
+
+        int zIndex = (int)(
+            index % (size_t)horizontalDiameter
+        );
+
+        index /= (size_t)horizontalDiameter;
+
+        int xIndex = (int)index;
+
+        TerrainCoord coord = {
+            .x = minX + xIndex,
+            .y = minY + yIndex,
+            .z = minZ + zIndex
+        };
+
+        if (!terrainQueueJob(coord))
+            break;
+
+        ++terrainQueueCursor;
+        ++queued;
+    }
 }
 
 // --------------------------------------------------
@@ -1353,113 +1900,140 @@ static void ensureTerrainAroundCamera(void) {
         (int64_t)floorf(camera.position[2])
     );
 
-    if (
-        centerX == lastTerrainCenterX &&
-        centerY == lastTerrainCenterY &&
-        centerZ == lastTerrainCenterZ
-    ) {
-        return;
-    }
+    bool centerChanged =
+        centerX != lastTerrainCenterX ||
+        centerY != lastTerrainCenterY ||
+        centerZ != lastTerrainCenterZ;
 
-    lastTerrainCenterX = centerX;
-    lastTerrainCenterY = centerY;
-    lastTerrainCenterZ = centerZ;
+    if (centerChanged) {
+        lastTerrainCenterX = centerX;
+        lastTerrainCenterY = centerY;
+        lastTerrainCenterZ = centerZ;
 
-    const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
-    const int64_t maxX = centerX + TERRAIN_RENDER_DISTANCE;
+        terrainCancelQueuedJobs();
 
-    const int64_t minY =
-        centerY - TERRAIN_VERTICAL_RENDER_DISTANCE;
-    const int64_t maxY =
-        centerY + TERRAIN_VERTICAL_RENDER_DISTANCE;
+        unloadDistantTerrainCorners(
+            centerX,
+            centerY,
+            centerZ
+        );
 
-    const int64_t minZ = centerZ - TERRAIN_RENDER_DISTANCE;
-    const int64_t maxZ = centerZ + TERRAIN_RENDER_DISTANCE;
+        /*
+         * Floating island generation remains on the main thread.
+         * Only generate islands sufficiently far above terrain.
+         */
+        const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
+        const int64_t maxX = centerX + TERRAIN_RENDER_DISTANCE;
 
-    for (int64_t x = minX; x <= maxX; ++x) {
-        for (int64_t z = minZ; z <= maxZ; ++z) {
-            /*
-             * Generate terrain at every vertical coordinate in
-             * the current streaming region.
-             *
-             * There is no fixed world Y limit.
-             */
-            for (int64_t y = minY; y <= maxY; ++y) {
-                ensureTerrainCorner(x, y, z);
+        const int64_t minY =
+            centerY - TERRAIN_VERTICAL_RENDER_DISTANCE;
+        const int64_t maxY =
+            centerY + TERRAIN_VERTICAL_RENDER_DISTANCE;
 
+        const int64_t minZ = centerZ - TERRAIN_RENDER_DISTANCE;
+        const int64_t maxZ = centerZ + TERRAIN_RENDER_DISTANCE;
+
+        for (int64_t x = minX; x <= maxX; ++x) {
+            for (int64_t z = minZ; z <= maxZ; ++z) {
                 /*
-                 * Each X/Y/Z corner has an independent island
-                 * candidate. This permits islands to generate
-                 * infinitely upward and downward.
+                 * Sample the terrain at the center of this
+                 * horizontal corner.
                  */
-                uint64_t hash = islandHash(x, y, z);
+                int64_t sampleX =
+                    x * CORNER_SIZE + CORNER_SIZE / 2;
 
-                if ((hash & UINT64_C(127)) != 0)
-                    continue;
+                int64_t sampleZ =
+                    z * CORNER_SIZE + CORNER_SIZE / 2;
 
-                if (islandAlreadyGenerated(x, y, z))
-                    continue;
-
-                uint64_t newIslandId = 0;
-
-                generateFloatingIsland(
-                    x,
-                    y,
-                    z,
-                    &newIslandId
+                int64_t groundHeight = (int64_t)getTerrainHeight(
+                    (float)sampleX,
+                    (float)sampleZ
                 );
 
-                if (newIslandId != 0 &&
-                    newlyGeneratedIslandCount < MAX_NEW_ISLANDS) {
-                    newlyGeneratedIslandIds[
-                        newlyGeneratedIslandCount++
-                    ] = newIslandId;
+                for (int64_t y = minY; y <= maxY; ++y) {
+                    uint64_t hash = islandHash(x, y, z);
+
+                    if ((hash & UINT64_C(127)) != 0)
+                        continue;
+
+                    /*
+                     * Islands are centered around local Y=16
+                     * with a vertical radius of approximately 5.
+                     * Keep their bottom at least 32 blocks
+                     * above the sampled terrain.
+                     */
+                    int64_t islandBottom =
+                        y * CORNER_SIZE + 11;
+
+                    if (islandBottom <= groundHeight + 32)
+                        continue;
+
+                    if (islandAlreadyGenerated(x, y, z))
+                        continue;
+
+                    uint64_t newIslandId = 0;
+
+                    generateFloatingIsland(
+                        x,
+                        y,
+                        z,
+                        &newIslandId
+                    );
+
+                    if (
+                        newIslandId != 0 &&
+                        newlyGeneratedIslandCount < MAX_NEW_ISLANDS
+                    ) {
+                        newlyGeneratedIslandIds[
+                            newlyGeneratedIslandCount++
+                        ] = newIslandId;
+                    }
                 }
             }
+        }
+
+        if (!voxelWorldRebuildDirtyAssemblies(&theWorld)) {
+            SDL_Log("One or more voxel assemblies failed to rebuild.");
+        }
+
+        for (size_t i = 0; i < newlyGeneratedIslandCount; ++i) {
+            uint64_t islandId = newlyGeneratedIslandIds[i];
+
+            AssemblyMap_iter it = AssemblyMap_find(
+                &theWorld.assemblies,
+                islandId
+            );
+
+            if (!it.ref)
+                continue;
+
+            VoxelAssembly *assembly = it.ref->second;
+
+            if (!assembly || !b3Body_IsValid(assembly->physicsBody))
+                continue;
+
+            uint64_t randomState = mixHash(islandId);
+
+            b3Vec3 velocity = {
+                .x = randomSignedFloat(&randomState) * 0.25f,
+                .y = randomSignedFloat(&randomState) * 0.08f,
+                .z = randomSignedFloat(&randomState) * 0.25f
+            };
+
+            b3Body_SetLinearVelocity(
+                assembly->physicsBody,
+                velocity
+            );
         }
     }
 
     /*
-     * Rebuild newly generated or otherwise dirty assemblies.
+     * These run every frame, not just when the camera enters
+     * a new corner. Completed jobs are applied incrementally.
      */
-    if (!voxelWorldRebuildDirtyAssemblies(&theWorld)) {
-        SDL_Log("One or more voxel assemblies failed to rebuild.");
-    }
+    processTerrainResults(centerX, centerY, centerZ);
 
-    /*
-     * Give newly generated islands their initial drifting velocity.
-     */
-    for (size_t i = 0; i < newlyGeneratedIslandCount; ++i) {
-        uint64_t islandId = newlyGeneratedIslandIds[i];
-
-        AssemblyMap_iter it = AssemblyMap_find(
-            &theWorld.assemblies,
-            islandId
-        );
-
-        if (!it.ref)
-            continue;
-
-        VoxelAssembly *assembly = it.ref->second;
-
-        if (!assembly || !b3Body_IsValid(assembly->physicsBody))
-            continue;
-
-        uint64_t randomState = mixHash(islandId);
-
-        b3Vec3 velocity = {
-            .x = randomSignedFloat(&randomState) * 0.25f,
-            .y = randomSignedFloat(&randomState) * 0.08f,
-            .z = randomSignedFloat(&randomState) * 0.25f
-        };
-
-        b3Body_SetLinearVelocity(
-            assembly->physicsBody,
-            velocity
-        );
-    }
-
-    unloadDistantTerrainCorners(
+    queueTerrainAroundCamera(
         centerX,
         centerY,
         centerZ
@@ -2092,10 +2666,6 @@ static bool setTerrainBlock(
     target->dirty = true;
     target->collisionDirty = true;
 
-    /*
-     * Refresh padding in the target corner and all neighbouring
-     * corners that could share its border.
-     */
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dy = -1; dy <= 1; ++dy) {
             for (int dx = -1; dx <= 1; ++dx) {
@@ -2148,10 +2718,6 @@ static bool setTerrainBlock(
         }
     }
 
-    /*
-     * Rebuild the target and any neighbouring corners whose
-     * padding changed.
-     */
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dy = -1; dy <= 1; ++dy) {
             for (int dx = -1; dx <= 1; ++dx) {
@@ -2480,6 +3046,13 @@ static void gameUnload(void) {
 
     selectionDestroy(&voxelSelection);
 
+    /*
+     * Workers must finish before the world is destroyed.
+     * They never hold Corner pointers, but their results
+     * still need to be released before world teardown.
+     */
+    terrainWorkersShutdown();
+
     if (theWorldInitialized) {
         voxelWorldDestroy(&theWorld);
         theWorldInitialized = false;
@@ -2532,6 +3105,15 @@ static void setupLoad(void) {
 
     camera.position[1] = 4.0f;
 
+    if (!terrainWorkersInit()) {
+        SDL_Log("Failed to initialize terrain worker pool.");
+        return;
+    }
+
+    /*
+     * This now queues work rather than generating the entire
+     * terrain region synchronously.
+     */
     ensureTerrainAroundCamera();
 
     gameSceneList[LOADING].unload();
