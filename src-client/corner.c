@@ -27,7 +27,7 @@ static unsigned char block_geometry[] = {
     [BLOCK_CLOUD] = STBVOX_GEOM_solid,
 };
 
-static bool buildStbInput(const Corner *corner, stbvox_block_type *blocktypes, stbvox_rgb *colors) {
+static bool buildStbInput(const uint8_t *blocks, stbvox_block_type *blocktypes, stbvox_rgb *colors) {
     for (int z = 0; z < CORNER_STRIDE; ++z) {
         for (int y = 0; y < CORNER_STRIDE; ++y) {
             for (int x = 0; x < CORNER_STRIDE; ++x) {
@@ -41,7 +41,7 @@ static bool buildStbInput(const Corner *corner, stbvox_block_type *blocktypes, s
                     y * CORNER_STRIDE +
                     z;
 
-                uint8_t type = corner->blocks[src];
+                uint8_t type = blocks[src];
 
                 if (type > BLOCK_TYPE_COUNT)
                     return false;
@@ -102,8 +102,8 @@ static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4
     vertex->a = 1.0f;
 }
 
-static bool buildStbMesh(const Corner *corner, Mesh *out) {
-    if (!corner || !out)
+static bool buildStbMesh(const uint8_t *blocks, Mesh *out) {
+    if (!blocks || !out)
         return false;
 
     SDL_memset(out, 0, sizeof(*out));
@@ -156,7 +156,7 @@ static bool buildStbMesh(const Corner *corner, Mesh *out) {
         goto fail;
     }
 
-    if (!buildStbInput(corner, blocktypes, colors)) {
+    if (!buildStbInput(blocks, blocktypes, colors)) {
         SDL_Log("Failed to construct stb voxel input.");
         goto fail;
     }
@@ -290,6 +290,10 @@ fail:
     return false;
 }
 
+bool voxelBuildMeshFromBlocks(const uint8_t blocks[CORNER_PADDED_VOLUME], Mesh *out) {
+    return buildStbMesh(blocks, out);
+}
+
 Corner *voxelCornerInit() {
     Corner *corner = SDL_calloc(1, sizeof(*corner));
 
@@ -331,7 +335,7 @@ bool voxelRebuildCorner(Corner *corner) {
      */
     Mesh generated = {0};
 
-    if (!buildStbMesh(corner, &generated))
+    if (!voxelBuildMeshFromBlocks(corner->blocks, &generated))
         return false;
 
     // Replace the old CPU mesh.
