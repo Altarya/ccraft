@@ -530,7 +530,7 @@ static bool buildAssemblyRegionMesh(
         )] = type;
     }
 
-    return voxelBuildMeshFromBlocks(blocks, out);
+    return voxelBuildMeshFromBlocks(blocks, out, true);
 }
 
 static bool appendAssemblyRegionMesh(

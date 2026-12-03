@@ -9,9 +9,13 @@
 #include "assembly.h"
 #include "physics.h"
 #include "window.h"
+#include "selection.h"
 
 gameStateList gameState = 0;
 gameScene gameSceneList[3] = {0};
+
+static VoxelSelection voxelSelection;
+static VoxelRayHit hit = {0};
 
 static bool theWorldInitialized = false;
 
@@ -60,31 +64,6 @@ static int thrownCubeCount = 0;
 #define BLOCK_INTERACTION_RANGE 8.0f
 
 static BlockType selectedBlockType = BLOCK_GRASS;
-
-typedef enum {
-    VOXEL_SOURCE_NONE,
-    VOXEL_SOURCE_TERRAIN,
-    VOXEL_SOURCE_ASSEMBLY
-} VoxelSource;
-
-typedef struct {
-    bool hit;
-    VoxelSource source;
-
-    BlockType blockType;
-
-    // Integer coordinates of the hit voxel.
-    int64_t x, y, z;
-
-    // Face normal in the coordinate system of the hit voxel.
-    // For assemblies, this is assembly-local.
-    int normalX, normalY, normalZ;
-
-    float distance;
-
-    // Only valid for assembly hits.
-    uint64_t assemblyId;
-} VoxelRayHit;
 
 static int64_t floorDivInt64(int64_t value, int64_t divisor) {
     int64_t quotient = value / divisor;
@@ -1806,6 +1785,8 @@ static void mainMenuUnload(void) {
 static void gameLoad(void) {
     setScene(INGAME);
 
+    selectionInit(&voxelSelection);
+
     SDL_HideCursor();
     SDL_SetWindowRelativeMouseMode(gameWindow, true);
     SDL_CaptureMouse(true);
@@ -1817,6 +1798,8 @@ static void gameUnload(void) {
     SDL_ShowCursor();
     SDL_SetWindowRelativeMouseMode(gameWindow, false);
     SDL_CaptureMouse(false);
+
+    selectionDestroy(&voxelSelection);
 
     if (theWorldInitialized) {
         voxelWorldDestroy(&theWorld);
@@ -1894,6 +1877,12 @@ static void setupUnload(void) {
 static void gameRender(void) {
     if (!theWorldInitialized)
         return;
+
+    if (raycastVoxelWorld(&hit)) {
+        selectionUpdate(&voxelSelection, &hit, (float)frameDelta / 1000000000.0f);
+    } else {
+        selectionUpdate(&voxelSelection, NULL, (float)frameDelta / 1000000000.0f);
+    }
 
     // Generate nearby terrain and islands before rendering them.
     ensureTerrainAroundCamera();
@@ -1994,6 +1983,8 @@ static void gameRender(void) {
             );
         }
     }
+
+    selectionRender(&voxelSelection);
 }
 
 // --------------------------------------------------

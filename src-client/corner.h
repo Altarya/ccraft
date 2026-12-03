@@ -79,6 +79,6 @@ Corner *voxelCornerInit();
 void voxelCornerDestroy(Corner *corner);
 bool voxelRebuildCorner(Corner *corner);
 bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition);
-bool voxelBuildMeshFromBlocks(const uint8_t blocks[CORNER_PADDED_VOLUME], Mesh *out);
+bool voxelBuildMeshFromBlocks(const uint8_t blocks[CORNER_PADDED_VOLUME], Mesh *out, bool _isAssembly);
 
 #endif

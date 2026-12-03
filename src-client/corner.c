@@ -70,16 +70,16 @@ static const float stb_normals[6][3] = {
     {  0,  0, -1 }  // Down
 };
 
-static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4]) {
+static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4], bool _isAssembly) {
     float sx = (float)( packed        & 127u);
     float sy = (float)((packed >>  7) & 127u);
     float sz = (float)((packed >> 14) & 511u) * 0.5f;
 
     // Convert stb Z-up coordinates back into engine Y-up.
     // Subtract one to remove the padded-border offset.
-    vertex->x = sx - 2.0f;
-    vertex->y = sz - 2.0f;
-    vertex->z = sy - 2.0f;
+    vertex->x = sx - (_isAssembly ? 2.0f : 1.0f);
+    vertex->y = sz - (_isAssembly ? 2.0f : 1.0f);
+    vertex->z = sy - (_isAssembly ? 2.0f : 1.0f);
 
     uint8_t normal_index = (face[3] >> 2) & 31u;
 
@@ -102,7 +102,7 @@ static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4
     vertex->a = 1.0f;
 }
 
-static bool buildStbMesh(const uint8_t *blocks, Mesh *out) {
+static bool buildStbMesh(const uint8_t *blocks, Mesh *out, bool _isAssembly) {
     if (!blocks || !out)
         return false;
 
@@ -251,7 +251,7 @@ static bool buildStbMesh(const uint8_t *blocks, Mesh *out) {
 
             SDL_memcpy(&packed, record, sizeof(packed));
 
-            decodeVertex(&result.vertices[base_vertex + v], packed, record + 4);
+            decodeVertex(&result.vertices[base_vertex + v], packed, record + 4, _isAssembly);
         }
 
         // Reverse winding after swapping Y and Z.
@@ -290,8 +290,8 @@ fail:
     return false;
 }
 
-bool voxelBuildMeshFromBlocks(const uint8_t blocks[CORNER_PADDED_VOLUME], Mesh *out) {
-    return buildStbMesh(blocks, out);
+bool voxelBuildMeshFromBlocks(const uint8_t blocks[CORNER_PADDED_VOLUME], Mesh *out, bool _isAssembly) {
+    return buildStbMesh(blocks, out, _isAssembly);
 }
 
 Corner *voxelCornerInit() {
@@ -335,7 +335,7 @@ bool voxelRebuildCorner(Corner *corner) {
      */
     Mesh generated = {0};
 
-    if (!voxelBuildMeshFromBlocks(corner->blocks, &generated))
+    if (!voxelBuildMeshFromBlocks(corner->blocks, &generated, false))
         return false;
 
     // Replace the old CPU mesh.
