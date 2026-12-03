@@ -77,9 +77,9 @@ static void decodeVertex(Vertex3D *vertex, uint32_t packed, const uint8_t face[4
 
     // Convert stb Z-up coordinates back into engine Y-up.
     // Subtract one to remove the padded-border offset.
-    vertex->x = sx - 1.0f;
-    vertex->y = sz - 1.0f;
-    vertex->z = sy - 1.0f;
+    vertex->x = sx - 2.0f;
+    vertex->y = sz - 2.0f;
+    vertex->z = sy - 2.0f;
 
     uint8_t normal_index = (face[3] >> 2) & 31u;
 

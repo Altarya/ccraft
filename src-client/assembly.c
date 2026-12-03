@@ -372,7 +372,7 @@ static bool buildCollisionBoxes(const VoxelAssembly *assembly, PhysicsBox **boxe
 
         // Calculate cuboid dimensions in double precision first.
         const double centerX = (double)x + (double)width * 0.5;
-        const double centerY = (double)y + (double)height * 0.5;
+        const double centerY = (double)y + (double)height* 0.5;
         const double centerZ = (double)z + (double)depth * 0.5;
 
         const double halfX = (double)width * 0.5;

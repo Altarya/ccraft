@@ -21,10 +21,6 @@ static int64_t lastTerrainCenterX = INT64_MIN;
 static int64_t lastTerrainCenterY = INT64_MIN;
 static int64_t lastTerrainCenterZ = INT64_MIN;
 
-// --------------------------------------------------
-// Generated island registry
-// --------------------------------------------------
-
 typedef struct {
     int64_t x;
     int64_t z;
@@ -47,10 +43,6 @@ static inline bool islandKeyEqual(const IslandKey *a, const IslandKey *b) {
 static IslandAssemblyMap islandAssemblies;
 static bool islandAssembliesInitialized = false;
 
-// --------------------------------------------------
-// Physics test scene
-// --------------------------------------------------
-
 static b3BodyId physicsTestPlatformBody = {0};
 static b3BodyId physicsTestBodies[3] = {0};
 static GPUMesh physicsTestMeshes[5];
@@ -60,10 +52,49 @@ static bool physicsTestSceneInitialized = false;
 
 static vec3 physicsTestPlatformPosition = { 0.0f, 0.0f, 0.0f };
 
-#define MAX_THROWN_CUBES 64
+#define MAX_THROWN_CUBES 256
 
 static b3BodyId thrownCubes[MAX_THROWN_CUBES] = {0};
 static int thrownCubeCount = 0;
+
+#define BLOCK_INTERACTION_RANGE 8.0f
+
+static BlockType selectedBlockType = BLOCK_GRASS;
+
+typedef enum {
+    VOXEL_SOURCE_NONE,
+    VOXEL_SOURCE_TERRAIN,
+    VOXEL_SOURCE_ASSEMBLY
+} VoxelSource;
+
+typedef struct {
+    bool hit;
+    VoxelSource source;
+
+    BlockType blockType;
+
+    // Integer coordinates of the hit voxel.
+    int64_t x, y, z;
+
+    // Face normal in the coordinate system of the hit voxel.
+    // For assemblies, this is assembly-local.
+    int normalX, normalY, normalZ;
+
+    float distance;
+
+    // Only valid for assembly hits.
+    uint64_t assemblyId;
+} VoxelRayHit;
+
+static int64_t floorDivInt64(int64_t value, int64_t divisor) {
+    int64_t quotient = value / divisor;
+    int64_t remainder = value % divisor;
+
+    if (remainder < 0)
+        --quotient;
+
+    return quotient;
+}
 
 static void destroyPhysicsTestScene(void) {
     for (int i = 0; i < 3; ++i) {
@@ -1036,6 +1067,729 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
     );
 }
 
+static bool raycastVoxelGrid(
+    vec3 origin,
+    vec3 direction,
+    float maxDistance,
+    BlockType (*getBlock)(
+        int64_t,
+        int64_t,
+        int64_t,
+        void *
+    ),
+    void *context,
+    VoxelRayHit *outHit
+) {
+    if (!getBlock || !outHit)
+        return false;
+
+    int64_t x = (int64_t)floorf(origin[0]);
+    int64_t y = (int64_t)floorf(origin[1]);
+    int64_t z = (int64_t)floorf(origin[2]);
+
+    const int stepX = direction[0] > 0.0f ? 1 : -1;
+    const int stepY = direction[1] > 0.0f ? 1 : -1;
+    const int stepZ = direction[2] > 0.0f ? 1 : -1;
+
+    const float infinity = INFINITY;
+
+    const float deltaX = direction[0] != 0.0f
+        ? fabsf(1.0f / direction[0]) : infinity;
+
+    const float deltaY = direction[1] != 0.0f
+        ? fabsf(1.0f / direction[1]) : infinity;
+
+    const float deltaZ = direction[2] != 0.0f
+        ? fabsf(1.0f / direction[2]) : infinity;
+
+    float maxX = direction[0] > 0.0f
+        ? ((float)x + 1.0f - origin[0]) * deltaX
+        : direction[0] < 0.0f
+            ? (origin[0] - (float)x) * deltaX
+            : infinity;
+
+    float maxY = direction[1] > 0.0f
+        ? ((float)y + 1.0f - origin[1]) * deltaY
+        : direction[1] < 0.0f
+            ? (origin[1] - (float)y) * deltaY
+            : infinity;
+
+    float maxZ = direction[2] > 0.0f
+        ? ((float)z + 1.0f - origin[2]) * deltaZ
+        : direction[2] < 0.0f
+            ? (origin[2] - (float)z) * deltaZ
+            : infinity;
+
+    float distance = 0.0f;
+
+    int normalX = 0;
+    int normalY = 0;
+    int normalZ = 0;
+
+    while (distance <= maxDistance) {
+        BlockType block = (BlockType)getBlock(
+            x, y, z, context
+        );
+
+        if (block != BLOCK_AIR) {
+            outHit->hit = true;
+            outHit->blockType = block;
+
+            outHit->x = x;
+            outHit->y = y;
+            outHit->z = z;
+
+            outHit->normalX = normalX;
+            outHit->normalY = normalY;
+            outHit->normalZ = normalZ;
+
+            outHit->distance = distance;
+
+            return true;
+        }
+
+        if (maxX < maxY && maxX < maxZ) {
+            distance = maxX;
+            maxX += deltaX;
+
+            x += stepX;
+            normalX = -stepX;
+            normalY = 0;
+            normalZ = 0;
+        }
+        else if (maxY < maxZ) {
+            distance = maxY;
+            maxY += deltaY;
+
+            y += stepY;
+            normalX = 0;
+            normalY = -stepY;
+            normalZ = 0;
+        }
+        else {
+            distance = maxZ;
+            maxZ += deltaZ;
+
+            z += stepZ;
+            normalX = 0;
+            normalY = 0;
+            normalZ = -stepZ;
+        }
+    }
+
+    return false;
+}
+
+static BlockType getTerrainBlock(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    int64_t cornerX = floorDivInt64(worldX, CORNER_SIZE);
+    int64_t cornerY = floorDivInt64(worldY, CORNER_SIZE);
+    int64_t cornerZ = floorDivInt64(worldZ, CORNER_SIZE);
+
+    int64_t districtX = floorDivInt64(cornerX, DISTRICT_CORNER_COUNT);
+    int64_t districtY = floorDivInt64(cornerY, DISTRICT_CORNER_COUNT);
+    int64_t districtZ = floorDivInt64(cornerZ, DISTRICT_CORNER_COUNT);
+
+    District *district = voxelWorldFindDistrict(
+        &theWorld,
+        districtX,
+        districtY,
+        districtZ
+    );
+
+    if (!district)
+        return BLOCK_AIR;
+
+    int64_t localX =
+        positiveMod32(cornerX) * CORNER_SIZE +
+        positiveMod32(worldX);
+
+    int64_t localY =
+        positiveMod32(cornerY) * CORNER_SIZE +
+        positiveMod32(worldY);
+
+    int64_t localZ =
+        positiveMod32(cornerZ) * CORNER_SIZE +
+        positiveMod32(worldZ);
+
+    return (BlockType)voxelDistrictGetBlock(
+        district,
+        localX,
+        localY,
+        localZ
+    );
+}
+
+static Corner *getOrCreateTerrainCorner(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    int64_t *outCornerX,
+    int64_t *outCornerY,
+    int64_t *outCornerZ
+) {
+    int64_t cornerX = floorDivInt64(worldX, CORNER_SIZE);
+    int64_t cornerY = floorDivInt64(worldY, CORNER_SIZE);
+    int64_t cornerZ = floorDivInt64(worldZ, CORNER_SIZE);
+
+    if (outCornerX) *outCornerX = cornerX;
+    if (outCornerY) *outCornerY = cornerY;
+    if (outCornerZ) *outCornerZ = cornerZ;
+
+    return ensureCorner(cornerX, cornerY, cornerZ, NULL);
+}
+
+static BlockType getTerrainBlockCallback(
+    int64_t x,
+    int64_t y,
+    int64_t z,
+    void *context
+) {
+    (void)context;
+
+    return getTerrainBlock(x, y, z);
+}
+
+static BlockType getAssemblyBlockCallback(
+    int64_t x,
+    int64_t y,
+    int64_t z,
+    void *context
+) {
+    const VoxelAssembly *assembly = context;
+
+    return voxelAssemblyGetBlock(assembly, x, y, z);
+}
+
+static bool raycastVoxelWorld(VoxelRayHit *outHit) {
+    if (!outHit)
+        return false;
+
+    memset(outHit, 0, sizeof(*outHit));
+
+    outHit->distance = BLOCK_INTERACTION_RANGE;
+
+    vec3 worldOrigin = {
+        camera.position[0],
+        camera.position[1],
+        camera.position[2]
+    };
+
+    vec3 worldDirection = {
+        camera.direction[0],
+        camera.direction[1],
+        camera.direction[2]
+    };
+
+    if (glm_vec3_norm(worldDirection) < 0.0001f)
+        return false;
+
+    glm_vec3_normalize(worldDirection);
+
+    // --------------------------------------------------
+    // Static terrain
+    // --------------------------------------------------
+
+    VoxelRayHit terrainHit = {0};
+
+    if (raycastVoxelGrid(
+        worldOrigin,
+        worldDirection,
+        BLOCK_INTERACTION_RANGE,
+        getTerrainBlockCallback,
+        NULL,
+        &terrainHit
+    )) {
+        terrainHit.source = VOXEL_SOURCE_TERRAIN;
+        *outHit = terrainHit;
+    }
+
+    // --------------------------------------------------
+    // Moving assemblies
+    // --------------------------------------------------
+
+    for (c_each(it, AssemblyMap, theWorld.assemblies)) {
+        VoxelAssembly *assembly = it.ref->second;
+
+        if (!assembly || !b3Body_IsValid(assembly->physicsBody))
+            continue;
+
+        b3WorldTransform bodyTransform;
+
+        if (!physicsGetBodyTransform(
+            assembly->physicsBody,
+            &bodyTransform
+        )) {
+            continue;
+        }
+
+        /*
+         * Transform the ray into assembly-local coordinates.
+         *
+         * The inverse of a normalized quaternion is its conjugate.
+         */
+        versor inverseRotation = {
+            -bodyTransform.q.v.x,
+            -bodyTransform.q.v.y,
+            -bodyTransform.q.v.z,
+             bodyTransform.q.s
+        };
+
+        vec3 relativeOrigin = {
+            worldOrigin[0] - (float)bodyTransform.p.x,
+            worldOrigin[1] - (float)bodyTransform.p.y,
+            worldOrigin[2] - (float)bodyTransform.p.z
+        };
+
+        vec3 localOrigin;
+        vec3 localDirection;
+
+        glm_quat_rotatev(
+            inverseRotation,
+            relativeOrigin,
+            localOrigin
+        );
+
+        glm_quat_rotatev(
+            inverseRotation,
+            worldDirection,
+            localDirection
+        );
+
+        VoxelRayHit assemblyHit = {0};
+
+        if (!raycastVoxelGrid(
+            localOrigin,
+            localDirection,
+            BLOCK_INTERACTION_RANGE,
+            getAssemblyBlockCallback,
+            assembly,
+            &assemblyHit
+        )) {
+            continue;
+        }
+
+        // Keep whichever hit is closest to the camera.
+        if (!outHit->hit || assemblyHit.distance < outHit->distance) {
+            assemblyHit.source = VOXEL_SOURCE_ASSEMBLY;
+            assemblyHit.assemblyId = assembly->id;
+
+            *outHit = assemblyHit;
+        }
+    }
+
+    return outHit->hit;
+}
+
+static void refreshTerrainCornerPadding(
+    Corner *corner,
+    int64_t globalCornerX,
+    int64_t globalCornerY,
+    int64_t globalCornerZ
+) {
+    if (!corner)
+        return;
+
+    bool changed = false;
+
+    for (int z = -CORNER_PAD; z < CORNER_SIZE + CORNER_PAD; ++z) {
+        for (int y = -CORNER_PAD; y < CORNER_SIZE + CORNER_PAD; ++y) {
+            for (int x = -CORNER_PAD; x < CORNER_SIZE + CORNER_PAD; ++x) {
+                // Interior voxels are already stored in their own corner.
+                if (x >= 0 && x < CORNER_SIZE &&
+                    y >= 0 && y < CORNER_SIZE &&
+                    z >= 0 && z < CORNER_SIZE) {
+                    continue;
+                }
+
+                int64_t worldX = globalCornerX * CORNER_SIZE + x;
+                int64_t worldY = globalCornerY * CORNER_SIZE + y;
+                int64_t worldZ = globalCornerZ * CORNER_SIZE + z;
+
+                uint8_t block = (uint8_t)getTerrainBlock(
+                    worldX, worldY, worldZ
+                );
+
+                size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                if (corner->blocks[index] != block) {
+                    corner->blocks[index] = block;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if (changed) {
+        corner->dirty = true;
+        corner->collisionDirty = true;
+    }
+}
+
+static bool terrainCornerHasBlocks(const Corner *corner) {
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                if (corner->blocks[CORNER_BLOCK_INDEX(x, y, z)] != BLOCK_AIR)
+                    return true;
+            }
+        }
+    }
+
+    return false;
+}
+
+static bool setTerrainBlock(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    BlockType blockType
+) {
+    if (blockType < BLOCK_AIR || blockType >= BLOCK_TYPE_COUNT) return false;
+
+    int64_t targetCornerX;
+    int64_t targetCornerY;
+    int64_t targetCornerZ;
+
+    Corner *target = getOrCreateTerrainCorner(
+        worldX, worldY, worldZ,
+        &targetCornerX,
+        &targetCornerY,
+        &targetCornerZ
+    );
+
+    if (!target)
+        return false;
+
+    int localX = (int)(worldX - targetCornerX * CORNER_SIZE);
+    int localY = (int)(worldY - targetCornerY * CORNER_SIZE);
+    int localZ = (int)(worldZ - targetCornerZ * CORNER_SIZE);
+
+    size_t index = CORNER_BLOCK_INDEX(localX, localY, localZ);
+
+    if (blockType == BLOCK_AIR) {
+        // Breaking: the target must currently contain a block.
+        if (target->blocks[index] == BLOCK_AIR)
+    return false;
+    } else {
+        // Placement: the target must currently be empty.
+        if (target->blocks[index] != BLOCK_AIR)
+            return false;
+    }
+
+    target->blocks[index] = (uint8_t)blockType;
+    target->dirty = true;
+    target->collisionDirty = true;
+
+    /*
+     * A one-voxel padding border means only the target corner and
+     * immediately neighbouring corners can be affected.
+     */
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int64_t cx = targetCornerX + dx;
+                int64_t cy = targetCornerY + dy;
+                int64_t cz = targetCornerZ + dz;
+
+                int64_t districtX = floorDivInt64(
+                    cx, DISTRICT_CORNER_COUNT
+                );
+                int64_t districtY = floorDivInt64(
+                    cy, DISTRICT_CORNER_COUNT
+                );
+                int64_t districtZ = floorDivInt64(
+                    cz, DISTRICT_CORNER_COUNT
+                );
+
+                District *district = voxelWorldFindDistrict(
+                    &theWorld,
+                    districtX,
+                    districtY,
+                    districtZ
+                );
+
+                if (!district)
+                    continue;
+
+                Corner *corner = voxelDistrictFindCorner(
+                    district,
+                    positiveMod32(cx),
+                    positiveMod32(cy),
+                    positiveMod32(cz)
+                );
+
+                if (!corner)
+                    continue;
+
+                refreshTerrainCornerPadding(
+                    corner, cx, cy, cz
+                );
+            }
+        }
+    }
+
+    /*
+     * Rebuild the target and any neighbours whose padding changed.
+     */
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int64_t cx = targetCornerX + dx;
+                int64_t cy = targetCornerY + dy;
+                int64_t cz = targetCornerZ + dz;
+
+                int64_t districtX = floorDivInt64(
+                    cx, DISTRICT_CORNER_COUNT
+                );
+                int64_t districtY = floorDivInt64(
+                    cy, DISTRICT_CORNER_COUNT
+                );
+                int64_t districtZ = floorDivInt64(
+                    cz, DISTRICT_CORNER_COUNT
+                );
+
+                District *district = voxelWorldFindDistrict(
+                    &theWorld,
+                    districtX,
+                    districtY,
+                    districtZ
+                );
+
+                if (!district)
+                    continue;
+
+                Corner *corner = voxelDistrictFindCorner(
+                    district,
+                    positiveMod32(cx),
+                    positiveMod32(cy),
+                    positiveMod32(cz)
+                );
+
+                if (!corner || !corner->dirty)
+                    continue;
+
+                if (!voxelRebuildCorner(corner)) {
+                    SDL_Log(
+                        "Failed to rebuild edited terrain corner "
+                        "(%lld, %lld, %lld)",
+                        (long long)cx,
+                        (long long)cy,
+                        (long long)cz
+                    );
+
+                    return false;
+                }
+
+                if (!rebuildTerrainCornerCollision(
+                    corner, cx, cy, cz
+                )) {
+                    return false;
+                }
+            }
+        }
+    }
+    target->hasBlocks = terrainCornerHasBlocks(target);
+    return true;
+}
+
+static void removeIslandRegistryEntry(uint64_t assemblyId) {
+    if (!islandAssembliesInitialized)
+        return;
+
+    IslandAssemblyMap_iter it = IslandAssemblyMap_begin(
+        &islandAssemblies
+    );
+
+    while (it.ref) {
+        IslandAssemblyMap_iter next = it;
+        IslandAssemblyMap_next(&next);
+
+        if (it.ref->second == assemblyId) {
+            IslandAssemblyMap_erase_at(&islandAssemblies, it);
+            return;
+        }
+
+        it = next;
+    }
+}
+
+static bool breakTargetedBlock(const VoxelRayHit *hit) {
+    if (!hit || !hit->hit)
+        return false;
+
+    if (hit->source == VOXEL_SOURCE_TERRAIN) {
+        return setTerrainBlock(
+            hit->x,
+            hit->y,
+            hit->z,
+            BLOCK_AIR
+        );
+    }
+
+    if (hit->source == VOXEL_SOURCE_ASSEMBLY) {
+        VoxelAssembly *assembly = voxelWorldFindAssembly(
+            &theWorld,
+            hit->assemblyId
+        );
+
+        if (!assembly)
+            return false;
+
+        if (!voxelAssemblyRemoveBlock(
+            assembly,
+            hit->x,
+            hit->y,
+            hit->z
+        )) {
+            return false;
+        }
+
+        // An empty assembly no longer has a reason to exist.
+        if (AssemblyBlockMap_size(&assembly->blocks) == 0) {
+            uint64_t id = assembly->id;
+
+            removeIslandRegistryEntry(id);
+            return voxelWorldRemoveAssembly(&theWorld, id);
+        }
+
+        return voxelWorldRebuildDirtyAssemblies(&theWorld);
+    }
+
+    return false;
+}
+
+static bool placeTargetedBlock(
+    const VoxelRayHit *hit,
+    bool createAssembly
+) {
+    if (!hit || !hit->hit)
+        return false;
+
+    int64_t targetX = hit->x + hit->normalX;
+    int64_t targetY = hit->y + hit->normalY;
+    int64_t targetZ = hit->z + hit->normalZ;
+
+        if (createAssembly) {
+        vec3 assemblyPosition = {
+            (float)targetX,
+            (float)targetY,
+            (float)targetZ
+        };
+
+        if (hit->source == VOXEL_SOURCE_ASSEMBLY) {
+            VoxelAssembly *source = voxelWorldFindAssembly(
+                &theWorld,
+                hit->assemblyId
+            );
+
+            if (!source || !b3Body_IsValid(source->physicsBody))
+                return false;
+
+            b3WorldTransform bodyTransform;
+
+            if (!physicsGetBodyTransform(
+                source->physicsBody,
+                &bodyTransform
+            )) {
+                return false;
+            }
+
+            versor rotation = {
+                bodyTransform.q.v.x,
+                bodyTransform.q.v.y,
+                bodyTransform.q.v.z,
+                bodyTransform.q.s
+            };
+
+            // Transform the adjacent voxel's center into world space.
+            vec3 localCenter = {
+                (float)targetX + 0.5f,
+                (float)targetY + 0.5f,
+                (float)targetZ + 0.5f
+            };
+
+            vec3 worldCenter;
+            glm_quat_rotatev(rotation, localCenter, worldCenter);
+
+            worldCenter[0] += (float)bodyTransform.p.x;
+            worldCenter[1] += (float)bodyTransform.p.y;
+            worldCenter[2] += (float)bodyTransform.p.z;
+
+            // New assemblies use an identity orientation, so position
+            // their unit block by its center rather than its local origin.
+            assemblyPosition[0] = worldCenter[0] - 0.5f;
+            assemblyPosition[1] = worldCenter[1] - 0.5f;
+            assemblyPosition[2] = worldCenter[2] - 0.5f;
+        }
+
+        VoxelAssembly *assembly = voxelWorldCreateAssembly(&theWorld);
+
+        if (!assembly)
+            return false;
+
+        assembly->position = (b3Pos) {
+            assemblyPosition[0],
+            assemblyPosition[1],
+            assemblyPosition[2]
+        };
+
+        if (!voxelAssemblySetBlock(
+            assembly, 0, 0, 0, selectedBlockType
+        )) {
+            voxelWorldRemoveAssembly(&theWorld, assembly->id);
+            return false;
+        }
+
+        if (!voxelWorldRebuildDirtyAssemblies(&theWorld)) {
+            voxelWorldRemoveAssembly(&theWorld, assembly->id);
+            return false;
+        }
+
+        return true;
+    }
+
+    if (hit->source == VOXEL_SOURCE_TERRAIN) {
+        return setTerrainBlock(
+            targetX,
+            targetY,
+            targetZ,
+            selectedBlockType
+        );
+    }
+
+    if (hit->source == VOXEL_SOURCE_ASSEMBLY) {
+        VoxelAssembly *assembly = voxelWorldFindAssembly(
+            &theWorld,
+            hit->assemblyId
+        );
+
+        if (!assembly)
+            return false;
+
+        if (!voxelAssemblySetBlock(
+            assembly,
+            targetX,
+            targetY,
+            targetZ,
+            selectedBlockType
+        )) {
+            return false;
+        }
+
+        return voxelWorldRebuildDirtyAssemblies(&theWorld);
+    }
+
+    return false;
+}
+
 // --------------------------------------------------
 // Scene lifecycle
 // --------------------------------------------------
@@ -1288,16 +2042,48 @@ static void tickGame(void *_event) {
             if (event->key.key == SDLK_ESCAPE)
                 gameIsRunning = false;
             break;
-
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            if (event->button.button == SDL_BUTTON_LEFT) {
-                const bool *keys = SDL_GetKeyboardState(NULL);
+            const bool *keys = SDL_GetKeyboardState(NULL);
 
-                if (keys[SDL_SCANCODE_LSHIFT])
-                    throwCubeFromCamera();
+            if (event->button.button == SDL_BUTTON_LEFT &&
+                (keys[SDL_SCANCODE_LSHIFT] ||
+                keys[SDL_SCANCODE_RSHIFT])) {
+                throwCubeFromCamera();
+                break;
             }
-            break;
 
+            VoxelRayHit hit;
+
+            if (!raycastVoxelWorld(&hit))
+                break;
+
+            if (event->button.button == SDL_BUTTON_RIGHT) {
+                bool altHeld =
+                    keys[SDL_SCANCODE_LALT] ||
+                    keys[SDL_SCANCODE_RALT];
+
+                if (!placeTargetedBlock(&hit, altHeld))
+                    SDL_Log("Could not place block.");
+            }
+            else if (event->button.button == SDL_BUTTON_LEFT) {
+                if (!breakTargetedBlock(&hit))
+                    SDL_Log("Could not break block.");
+            }
+
+            break;
+        case SDL_EVENT_MOUSE_WHEEL:
+            int direction = event->wheel.y > 0.0f ? 1 : -1;
+
+            int blockCount = BLOCK_TYPE_COUNT - 1;
+
+            int selected = (int)selectedBlockType - 1;
+            selected = (selected + direction + blockCount) % blockCount;
+
+            selectedBlockType = (BlockType)(selected + 1);
+
+            SDL_Log("Selected block type: %d", selectedBlockType);
+
+        break;
         case SDL_EVENT_MOUSE_MOTION: {
             vec2 pos = {
                 event->motion.x,
