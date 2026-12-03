@@ -284,3 +284,8 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/stb)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/deps/box3d/)
 target_link_libraries(ccraft PRIVATE box3d::box3d)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/box3d/include)
+
+#FastNoise2
+add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/deps/FastNoise2/)
+target_link_libraries(ccraft PRIVATE FastNoise2)
+include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/FastNoise2/include)
