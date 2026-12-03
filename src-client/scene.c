@@ -3682,12 +3682,6 @@ static void setupLoad(void) {
     if (loadingScreenDoc)
         setRmlDocDisplay(loadingScreenDoc, true);
 
-    if (!physicsInit()) {
-        SDL_Log("Failed to initialize physics.");
-        loadingFailed = true;
-        return;
-    }
-
     if (!createPhysicsTestScene())
         SDL_Log("Physics test scene initialization failed.");
 

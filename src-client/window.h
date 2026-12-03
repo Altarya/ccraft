@@ -29,6 +29,11 @@ extern uint64_t FPS;
 extern uint64_t TPS;
 extern uint64_t CUC;
 extern uint64_t PHY;
+extern uint64_t nanosecondsPerTick;
+extern uint64_t tickTime;
+extern uint64_t tickRemainder;
+extern uint64_t last;
+
 
 int SDLInit(SDL_Window** _window, int* _initState, const char* _windowName, uint _width, uint _height, SDL_WindowFlags _windowFlags);
 bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height);

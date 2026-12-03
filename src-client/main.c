@@ -11,6 +11,24 @@
 
 void *RmlRender;
 
+int SDLCALL tickThread(void *userdata) {
+    while (gameIsRunning) {
+        SDL_Time sdl_now = 0;
+        SDL_GetCurrentTime(&sdl_now);
+        uint64_t now = (uint64_t)sdl_now;
+        while (now - last >= nanosecondsPerTick) {
+            ticks++;
+
+            //gameSceneList[gameState].tick();
+
+            tickTime -= nanosecondsPerTick;
+
+            last = now;
+        }
+    }
+    return 0;
+}
+
 int main(int32_t _argc, char** _argv) {
 
     hmap_xxhash map = hmap_xxhash_init();
@@ -112,6 +130,12 @@ int main(int32_t _argc, char** _argv) {
 
         rendererLoadTexture(&testTexture, "./resources/textures/test.png");
 
+        if (!physicsInit()) {
+            SDL_Log("Failed to initialize box3d.");
+            return -1;
+        }
+        SDL_CreateThread(tickThread, "Tick Thread", NULL);
+
         while (gameIsRunning) {
             int width, height;
             SDL_GetWindowSizeInPixels(gameWindow, &width, &height);
@@ -134,13 +158,14 @@ int main(int32_t _argc, char** _argv) {
                 //PHY = level.physicsWorld->physicsObjects.length;
                 CUC = 0;
             }
-            //tickTime = frameDelta + tickRemainder;
+            tickTime = frameDelta + tickRemainder;
             frames++;
 
             while (SDL_PollEvent(&event)) {
                 updateRmlUiInput(RmlContext, event);
                 gameSceneList[gameState].input(&event);
             }
+            gameSceneList[gameState].tick();
 
             bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
             bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
@@ -158,7 +183,6 @@ int main(int32_t _argc, char** _argv) {
                     rendererDrawMesh(&sphereGPU, basicProgram, 0, sphere_transform, NULL);
                     rendererDrawMesh(&planeGPU, basicProgram, 0, plane_transform, NULL);
 
-                    gameSceneList[MAIN_MENU].tick();
                     gameSceneList[MAIN_MENU].render();
                 break;
 
@@ -171,14 +195,12 @@ int main(int32_t _argc, char** _argv) {
 
                     rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &testTexture);
 
-                    gameSceneList[LOADING].tick();
                     gameSceneList[LOADING].render();
                 break;
 
                 case INGAME:
                     voxelWorldRebuildDirtyAssemblies(&theWorld);
                     physicsUpdate((float)frameDelta/1000000000.0f);
-                    gameSceneList[INGAME].tick();
                     gameSceneList[INGAME].render();
                 break;
             }

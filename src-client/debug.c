@@ -22,11 +22,14 @@ void debugLoop() {
     int dbgLine = 0;
 
     char framePrint[64];
-    SDL_snprintf(framePrint, 64, "FPS: %lu, FT: %f", FPS, ((double)frameDelta)/1000000);
+    SDL_snprintf(framePrint, 64, "FPS: %lu, FT: %f", FPS, ((double)frameDelta)/1000000.0);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, framePrint);
     char GframePrint[64];
     SDL_snprintf(GframePrint, 64, "GFPS: %d, GFT: %f", GFPScount, GframeTime);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, GframePrint);
+    char tickPrint[64];
+    SDL_snprintf(tickPrint, 64, "TPS: %lu, TT: %f", TPS, ((double)tickTime)/1000000.0);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, tickPrint);
 
     char block[32];
     switch (selectedBlockType) {

@@ -12,6 +12,10 @@ uint64_t FPS = 0;
 uint64_t TPS = 0;
 uint64_t CUC = 0;
 uint64_t PHY = 0;
+uint64_t nanosecondsPerTick = (1000000000 / 60);
+uint64_t tickRemainder = 0;
+uint64_t tickTime = 0;
+uint64_t last = 0;
 
 int sdl_init = 0;
 
