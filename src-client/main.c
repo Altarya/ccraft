@@ -174,6 +174,8 @@ int main(int32_t _argc, char** _argv) {
 
                     rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &testTexture);
 
+                    //gameSceneList[LOADING].render();
+
                     bgfx_touch(0);
                     bgfx_touch(1);
                 break;
