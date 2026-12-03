@@ -646,6 +646,14 @@ static uint64_t mixHash(uint64_t value) {
     return value;
 }
 
+static float randomSignedFloat(uint64_t *state) {
+    *state = mixHash(*state + UINT64_C(0x9e3779b97f4a7c15));
+
+    // Convert the upper 24 bits into a float in [-1, 1].
+    float value = (float)(*state >> 40) / 16777215.0f;
+    return value * 2.0f - 1.0f;
+}
+
 static uint64_t islandHash(int64_t x, int64_t z) {
     uint64_t hx = mixHash(
         (uint64_t)x + UINT64_C(0x9e3779b97f4a7c15)
@@ -679,19 +687,21 @@ static bool islandAlreadyGenerated(int64_t x, int64_t z) {
 // Floating island assembly generation
 // --------------------------------------------------
 
-static bool generateFloatingIsland(
+static void generateFloatingIsland(
     int64_t cornerX,
     int64_t cornerY,
-    int64_t cornerZ
+    int64_t cornerZ,
+    uint64_t *outAssemblyId
 ) {
-    if (islandAlreadyGenerated(cornerX, cornerZ))
-        return true;
+    if (outAssemblyId) {
+        *outAssemblyId = 0;
+    }
 
     VoxelAssembly *assembly = voxelWorldCreateAssembly(&theWorld);
 
     if (!assembly) {
         SDL_Log("Failed to create floating island assembly.");
-        return false;
+        return;
     }
 
     // The assembly's local origin is the original corner origin.
@@ -760,16 +770,12 @@ static bool generateFloatingIsland(
     }
 
     // Register this island so camera movement cannot duplicate it.
-    IslandKey key = {
-        .x = cornerX,
-        .z = cornerZ
-    };
+    IslandKey key = {.x = cornerX, .z = cornerZ};
+    IslandAssemblyMap_insert(&islandAssemblies, key, assembly->id);
 
-    IslandAssemblyMap_insert(
-        &islandAssemblies,
-        key,
-        assembly->id
-    );
+    if (outAssemblyId) {
+        *outAssemblyId = assembly->id;
+    }
 
     SDL_Log(
         "Generated floating island assembly %llu at (%lld, %lld, %lld)",
@@ -779,7 +785,7 @@ static bool generateFloatingIsland(
         (long long)cornerZ
     );
 
-    return true;
+    return;
 
 fail:
     SDL_Log(
@@ -790,7 +796,7 @@ fail:
     );
 
     voxelWorldRemoveAssembly(&theWorld, assembly->id);
-    return false;
+    return;
 }
 
 // --------------------------------------------------
@@ -798,6 +804,14 @@ fail:
 // --------------------------------------------------
 
 static void ensureTerrainAroundCamera(void) {
+
+    uint64_t newlyGeneratedIslandIds[
+        (2 * TERRAIN_RENDER_DISTANCE + 1) *
+        (2 * TERRAIN_RENDER_DISTANCE + 1)
+    ];
+
+    size_t newlyGeneratedIslandCount = 0;
+
     int64_t centerX = floorDiv32((int64_t)floorf(camera.position[0]));
     int64_t centerY = floorDiv32((int64_t)floorf(camera.position[1]));
     int64_t centerZ = floorDiv32((int64_t)floorf(camera.position[2]));
@@ -844,14 +858,45 @@ static void ensureTerrainAroundCamera(void) {
                 continue;
 
             if (!islandAlreadyGenerated(x, z)) {
-                generateFloatingIsland(x, islandY, z);
+                    uint64_t newIslandId = 0;
+
+                    generateFloatingIsland(x, islandY, z, &newIslandId);
+
+                    if (newIslandId != 0) {
+                        newlyGeneratedIslandIds[newlyGeneratedIslandCount++] = newIslandId;
+                    }
+                }
             }
-        }
     }
 
     // Rebuild any newly generated or otherwise dirty assemblies.
     if (!voxelWorldRebuildDirtyAssemblies(&theWorld)) {
         SDL_Log("One or more voxel assemblies failed to rebuild.");
+    }
+
+    for (size_t i = 0; i < newlyGeneratedIslandCount; ++i) {
+        uint64_t islandId = newlyGeneratedIslandIds[i];
+
+        AssemblyMap_iter it = AssemblyMap_find(&theWorld.assemblies, islandId);
+        if (!it.ref) {
+            continue;
+        }
+
+        VoxelAssembly *assembly = it.ref->second;
+
+        if (!assembly || !b3Body_IsValid(assembly->physicsBody)) {
+            continue;
+        }
+
+        uint64_t randomState = mixHash(islandId);
+
+        b3Vec3 velocity = {
+            .x = randomSignedFloat(&randomState) * 0.25f,
+            .y = randomSignedFloat(&randomState) * 0.08f,
+            .z = randomSignedFloat(&randomState) * 0.25f
+        };
+
+        b3Body_SetLinearVelocity(assembly->physicsBody, velocity);
     }
 
     unloadDistantTerrainCorners(centerX, centerY, centerZ);
