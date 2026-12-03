@@ -395,18 +395,43 @@ static void throwCubeFromCamera(void) {
 // Terrain settings
 // --------------------------------------------------
 
-#define TERRAIN_RENDER_DISTANCE       16
+#define TERRAIN_RENDER_DISTANCE          8
 #define TERRAIN_VERTICAL_RENDER_DISTANCE 4
 
-#define TERRAIN_SEA_LEVEL             (-8)
-#define TERRAIN_DIRT_DEPTH            3
-#define TERRAIN_BEACH_DEPTH           2
+#define TERRAIN_SEA_LEVEL                (-8)
+#define TERRAIN_DIRT_DEPTH               3
+#define TERRAIN_BEACH_DEPTH              2
 
-#define TERRAIN_NOISE_CONTINENTAL     1
-#define TERRAIN_NOISE_HILLS           2
-#define TERRAIN_NOISE_MOUNTAINS       3
-#define TERRAIN_NOISE_DETAIL          4
-#define TERRAIN_NOISE_LAKES           5
+#define TERRAIN_NOISE_CONTINENTAL        1
+#define TERRAIN_NOISE_HILLS              2
+#define TERRAIN_NOISE_MOUNTAINS          3
+#define TERRAIN_NOISE_DETAIL             4
+#define TERRAIN_NOISE_LAKES              5
+
+#define CAVE_NOISE_TUNNEL_A              6
+#define CAVE_NOISE_TUNNEL_B              7
+#define CAVE_NOISE_CAVERN                8
+#define CAVE_NOISE_CAVERN_DETAIL         9
+
+/*
+ * Cave generation settings.
+ *
+ * These values control the approximate appearance and density
+ * of the underground cave network.
+ *
+ * Lower tunnel thresholds produce narrower, rarer passages.
+ * Higher thresholds produce wider, more frequent passages.
+ */
+#define CAVE_MINIMUM_DEPTH               5
+
+#define CAVE_TUNNEL_FREQUENCY            0.035f
+#define CAVE_TUNNEL_THRESHOLD            0.055f
+
+#define CAVE_CAVERN_FREQUENCY            0.012f
+#define CAVE_CAVERN_THRESHOLD            0.38f
+
+#define CAVE_DETAIL_FREQUENCY            0.045f
+#define CAVE_DETAIL_THRESHOLD            0.15f
 
 // --------------------------------------------------
 // Seeded terrain noise
@@ -454,6 +479,10 @@ static float terrainSmoothstep(
     return t * t * (3.0f - 2.0f * t);
 }
 
+// --------------------------------------------------
+// Two-dimensional terrain noise
+// --------------------------------------------------
+
 static float terrainNoise2D(
     int64_t worldX,
     int64_t worldZ,
@@ -471,6 +500,103 @@ static float terrainNoise2D(
         0.5f,
         4
     );
+}
+
+// --------------------------------------------------
+// Three-dimensional cave noise
+// --------------------------------------------------
+
+static float terrainNoise3D(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    float frequency,
+    uint64_t layer,
+    int octaves
+) {
+    float x = (float)worldX * frequency;
+    float y = (float)worldY * frequency;
+    float z = (float)worldZ * frequency;
+
+    return stb_perlin_fbm_noise3(
+        x + terrainNoiseOffset(layer, 0),
+        y + terrainNoiseOffset(layer, 1),
+        z + terrainNoiseOffset(layer, 2),
+        2.0f,
+        0.5f,
+        octaves
+    );
+}
+
+// --------------------------------------------------
+// Cave generation
+// --------------------------------------------------
+
+static bool isCave(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    /*
+     * Two independent 3D noise fields form intersecting
+     * irregular sheets.
+     *
+     * Their intersection produces winding tunnel-like
+     * structures instead of simple spherical holes.
+     */
+    float tunnelA = terrainNoise3D(
+        worldX,
+        worldY,
+        worldZ,
+        CAVE_TUNNEL_FREQUENCY,
+        CAVE_NOISE_TUNNEL_A,
+        3
+    );
+
+    float tunnelB = terrainNoise3D(
+        worldX,
+        worldY,
+        worldZ,
+        CAVE_TUNNEL_FREQUENCY,
+        CAVE_NOISE_TUNNEL_B,
+        3
+    );
+
+    bool tunnel =
+        fabsf(tunnelA) < CAVE_TUNNEL_THRESHOLD &&
+        fabsf(tunnelB) < CAVE_TUNNEL_THRESHOLD;
+
+    if (tunnel)
+        return true;
+
+    /*
+     * A lower-frequency noise field creates larger chambers.
+     * The detail field breaks up their boundaries so that
+     * caverns do not look like perfectly smooth blobs.
+     */
+    float cavern = terrainNoise3D(
+        worldX,
+        worldY,
+        worldZ,
+        CAVE_CAVERN_FREQUENCY,
+        CAVE_NOISE_CAVERN,
+        4
+    );
+
+    float detail = terrainNoise3D(
+        worldX,
+        worldY,
+        worldZ,
+        CAVE_DETAIL_FREQUENCY,
+        CAVE_NOISE_CAVERN_DETAIL,
+        2
+    );
+
+    float cavernThreshold =
+        CAVE_CAVERN_THRESHOLD +
+        detail * CAVE_DETAIL_THRESHOLD;
+
+    return cavern > cavernThreshold;
 }
 
 // --------------------------------------------------
@@ -554,8 +680,11 @@ static uint8_t getGeneratedTerrainBlock(
     int64_t worldZ,
     int64_t terrainHeight
 ) {
+    uint8_t blockType;
+
     /*
-     * Above the surface, the world is air unless it is underwater.
+     * Above the surface, the world is air unless it is
+     * underwater.
      */
     if (worldY > terrainHeight) {
         if (worldY <= TERRAIN_SEA_LEVEL)
@@ -570,26 +699,50 @@ static uint8_t getGeneratedTerrainBlock(
     bool beach =
         terrainHeight <= TERRAIN_SEA_LEVEL + TERRAIN_BEACH_DEPTH;
 
-    if (worldY == terrainHeight)
-        return beach ? BLOCK_SAND : BLOCK_GRASS;
-
+    if (worldY == terrainHeight) {
+        blockType = beach ? BLOCK_SAND : BLOCK_GRASS;
+    }
     /*
      * A shallow sand layer beneath beaches.
      */
-    if (beach && worldY >= terrainHeight - TERRAIN_BEACH_DEPTH)
-        return BLOCK_SAND;
-
+    else if (
+        beach &&
+        worldY >= terrainHeight - TERRAIN_BEACH_DEPTH
+    ) {
+        blockType = BLOCK_SAND;
+    }
     /*
      * Dirt is limited to the surface layer.
      */
-    if (worldY >= terrainHeight - TERRAIN_DIRT_DEPTH)
-        return BLOCK_DIRT;
-
+    else if (worldY >= terrainHeight - TERRAIN_DIRT_DEPTH) {
+        blockType = BLOCK_DIRT;
+    }
     /*
      * There is deliberately no bottom boundary.
      * Every block below the surface layers is stone forever.
      */
-    return BLOCK_STONE;
+    else {
+        blockType = BLOCK_STONE;
+    }
+
+    /*
+     * Caves are carved only into deep stone.
+     *
+     * The surface, dirt, and sand layers are never affected.
+     * Since isCave() uses absolute world coordinates and
+     * worldSeed-derived offsets, caves are seamless across
+     * independently generated corners.
+     */
+    if (blockType == BLOCK_STONE) {
+        int64_t depth = terrainHeight - worldY;
+
+        if (depth >= CAVE_MINIMUM_DEPTH &&
+            isCave(worldX, worldY, worldZ)) {
+            return BLOCK_AIR;
+        }
+    }
+
+    return blockType;
 }
 
 // --------------------------------------------------
@@ -1225,7 +1378,6 @@ static void ensureTerrainAroundCamera(void) {
 
     for (int64_t x = minX; x <= maxX; ++x) {
         for (int64_t z = minZ; z <= maxZ; ++z) {
-
             /*
              * Generate terrain at every vertical coordinate in
              * the current streaming region.
