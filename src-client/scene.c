@@ -548,12 +548,6 @@ static void unloadDistantIslandAssemblies(
         if (outside) {
             voxelWorldRemoveAssembly(&theWorld, assemblyId);
             IslandAssemblyMap_erase(&islandAssemblies, key);
-
-            SDL_Log(
-                "Unloaded floating island at (%lld, %lld)",
-                (long long)key.x,
-                (long long)key.z
-            );
         }
 
         it = next;
@@ -815,14 +809,6 @@ static void generateFloatingIsland(
     if (outAssemblyId) {
         *outAssemblyId = assembly->id;
     }
-
-    SDL_Log(
-        "Generated floating island assembly %llu at (%lld, %lld, %lld)",
-        (unsigned long long)assembly->id,
-        (long long)cornerX,
-        (long long)cornerY,
-        (long long)cornerZ
-    );
 
     return;
 
