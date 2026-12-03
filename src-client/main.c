@@ -15,8 +15,9 @@ int main(int32_t _argc, char** _argv) {
 
     hmap_xxhash map = hmap_xxhash_init();
 
-    UUID4_STATE_T uuidState = uuid4_seed_string("0");
+    UUID4_STATE_T uuidState = uuid4_seed_string("gay");
     worldSeed = uuidState;
+    srand(worldSeed);
 
     char* a = "a";
     char* b = "b";
@@ -100,9 +101,9 @@ int main(int32_t _argc, char** _argv) {
         primitiveDestroy(&sphereCPU);
         primitiveDestroy(&planeCPU);
 
-        vec3 cube_position = { 0.0f, 0.0f, 3.0f };
-        vec3 plane_position = { 0.0f, -1.0f, 3.0f };
-        vec3 sphere_position = { 0.0f, 2.0f, 3.0f };
+        vec3 cube_position = { 0.0f, 0.0f, 6.0f };
+        vec3 plane_position = { 0.0f, -1.0f, 6.0f };
+        vec3 sphere_position = { 0.0f, 2.0f, 6.0f };
         vec3 cube_rotation = { 0.0f, 0.0f, 0.0f };
         vec3 cube_scale    = { 1.0f, 1.0f, 1.0f };
         mat4 cube_transform;
@@ -169,6 +170,8 @@ int main(int32_t _argc, char** _argv) {
                     bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
 
                     glm_vec3_add(cube_rotation, (float[3]){0.0f, -0.005f, 0.0f}, cube_rotation);
+
+                    cube_position[1] = 4.0f;
 
                     transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
 

@@ -17,12 +17,12 @@ void debugLoop() {
 
     bgfx_dbg_text_clear(0, false);
 
-    double GframeTime = 1000.0/(double)(frameStats->gpuTimeEnd-frameStats->gpuTimeBegin);
+    double GframeTime = 1000000.0/(double)(frameStats->gpuTimeEnd-frameStats->gpuTimeBegin);
     uint GFPScount = (uint)(1000.0/GframeTime);
     int dbgLine = 0;
 
     char framePrint[64];
-    SDL_snprintf(framePrint, 64, "FPS: %lu, FT: %f", FPS, ((double)frameDelta)/1000000000);
+    SDL_snprintf(framePrint, 64, "FPS: %lu, FT: %f", FPS, ((double)frameDelta)/1000000);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, framePrint);
     char GframePrint[64];
     SDL_snprintf(GframePrint, 64, "GFPS: %d, GFT: %f", GFPScount, GframeTime);
