@@ -49,7 +49,7 @@ void debugLoop() {
             SDL_snprintf(block, 32, "WATER");
             break;
         case BLOCK_CLOUD:
-            SDL_snprintf(block, 32, "CLOD");
+            SDL_snprintf(block, 32, "CLOUD");
             break;
         default:
             SDL_snprintf(block, 32, "INVALID");
