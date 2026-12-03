@@ -400,7 +400,7 @@ static void throwCubeFromCamera(void) {
 // --------------------------------------------------
 
 #define TERRAIN_RENDER_DISTANCE          8
-#define TERRAIN_VERTICAL_RENDER_DISTANCE 4
+#define TERRAIN_VERTICAL_RENDER_DISTANCE 8
 
 #define TERRAIN_SEA_LEVEL                (-8)
 #define TERRAIN_DIRT_DEPTH               3
@@ -432,7 +432,7 @@ static void throwCubeFromCamera(void) {
 // Terrain worker pool
 // --------------------------------------------------
 
-#define TERRAIN_WORKER_COUNT             8
+#define TERRAIN_WORKER_COUNT             32
 #define TERRAIN_JOB_QUEUE_CAPACITY       4096
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
 #define TERRAIN_PENDING_CAPACITY         8192
