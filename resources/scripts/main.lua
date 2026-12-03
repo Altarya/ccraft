@@ -24,7 +24,8 @@ ffi.cdef [[
     typedef struct {
         void (*load)(void);
         void (*render)(void);
-        void (*tick)(void*);
+        void (*tick)(void);
+        void (*input)(void*);
         void (*unload)(void);
     } gameScene;
 

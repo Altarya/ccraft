@@ -139,17 +139,17 @@ int main(int32_t _argc, char** _argv) {
 
             while (SDL_PollEvent(&event)) {
                 updateRmlUiInput(RmlContext, event);
-                gameSceneList[gameState].tick(&event);
+                gameSceneList[gameState].input(&event);
             }
+
+            bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
+            bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+
+            bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
+            bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
 
             switch(gameState) {
                 case MAIN_MENU:
-                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
-                    bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
-
-                    bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
-                    bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
-
                     transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
                     transformMesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
                     transformMesh(plane_transform, plane_position, cube_rotation, cube_scale);
@@ -158,17 +158,11 @@ int main(int32_t _argc, char** _argv) {
                     rendererDrawMesh(&sphereGPU, basicProgram, 0, sphere_transform, NULL);
                     rendererDrawMesh(&planeGPU, basicProgram, 0, plane_transform, NULL);
 
-                    bgfx_touch(0);
-                    bgfx_touch(1);
+                    gameSceneList[MAIN_MENU].tick();
+                    gameSceneList[MAIN_MENU].render();
                 break;
 
                 case LOADING:
-                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
-                    bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
-
-                    bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
-                    bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
-
                     glm_vec3_add(cube_rotation, (float[3]){0.0f, -0.005f, 0.0f}, cube_rotation);
 
                     cube_position[1] = 4.0f;
@@ -177,28 +171,20 @@ int main(int32_t _argc, char** _argv) {
 
                     rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &testTexture);
 
-                    //gameSceneList[LOADING].render();
-
-                    bgfx_touch(0);
-                    bgfx_touch(1);
+                    gameSceneList[LOADING].tick();
+                    gameSceneList[LOADING].render();
                 break;
 
                 case INGAME:
                     voxelWorldRebuildDirtyAssemblies(&theWorld);
                     physicsUpdate((float)frameDelta/1000000000.0f);
-
-                    bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
-                    bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
-
-                    bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
-                    bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
-
+                    gameSceneList[INGAME].tick();
                     gameSceneList[INGAME].render();
-
-                    bgfx_touch(0);
-                    bgfx_touch(1);
                 break;
             }
+
+            bgfx_touch(0);
+            bgfx_touch(1);
 
             bgfx_set_view_transform(0, &camera.view[0][0], &camera.proj[0][0]);
             bgfx_set_view_transform(1, &camera.hud[0][0], &camera.hudproj[0][0]);

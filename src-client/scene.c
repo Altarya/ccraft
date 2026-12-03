@@ -3740,6 +3740,14 @@ static void setupUnload(void) {
 // Rendering
 // --------------------------------------------------
 
+static void renderMenu(void) {
+
+}
+
+static void renderLoad(void) {
+
+}
+
 static void gameRender(void) {
     if (!theWorldInitialized)
         return;
@@ -3860,10 +3868,11 @@ static void gameRender(void) {
 }
 
 // --------------------------------------------------
-// Input and ticking
+// Input
 // --------------------------------------------------
 
-static void tickMainMenu(void *_event) {
+static void inputMainMenu(void *_event) {
+    if (!_event) return;
     SDL_Event *event = (SDL_Event*)_event;
 
     switch (event->type) {
@@ -3878,27 +3887,13 @@ static void tickMainMenu(void *_event) {
     }
 }
 
-static void tickLoadingScreen(void *_event) {
-    (void)_event;
-
-    if (loadingFailed)
-        return;
-
-    if (!theWorldInitialized || !terrainWorkers.initialized)
-        return;
-
-    ensureTerrainAroundCamera();
-
-    if (!terrainInitialRegionReady())
-        return;
-
-    SDL_Log("Initial terrain is ready.");
-
-    gameSceneList[LOADING].unload();
-    gameSceneList[INGAME].load();
+static void inputLoadingScreen(void *_event) {
+    if (!_event) return;
+    SDL_Event *event = (SDL_Event*)_event;
 }
 
-static void tickGame(void *_event) {
+static void inputGame(void *_event) {
+    if (!_event) return;
     SDL_Event *event = (SDL_Event*)_event;
 
     vec3 camPos = { 0 };
@@ -4025,20 +4020,54 @@ static void tickGame(void *_event) {
 }
 
 // --------------------------------------------------
+// Ticking
+// --------------------------------------------------
+
+static void tickMenu(void) {
+    
+}
+
+static void tickLoad(void) {
+    if (loadingFailed) return;
+
+    if (!theWorldInitialized || !terrainWorkers.initialized)
+        return;
+
+    ensureTerrainAroundCamera();
+
+    if (!terrainInitialRegionReady())
+        return;
+
+    SDL_Log("Initial terrain is ready.");
+
+    gameSceneList[LOADING].unload();
+    gameSceneList[INGAME].load();
+}
+
+static void gameTick(void) {
+    
+}
+
+// --------------------------------------------------
 // Scene registration
 // --------------------------------------------------
 
 void setupScenes(void) {
     gameSceneList[MAIN_MENU].load = mainMenuLoad;
+    gameSceneList[MAIN_MENU].render = renderMenu;
+    gameSceneList[MAIN_MENU].tick = tickMenu;
     gameSceneList[MAIN_MENU].unload = mainMenuUnload;
-    gameSceneList[MAIN_MENU].tick = tickMainMenu;
+    gameSceneList[MAIN_MENU].input = inputMainMenu;
 
     gameSceneList[LOADING].load = setupLoad;
+    gameSceneList[LOADING].render = renderLoad;
+    gameSceneList[LOADING].tick = tickLoad;
     gameSceneList[LOADING].unload = setupUnload;
-    gameSceneList[LOADING].tick = tickLoadingScreen;
+    gameSceneList[LOADING].input = inputLoadingScreen;
 
     gameSceneList[INGAME].load = gameLoad;
     gameSceneList[INGAME].render = gameRender;
+    gameSceneList[INGAME].tick = gameTick;
     gameSceneList[INGAME].unload = gameUnload;
-    gameSceneList[INGAME].tick = tickGame;
+    gameSceneList[INGAME].input = inputGame;
 }
