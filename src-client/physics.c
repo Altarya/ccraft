@@ -246,8 +246,7 @@ bool physicsGetBodyTransform(b3BodyId bodyId, b3WorldTransform *transform) {
     return true;
 }
 
-b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction)
-{
+b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction) {
     if (!physicsInitialized)
         return b3_nullBodyId;
 
@@ -314,7 +313,7 @@ b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction)
     b3BodyId cube = physicsCreateDynamicBox(
         spawnPosition,
         (b3Vec3){ 0.5f, 0.5f, 0.5f },
-        1.0f
+        1000.0f
     );
 
     if (!b3Body_IsValid(cube))
@@ -411,4 +410,80 @@ void physicsDestroyStaticMesh(b3BodyId bodyId, b3MeshData *meshData) {
 
     if (meshData)
         b3DestroyMesh(meshData);
+}
+
+b3BodyId physicsCreateDynamicCompoundBoxes(b3Pos position, const PhysicsBox *boxes, size_t boxCount, float gravityScale) {
+    if (!physicsInitialized ||
+        !boxes ||
+        boxCount == 0 ||
+        !isfinite(gravityScale)) {
+        return b3_nullBodyId;
+    }
+
+    // Create the dynamic body.
+    b3BodyId bodyId = createDynamicBody(position, 1.0f);
+
+    if (!b3Body_IsValid(bodyId))
+        return b3_nullBodyId;
+
+    b3Body_SetGravityScale(bodyId, gravityScale);
+
+    // Add each box as an offset convex hull.
+    for (size_t i = 0; i < boxCount; ++i) {
+        const PhysicsBox *box = &boxes[i];
+
+        if (!isfinite(box->center.x) ||
+            !isfinite(box->center.y) ||
+            !isfinite(box->center.z) ||
+            !isfinite(box->halfExtents.x) ||
+            !isfinite(box->halfExtents.y) ||
+            !isfinite(box->halfExtents.z) ||
+            !isfinite(box->density) ||
+            box->halfExtents.x <= 0.0f ||
+            box->halfExtents.y <= 0.0f ||
+            box->halfExtents.z <= 0.0f ||
+            box->density <= 0.0f) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+
+        b3BoxHull hull = b3MakeOffsetBoxHull(
+            box->halfExtents.x,
+            box->halfExtents.y,
+            box->halfExtents.z,
+            box->center
+        );
+
+        b3ShapeDef shapeDef = b3DefaultShapeDef();
+        shapeDef.density = box->density;
+        shapeDef.updateBodyMass = false;
+
+        b3ShapeId shapeId = b3CreateHullShape(
+            bodyId,
+            &shapeDef,
+            &hull.base
+        );
+
+        if (!b3Shape_IsValid(shapeId)) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+    }
+
+    // Calculate total mass and inertia once all shapes are attached.
+    b3Body_ApplyMassFromShapes(bodyId);
+
+    return bodyId;
+}
+
+bool physicsGetBodyMass(b3BodyId bodyId, float *mass) {
+    if (!physicsInitialized ||
+        !mass ||
+        !b3Body_IsValid(bodyId)) {
+        return false;
+    }
+
+    *mass = b3Body_GetMass(bodyId);
+
+    return true;
 }

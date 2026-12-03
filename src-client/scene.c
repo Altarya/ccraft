@@ -1,3 +1,4 @@
+
 #include "scene.h"
 
 #include "gui.h"
@@ -5,14 +6,14 @@
 #include "voxelWorld.h"
 #include "district.h"
 #include "corner.h"
+#include "assembly.h"
 #include "physics.h"
 #include "window.h"
 
 gameStateList gameState = 0;
 gameScene gameSceneList[3] = {0};
 
-static VoxelWorld testWorld;
-static bool testWorldInitialized = false;
+static bool theWorldInitialized = false;
 
 static void *loadingScreenDoc = NULL;
 
@@ -20,7 +21,36 @@ static int64_t lastTerrainCenterX = INT64_MIN;
 static int64_t lastTerrainCenterY = INT64_MIN;
 static int64_t lastTerrainCenterZ = INT64_MIN;
 
+// --------------------------------------------------
+// Generated island registry
+// --------------------------------------------------
+
+typedef struct {
+    int64_t x;
+    int64_t z;
+} IslandKey;
+
+static inline size_t islandKeyHash(const IslandKey *key) {
+    const int64_t coords[2] = { key->x, key->z };
+    return (size_t)XXH3_64bits(coords, sizeof(coords));
+}
+
+static inline bool islandKeyEqual(const IslandKey *a, const IslandKey *b) {
+    return a->x == b->x && a->z == b->z;
+}
+
+#define T IslandAssemblyMap, IslandKey, uint64_t
+#define i_hash islandKeyHash
+#define i_eq islandKeyEqual
+#include <stc/hashmap.h>
+
+static IslandAssemblyMap islandAssemblies;
+static bool islandAssembliesInitialized = false;
+
+// --------------------------------------------------
 // Physics test scene
+// --------------------------------------------------
+
 static b3BodyId physicsTestPlatformBody = {0};
 static b3BodyId physicsTestBodies[3] = {0};
 static GPUMesh physicsTestMeshes[5];
@@ -35,18 +65,18 @@ static vec3 physicsTestPlatformPosition = { 0.0f, 0.0f, 0.0f };
 static b3BodyId thrownCubes[MAX_THROWN_CUBES] = {0};
 static int thrownCubeCount = 0;
 
-static void destroyPhysicsTestScene() {
-    if (b3Body_IsValid(physicsTestBodies[0]))
-        physicsDestroyBody(physicsTestBodies[0]);
+static void destroyPhysicsTestScene(void) {
+    for (int i = 0; i < 3; ++i) {
+        if (b3Body_IsValid(physicsTestBodies[i]))
+            physicsDestroyBody(physicsTestBodies[i]);
 
-    if (b3Body_IsValid(physicsTestBodies[1]))
-        physicsDestroyBody(physicsTestBodies[1]);
-
-    if (b3Body_IsValid(physicsTestBodies[2]))
-        physicsDestroyBody(physicsTestBodies[2]);
+        physicsTestBodies[i] = b3_nullBodyId;
+    }
 
     if (b3Body_IsValid(physicsTestPlatformBody))
         physicsDestroyBody(physicsTestPlatformBody);
+
+    physicsTestPlatformBody = b3_nullBodyId;
 
     for (int i = 0; i < 5; ++i) {
         if (physicsTestMeshReady[i]) {
@@ -54,9 +84,6 @@ static void destroyPhysicsTestScene() {
             physicsTestMeshReady[i] = false;
         }
     }
-
-    for (int i = 0; i < 3; ++i)
-        physicsTestBodies[i] = b3_nullBodyId;
 
     for (int i = 0; i < thrownCubeCount; ++i) {
         if (b3Body_IsValid(thrownCubes[i]))
@@ -66,7 +93,6 @@ static void destroyPhysicsTestScene() {
     }
 
     thrownCubeCount = 0;
-
     physicsTestSceneInitialized = false;
 }
 
@@ -87,7 +113,7 @@ static bool uploadPhysicsTestMesh(int index, Mesh *mesh) {
     return success;
 }
 
-static bool createPhysicsTestScene() {
+static bool createPhysicsTestScene(void) {
     if (physicsTestSceneInitialized)
         return true;
 
@@ -96,11 +122,6 @@ static bool createPhysicsTestScene() {
     for (int i = 0; i < 3; ++i)
         physicsTestBodies[i] = b3_nullBodyId;
 
-    /*
-     * Calculate a horizontal forward direction.
-     * The platform should remain horizontal regardless
-     * of where the camera is looking vertically.
-     */
     vec3 forward = {
         camera.direction[0],
         0.0f,
@@ -108,7 +129,7 @@ static bool createPhysicsTestScene() {
     };
 
     if (glm_vec3_norm(forward) < 0.001f) {
-        glm_vec3_copy((vec3){ 0.0f, 0.0f, -1.0f}, forward);
+        glm_vec3_copy((vec3){ 0.0f, 0.0f, -1.0f }, forward);
     }
 
     glm_vec3_normalize(forward);
@@ -119,25 +140,19 @@ static bool createPhysicsTestScene() {
         forward[0]
     };
 
-    /*
-     * Platform position.
-     */
     glm_vec3_scale(forward, 7.0f, physicsTestPlatformPosition);
+
     glm_vec3_add(
         physicsTestPlatformPosition,
         camera.position,
         physicsTestPlatformPosition
     );
 
-    // Place the platform below the camera's spawn height.
     physicsTestPlatformPosition[1] = camera.position[1] + 2.5f;
 
     const float platformWidth = 10.0f;
     const float platformDepth = 8.0f;
 
-    /*
-     * Create the visible pink platform.
-     */
     Mesh platform = primitivePlane(
         platformWidth,
         platformDepth,
@@ -147,12 +162,6 @@ static bool createPhysicsTestScene() {
     if (!uploadPhysicsTestMesh(0, &platform))
         goto fail;
 
-    /*
-     * Create the static physics platform.
-     *
-     * physicsCreateStaticPlane expects the position of
-     * the upper surface, matching the graphical plane.
-     */
     physicsTestPlatformBody = physicsCreateStaticPlane(
         (b3Pos){
             physicsTestPlatformPosition[0],
@@ -166,9 +175,6 @@ static bool createPhysicsTestScene() {
     if (!b3Body_IsValid(physicsTestPlatformBody))
         goto fail;
 
-    /*
-     * Calculate the three object positions.
-     */
     vec3 objectPosition;
 
     // Cube: left side.
@@ -186,7 +192,8 @@ static bool createPhysicsTestScene() {
         1.0f
     );
 
-    if (!b3Body_IsValid(physicsTestBodies[0])) goto fail;
+    if (!b3Body_IsValid(physicsTestBodies[0]))
+        goto fail;
 
     // Sphere: middle.
     glm_vec3_copy(physicsTestPlatformPosition, objectPosition);
@@ -202,7 +209,8 @@ static bool createPhysicsTestScene() {
         1.0f
     );
 
-    if (!b3Body_IsValid(physicsTestBodies[1])) goto fail;
+    if (!b3Body_IsValid(physicsTestBodies[1]))
+        goto fail;
 
     // Capsule: right side.
     glm_vec3_scale(right, 2.5f, objectPosition);
@@ -220,11 +228,9 @@ static bool createPhysicsTestScene() {
         1.0f
     );
 
-    if (!b3Body_IsValid(physicsTestBodies[2])) goto fail;
+    if (!b3Body_IsValid(physicsTestBodies[2]))
+        goto fail;
 
-    /*
-     * Upload the graphical objects.
-     */
     Mesh cube = primitiveCube(
         1.0f,
         (vec4){ 1.0f, 0.45f, 0.1f, 1.0f }
@@ -274,7 +280,7 @@ fail:
     return false;
 }
 
-static void throwCubeFromCamera() {
+static void throwCubeFromCamera(void) {
     if (!physicsTestSceneInitialized)
         return;
 
@@ -307,7 +313,16 @@ static void throwCubeFromCamera() {
     thrownCubes[thrownCubeCount++] = cube;
 }
 
-static bool rebuildTerrainCornerCollision(Corner *corner, int64_t globalCornerX, int64_t globalCornerY, int64_t globalCornerZ) {
+// --------------------------------------------------
+// Terrain collision
+// --------------------------------------------------
+
+static bool rebuildTerrainCornerCollision(
+    Corner *corner,
+    int64_t globalCornerX,
+    int64_t globalCornerY,
+    int64_t globalCornerZ
+) {
     if (!corner || !corner->collisionDirty)
         return true;
 
@@ -318,6 +333,7 @@ static bool rebuildTerrainCornerCollision(Corner *corner, int64_t globalCornerX,
     };
 
     bool result = voxelRebuildCornerCollision(corner, position);
+
     if (!result) {
         SDL_Log(
             "Failed to rebuild terrain collision (%lld, %lld, %lld)",
@@ -332,16 +348,9 @@ static bool rebuildTerrainCornerCollision(Corner *corner, int64_t globalCornerX,
     return true;
 }
 
-/*
- * Returns true if an axis-aligned corner intersects the camera frustum.
- *
- * Assumes frustum planes point inward, with points inside the
- * frustum having a non-negative signed distance.
- */
 static bool cornerInFrustum(const vec3 position) {
     const float halfSize = CORNER_SIZE * 0.5f;
 
-    // Corner bounding-box center.
     const float centerX = position[0] + halfSize;
     const float centerY = position[1] + halfSize;
     const float centerZ = position[2] + halfSize;
@@ -368,18 +377,12 @@ static bool cornerInFrustum(const vec3 position) {
     return true;
 }
 
-/*
- * Number of corners to generate in each horizontal direction
- * around the camera.
- */
+// --------------------------------------------------
+// Terrain generation settings
+// --------------------------------------------------
+
 #define TERRAIN_RENDER_DISTANCE 16
 
-/*
- * The terrain surface is at block Y = -1.
- * Y = -1       grass
- * Y = -2..-4   dirt
- * Y <= -5      stone
- */
 #define TERRAIN_SURFACE_Y (-1)
 #define TERRAIN_DIRT_DEPTH 3
 
@@ -387,12 +390,6 @@ static void setScene(gameStateList _scene) {
     gameState = _scene;
 }
 
-/*
- * Signed floor division.
- *
- * C integer division truncates toward zero, which is incorrect
- * for negative world coordinates.
- */
 static int64_t floorDiv32(int64_t value) {
     int64_t quotient = value / 32;
     int64_t remainder = value % 32;
@@ -403,9 +400,6 @@ static int64_t floorDiv32(int64_t value) {
     return quotient;
 }
 
-/*
- * Returns a coordinate in the range [0, 31].
- */
 static uint8_t positiveMod32(int64_t value) {
     int64_t remainder = value % 32;
 
@@ -415,13 +409,10 @@ static uint8_t positiveMod32(int64_t value) {
     return (uint8_t)remainder;
 }
 
-/*
- * Generate the terrain contents of a corner.
- *
- * We populate the padding too. Since this test terrain is flat
- * and horizontally uniform, its neighbouring blocks can be
- * calculated without looking up other corners.
- */
+// --------------------------------------------------
+// Terrain corner generation
+// --------------------------------------------------
+
 static void generateTerrainCorner(Corner *corner, int64_t globalCornerY) {
     for (int z = -CORNER_PAD; z < CORNER_SIZE + CORNER_PAD; ++z) {
         for (int y = -CORNER_PAD; y < CORNER_SIZE + CORNER_PAD; ++y) {
@@ -453,12 +444,19 @@ static void generateTerrainCorner(Corner *corner, int64_t globalCornerY) {
             }
         }
     }
+
     corner->hasBlocks = true;
     corner->dirty = true;
 }
 
-static Corner *ensureCorner(int64_t globalCornerX, int64_t globalCornerY, int64_t globalCornerZ, bool *created) {
-    if (created) *created = false;
+static Corner *ensureCorner(
+    int64_t globalCornerX,
+    int64_t globalCornerY,
+    int64_t globalCornerZ,
+    bool *created
+) {
+    if (created)
+        *created = false;
 
     int64_t districtX = floorDiv32(globalCornerX);
     int64_t districtY = floorDiv32(globalCornerY);
@@ -469,15 +467,15 @@ static Corner *ensureCorner(int64_t globalCornerX, int64_t globalCornerY, int64_
     uint8_t localZ = positiveMod32(globalCornerZ);
 
     District *district = voxelWorldFindDistrict(
-        &testWorld, districtX, districtY, districtZ
+        &theWorld, districtX, districtY, districtZ
     );
 
     if (!district) {
         if (!voxelWorldAddDistrict(
-            &testWorld, districtX, districtY, districtZ
+            &theWorld, districtX, districtY, districtZ
         )) {
             district = voxelWorldFindDistrict(
-                &testWorld, districtX, districtY, districtZ
+                &theWorld, districtX, districtY, districtZ
             );
 
             if (!district)
@@ -485,7 +483,7 @@ static Corner *ensureCorner(int64_t globalCornerX, int64_t globalCornerY, int64_
         }
         else {
             district = voxelWorldFindDistrict(
-                &testWorld, districtX, districtY, districtZ
+                &theWorld, districtX, districtY, districtZ
             );
         }
     }
@@ -524,7 +522,11 @@ static Corner *ensureCorner(int64_t globalCornerX, int64_t globalCornerY, int64_
     return corner;
 }
 
-static void unloadDistantTerrainCorners(int64_t centerX, int64_t centerY, int64_t centerZ) {
+static void unloadDistantTerrainCorners(
+    int64_t centerX,
+    int64_t centerY,
+    int64_t centerZ
+) {
     const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
     const int64_t maxX = centerX + TERRAIN_RENDER_DISTANCE;
     const int64_t minY = centerY - TERRAIN_RENDER_DISTANCE;
@@ -532,7 +534,7 @@ static void unloadDistantTerrainCorners(int64_t centerX, int64_t centerY, int64_
     const int64_t minZ = centerZ - TERRAIN_RENDER_DISTANCE;
     const int64_t maxZ = centerZ + TERRAIN_RENDER_DISTANCE;
 
-    DistrictMap_iter dit = DistrictMap_begin(&testWorld.districts);
+    DistrictMap_iter dit = DistrictMap_begin(&theWorld.districts);
 
     while (dit.ref) {
         District *district = dit.ref->second;
@@ -574,7 +576,7 @@ static void unloadDistantTerrainCorners(int64_t centerX, int64_t centerY, int64_
 
         if (voxelDistrictIsEmpty(district)) {
             voxelWorldRemoveDistrict(
-                &testWorld,
+                &theWorld,
                 district->x,
                 district->y,
                 district->z
@@ -585,11 +587,15 @@ static void unloadDistantTerrainCorners(int64_t centerX, int64_t centerY, int64_
     }
 }
 
-/*
- * Ensure a terrain corner exists at the supplied global corner
- * coordinates.
- */
-static Corner *ensureTerrainCorner(int64_t globalCornerX, int64_t globalCornerY, int64_t globalCornerZ) {
+// --------------------------------------------------
+// Terrain corner loading
+// --------------------------------------------------
+
+static Corner *ensureTerrainCorner(
+    int64_t globalCornerX,
+    int64_t globalCornerY,
+    int64_t globalCornerZ
+) {
     bool created = false;
 
     Corner *corner = ensureCorner(
@@ -614,11 +620,21 @@ static Corner *ensureTerrainCorner(int64_t globalCornerX, int64_t globalCornerY,
                 (long long)globalCornerZ
             );
         }
-        rebuildTerrainCornerCollision(corner, globalCornerX, globalCornerY, globalCornerZ);
+
+        rebuildTerrainCornerCollision(
+            corner,
+            globalCornerX,
+            globalCornerY,
+            globalCornerZ
+        );
     }
 
     return corner;
 }
+
+// --------------------------------------------------
+// Deterministic island placement
+// --------------------------------------------------
 
 static uint64_t mixHash(uint64_t value) {
     value ^= value >> 30;
@@ -631,13 +647,60 @@ static uint64_t mixHash(uint64_t value) {
 }
 
 static uint64_t islandHash(int64_t x, int64_t z) {
-    uint64_t hx = mixHash((uint64_t)x + UINT64_C(0x9e3779b97f4a7c15));
-    uint64_t hz = mixHash((uint64_t)z + UINT64_C(0x6a09e667f3bcc909));
+    uint64_t hx = mixHash(
+        (uint64_t)x + UINT64_C(0x9e3779b97f4a7c15)
+    );
+
+    uint64_t hz = mixHash(
+        (uint64_t)z + UINT64_C(0x6a09e667f3bcc909)
+    );
 
     return mixHash(hx ^ hz);
 }
 
-static void generateFloatingIsland(Corner *corner) {
+static bool islandAlreadyGenerated(int64_t x, int64_t z) {
+    if (!islandAssembliesInitialized)
+        return false;
+
+    IslandKey key = {
+        .x = x,
+        .z = z
+    };
+
+    IslandAssemblyMap_iter it = IslandAssemblyMap_find(
+        &islandAssemblies,
+        key
+    );
+
+    return it.ref != NULL;
+}
+
+// --------------------------------------------------
+// Floating island assembly generation
+// --------------------------------------------------
+
+static bool generateFloatingIsland(
+    int64_t cornerX,
+    int64_t cornerY,
+    int64_t cornerZ
+) {
+    if (islandAlreadyGenerated(cornerX, cornerZ))
+        return true;
+
+    VoxelAssembly *assembly = voxelWorldCreateAssembly(&theWorld);
+
+    if (!assembly) {
+        SDL_Log("Failed to create floating island assembly.");
+        return false;
+    }
+
+    // The assembly's local origin is the original corner origin.
+    assembly->position = (b3Pos) {
+        (double)(cornerX * CORNER_SIZE),
+        (double)(cornerY * CORNER_SIZE),
+        (double)(cornerZ * CORNER_SIZE)
+    };
+
     const float centerX = 16.0f;
     const float centerY = 16.0f;
     const float centerZ = 16.0f;
@@ -646,8 +709,7 @@ static void generateFloatingIsland(Corner *corner) {
     const float radiusY = 5.0f;
     const float radiusZ = 10.0f;
 
-    SDL_memset(corner->blocks, BLOCK_AIR, sizeof(corner->blocks));
-
+    // Generate the ellipsoid using assembly-local block coordinates.
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int x = 0; x < CORNER_SIZE; ++x) {
             float dx = (x - centerX) / radiusX;
@@ -664,7 +726,7 @@ static void generateFloatingIsland(Corner *corner) {
             int top = (int)floorf(centerY + halfHeight);
 
             for (int y = bottom; y <= top; ++y) {
-                uint8_t blockType;
+                BlockType blockType;
 
                 if (y == top)
                     blockType = BLOCK_GRASS;
@@ -673,29 +735,68 @@ static void generateFloatingIsland(Corner *corner) {
                 else
                     blockType = BLOCK_STONE;
 
-                corner->blocks[CORNER_BLOCK_INDEX(x, y, z)] = blockType;
+                if (!voxelAssemblySetBlock(
+                    assembly,
+                    x, y, z,
+                    blockType
+                )) {
+                    goto fail;
+                }
             }
 
             // Cloud layer beneath the island.
             int cloudY = bottom - 1;
 
             if (cloudY >= 0 && cloudY < CORNER_SIZE) {
-                corner->blocks[CORNER_BLOCK_INDEX(x, cloudY, z)] = BLOCK_CLOUD;
+                if (!voxelAssemblySetBlock(
+                    assembly,
+                    x, cloudY, z,
+                    BLOCK_CLOUD
+                )) {
+                    goto fail;
+                }
             }
         }
     }
 
-    corner->hasBlocks = true;
-    corner->dirty = true;
-    corner->collisionDirty = true;
+    // Register this island so camera movement cannot duplicate it.
+    IslandKey key = {
+        .x = cornerX,
+        .z = cornerZ
+    };
+
+    IslandAssemblyMap_insert(
+        &islandAssemblies,
+        key,
+        assembly->id
+    );
+
+    SDL_Log(
+        "Generated floating island assembly %llu at (%lld, %lld, %lld)",
+        (unsigned long long)assembly->id,
+        (long long)cornerX,
+        (long long)cornerY,
+        (long long)cornerZ
+    );
+
+    return true;
+
+fail:
+    SDL_Log(
+        "Failed to populate floating island at (%lld, %lld, %lld)",
+        (long long)cornerX,
+        (long long)cornerY,
+        (long long)cornerZ
+    );
+
+    voxelWorldRemoveAssembly(&theWorld, assembly->id);
+    return false;
 }
 
-/*
- * Generate a square of terrain corners around the camera.
- *
- * Only the horizontal coordinates change. The terrain occupies
- * the corner layer immediately below the surface.
- */
+// --------------------------------------------------
+// World generation around camera
+// --------------------------------------------------
+
 static void ensureTerrainAroundCamera(void) {
     int64_t centerX = floorDiv32((int64_t)floorf(camera.position[0]));
     int64_t centerY = floorDiv32((int64_t)floorf(camera.position[1]));
@@ -725,7 +826,7 @@ static void ensureTerrainAroundCamera(void) {
     for (int64_t x = minX; x <= maxX; ++x) {
         for (int64_t z = minZ; z <= maxZ; ++z) {
 
-            // Generate the surface terrain if it is within range.
+            // Generate the static terrain surface.
             if (terrainY >= minY && terrainY <= maxY) {
                 ensureTerrainCorner(x, terrainY, z);
             }
@@ -742,51 +843,24 @@ static void ensureTerrainAroundCamera(void) {
             if (islandY < minY || islandY > maxY)
                 continue;
 
-            bool created = false;
-
-            Corner *corner = ensureCorner(
-                x, islandY, z, &created
-            );
-
-            if (!corner)
-                continue;
-
-            if (created)
-                generateFloatingIsland(corner);
-
-            if (corner->dirty) {
-                if (!voxelRebuildCorner(corner)) {
-                    SDL_Log(
-                        "Failed to rebuild island corner (%lld, %lld, %lld)",
-                        (long long)x,
-                        (long long)islandY,
-                        (long long)z
-                    );
-
-                    continue;
-                }
-
-                corner->collisionDirty = true;
+            if (!islandAlreadyGenerated(x, z)) {
+                generateFloatingIsland(x, islandY, z);
             }
-
-            rebuildTerrainCornerCollision(
-                corner,
-                x,
-                islandY,
-                z
-            );
         }
+    }
+
+    // Rebuild any newly generated or otherwise dirty assemblies.
+    if (!voxelWorldRebuildDirtyAssemblies(&theWorld)) {
+        SDL_Log("One or more voxel assemblies failed to rebuild.");
     }
 
     unloadDistantTerrainCorners(centerX, centerY, centerZ);
 }
 
-/*
- * Calculate a corner's world-space origin.
- *
- * Corner coordinates are local to a district, so the district
- * coordinates must be included.
- */
+// --------------------------------------------------
+// Rendering helpers
+// --------------------------------------------------
+
 static void getCornerWorldPosition(
     const District *district,
     const Corner *corner,
@@ -808,7 +882,11 @@ static void getCornerWorldPosition(
     );
 }
 
-static void renderPhysicsTestBody(b3BodyId bodyId, const GPUMesh *mesh, GPUTexture *tex) {
+static void renderPhysicsTestBody(
+    b3BodyId bodyId,
+    const GPUMesh *mesh,
+    GPUTexture *tex
+) {
     if (!b3Body_IsValid(bodyId) || !mesh)
         return;
 
@@ -841,16 +919,56 @@ static void renderPhysicsTestBody(b3BodyId bodyId, const GPUMesh *mesh, GPUTextu
     );
 }
 
-static void mainMenuLoad() {
+static void renderVoxelAssembly(const VoxelAssembly *assembly) {
+    if (!assembly || assembly->mesh.indexCount == 0)
+        return;
+
+    if (!b3Body_IsValid(assembly->physicsBody))
+        return;
+
+    b3WorldTransform bodyTransform;
+
+    if (!physicsGetBodyTransform(assembly->physicsBody, &bodyTransform))
+        return;
+
+    versor rotation = {
+        bodyTransform.q.v.x,
+        bodyTransform.q.v.y,
+        bodyTransform.q.v.z,
+        bodyTransform.q.s
+    };
+
+    mat4 transform;
+
+    glm_quat_mat4(rotation, transform);
+
+    transform[3][0] = (float)bodyTransform.p.x;
+    transform[3][1] = (float)bodyTransform.p.y;
+    transform[3][2] = (float)bodyTransform.p.z;
+
+    rendererDrawMesh(
+        &assembly->gpuMesh,
+        basicProgram,
+        0,
+        transform,
+        NULL
+    );
+}
+
+// --------------------------------------------------
+// Scene lifecycle
+// --------------------------------------------------
+
+static void mainMenuLoad(void) {
     setScene(MAIN_MENU);
     showMainMenu();
 }
 
-static void mainMenuUnload() {
+static void mainMenuUnload(void) {
     closeMainMenu();
 }
 
-static void gameLoad() {
+static void gameLoad(void) {
     setScene(INGAME);
 
     SDL_HideCursor();
@@ -865,9 +983,14 @@ static void gameUnload(void) {
     SDL_SetWindowRelativeMouseMode(gameWindow, false);
     SDL_CaptureMouse(false);
 
-    if (testWorldInitialized) {
-        voxelWorldDestroy(&testWorld);
-        testWorldInitialized = false;
+    if (theWorldInitialized) {
+        voxelWorldDestroy(&theWorld);
+        theWorldInitialized = false;
+    }
+
+    if (islandAssembliesInitialized) {
+        IslandAssemblyMap_drop(&islandAssemblies);
+        islandAssembliesInitialized = false;
     }
 
     lastTerrainCenterX = INT64_MIN;
@@ -900,16 +1023,16 @@ static void setupLoad(void) {
         SDL_Log("Physics test scene initialization failed.");
     }
 
-    if (!voxelWorldInit(&testWorld)) {
+    if (!voxelWorldInit(&theWorld)) {
         SDL_Log("Failed to initialize voxel world.");
         return;
     }
 
-    testWorldInitialized = true;
+    theWorldInitialized = true;
 
-    /*
-     * Generate the initial terrain around the camera.
-     */
+    islandAssemblies = IslandAssemblyMap_init();
+    islandAssembliesInitialized = true;
+
     ensureTerrainAroundCamera();
 
     camera.position[1] = 4.0f;
@@ -929,12 +1052,18 @@ static void setupUnload(void) {
     loadingScreenDoc = NULL;
 }
 
+// --------------------------------------------------
+// Rendering
+// --------------------------------------------------
+
 static void gameRender(void) {
-    if (!testWorldInitialized)
+    if (!theWorldInitialized)
         return;
 
+    // Generate nearby terrain and islands before rendering them.
+    ensureTerrainAroundCamera();
+
     if (physicsTestSceneInitialized) {
-        // Draw the platform.
         vec3 rotation = { 0.0f, 0.0f, 0.0f };
         vec3 scale = { 1.0f, 1.0f, 1.0f };
 
@@ -947,32 +1076,54 @@ static void gameRender(void) {
             scale
         );
 
-        rendererDrawMesh(&physicsTestMeshes[0], basicProgram, 0, transform, NULL);
+        rendererDrawMesh(
+            &physicsTestMeshes[0],
+            basicProgram,
+            0,
+            transform,
+            NULL
+        );
 
-        // Draw the dynamic bodies.
-        renderPhysicsTestBody(physicsTestBodies[0], &physicsTestMeshes[1], NULL);
-        renderPhysicsTestBody(physicsTestBodies[1], &physicsTestMeshes[2], NULL);
-        renderPhysicsTestBody(physicsTestBodies[2], &physicsTestMeshes[3], NULL);
+        renderPhysicsTestBody(
+            physicsTestBodies[0],
+            &physicsTestMeshes[1],
+            NULL
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[1],
+            &physicsTestMeshes[2],
+            NULL
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[2],
+            &physicsTestMeshes[3],
+            NULL
+        );
 
         for (int i = 0; i < thrownCubeCount; ++i) {
-            renderPhysicsTestBody(thrownCubes[i], &physicsTestMeshes[4], &testTexture);
+            renderPhysicsTestBody(
+                thrownCubes[i],
+                &physicsTestMeshes[4],
+                &testTexture
+            );
         }
     }
 
-    /*
-     * Generate more terrain as the camera explores.
-     */
-    ensureTerrainAroundCamera();
+    // Render moving assemblies independently of terrain corners.
+    for (c_each(it, AssemblyMap, theWorld.assemblies)) {
+        VoxelAssembly *assembly = it.ref->second;
+        renderVoxelAssembly(assembly);
+    }
 
     vec3 rotation = { 0.0f, 0.0f, 0.0f };
     vec3 scale = { 1.0f, 1.0f, 1.0f };
 
     mat4 transform;
 
-    /*
-     * Iterate every district and its corners.
-     */
-    for (c_each(it, DistrictMap, testWorld.districts)) {
+    // Render static terrain corners.
+    for (c_each(it, DistrictMap, theWorld.districts)) {
         District *district = it.ref->second;
 
         for (c_each(cit, CornerMap, district->corners)) {
@@ -1009,6 +1160,10 @@ static void gameRender(void) {
         }
     }
 }
+
+// --------------------------------------------------
+// Input and ticking
+// --------------------------------------------------
 
 static void tickMainMenu(void *_event) {
     SDL_Event *event = (SDL_Event*)_event;
@@ -1047,17 +1202,21 @@ static void tickGame(void *_event) {
         case SDL_EVENT_QUIT:
             gameIsRunning = false;
             break;
+
         case SDL_EVENT_KEY_DOWN:
             if (event->key.key == SDLK_ESCAPE)
                 gameIsRunning = false;
             break;
+
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (event->button.button == SDL_BUTTON_LEFT) {
                 const bool *keys = SDL_GetKeyboardState(NULL);
+
                 if (keys[SDL_SCANCODE_LSHIFT])
                     throwCubeFromCamera();
             }
             break;
+
         case SDL_EVENT_MOUSE_MOTION: {
             vec2 pos = {
                 event->motion.x,
@@ -1082,10 +1241,8 @@ static void tickGame(void *_event) {
         }
     }
 
-    if (glm_vec3_norm(camPos) > 0.0f) {
+    if (glm_vec3_norm(camPos) > 0.0f)
         glm_vec3_normalize(camPos);
-        glm_vec3_scale(camPos, 5.0f, camPos);
-    }
 
     tickCamera(camPos, 0.0f);
 }

@@ -43,7 +43,7 @@ static bool buildStbInput(const uint8_t *blocks, stbvox_block_type *blocktypes, 
 
                 uint8_t type = blocks[src];
 
-                if (type > BLOCK_TYPE_COUNT)
+                if (type >= BLOCK_TYPE_COUNT)
                     return false;
 
                 blocktypes[dst] = type;

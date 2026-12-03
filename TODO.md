@@ -10,7 +10,5 @@
 - Mongoose
 # Config system
 - tomlc17
-# Physics
-- box3d
 # Save system
 - sqlite

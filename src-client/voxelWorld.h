@@ -2,27 +2,19 @@
 #define VOXELWORLDHED
 
 #include "commonHeaders.h"
+#include "assembly.h"
 
 // Forward declaration.
 // The actual definition will be in district.h.
 typedef struct District District;
 
-// A district's position in the global district grid.
 typedef struct {
     int64_t x;
     int64_t y;
     int64_t z;
 } DistrictKey;
 
-
-// --------------------------------------------------
-// District key hashing
-// --------------------------------------------------
-
-static inline size_t districtKeyHash(const DistrictKey *key)
-{
-    // Hash explicit coordinates rather than struct memory.
-    // This avoids hashing any potential padding bytes.
+static inline size_t districtKeyHash(const DistrictKey *key) {
     const int64_t coords[3] = {
         key->x,
         key->y,
@@ -32,43 +24,48 @@ static inline size_t districtKeyHash(const DistrictKey *key)
     return (size_t)XXH3_64bits(coords, sizeof(coords));
 }
 
-static inline bool districtKeyEqual(
-    const DistrictKey *a,
-    const DistrictKey *b)
-{
+static inline bool districtKeyEqual(const DistrictKey *a, const DistrictKey *b) {
     return a->x == b->x &&
            a->y == b->y &&
            a->z == b->z;
 }
-
-
-// --------------------------------------------------
-// District map specialization
-// --------------------------------------------------
 
 #define T DistrictMap, DistrictKey, District*
 #define i_hash districtKeyHash
 #define i_eq districtKeyEqual
 #include <stc/hashmap.h>
 
+static inline size_t assemblyIdHash(const uint64_t *id) {
+    return (size_t)XXH3_64bits(id, sizeof(*id));
+}
 
-// --------------------------------------------------
-// Voxel world
-// --------------------------------------------------
+static inline bool assemblyIdEqual(const uint64_t *a, const uint64_t *b) {
+    return *a == *b;
+}
+
+#define T AssemblyMap, uint64_t, VoxelAssembly*
+#define i_hash assemblyIdHash
+#define i_eq assemblyIdEqual
+#include <stc/hashmap.h>
 
 typedef struct {
     DistrictMap districts;
+    AssemblyMap assemblies;
+
+    // IDs start at 1 and are never reused.
+    uint64_t nextAssemblyId;
 } VoxelWorld;
 
-
-// --------------------------------------------------
-// World functions
-// --------------------------------------------------
+extern VoxelWorld theWorld;
 
 bool voxelWorldInit(VoxelWorld *world);
 District *voxelWorldFindDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z);
 bool voxelWorldAddDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z);
 void voxelWorldDestroy(VoxelWorld *world);
 bool voxelWorldRemoveDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z);
+VoxelAssembly *voxelWorldFindAssembly(VoxelWorld *world, uint64_t id);
+VoxelAssembly *voxelWorldCreateAssembly(VoxelWorld *world);
+bool voxelWorldRemoveAssembly(VoxelWorld *world, uint64_t id);
+bool voxelWorldRebuildDirtyAssemblies(VoxelWorld *world);
 
 #endif

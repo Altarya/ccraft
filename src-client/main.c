@@ -1,4 +1,5 @@
 #include "scene.h"
+#include "voxelWorld.h"
 #include "window.h"
 #include "debug.h"
 #include "gui.h"
@@ -177,6 +178,7 @@ int main(int32_t _argc, char** _argv) {
                 break;
 
                 case INGAME:
+                    voxelWorldRebuildDirtyAssemblies(&theWorld);
                     physicsUpdate((float)frameDelta/1000000000.0f);
 
                     bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);

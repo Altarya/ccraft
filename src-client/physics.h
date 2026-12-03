@@ -5,6 +5,12 @@
 #include "commonHeaders.h"
 #include <box3d/box3d.h>
 
+typedef struct {
+    b3Vec3 center;
+    b3Vec3 halfExtents;
+    float density;
+} PhysicsBox;
+
 bool physicsInit();
 void physicsUpdate(float deltaTime);
 void physicsDestroy();
@@ -17,5 +23,7 @@ bool physicsGetBodyTransform(b3BodyId bodyId, b3WorldTransform *transform);
 b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction);
 b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCount, int32_t *indices, int triangleCount, b3MeshData **meshDataOut);
 void physicsDestroyStaticMesh(b3BodyId bodyId, b3MeshData *meshData);
+b3BodyId physicsCreateDynamicCompoundBoxes(b3Pos position, const PhysicsBox *boxes, size_t boxCount, float gravityScale);
+bool physicsGetBodyMass(b3BodyId bodyId, float *mass);
 
 #endif
