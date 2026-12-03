@@ -522,6 +522,44 @@ static Corner *ensureCorner(
     return corner;
 }
 
+static void unloadDistantIslandAssemblies(
+    int64_t centerX,
+    int64_t centerZ
+) {
+    const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
+    const int64_t maxX = centerX + TERRAIN_RENDER_DISTANCE;
+    const int64_t minZ = centerZ - TERRAIN_RENDER_DISTANCE;
+    const int64_t maxZ = centerZ + TERRAIN_RENDER_DISTANCE;
+
+    IslandAssemblyMap_iter it = IslandAssemblyMap_begin(&islandAssemblies);
+
+    while (it.ref) {
+        IslandKey key = it.ref->first;
+        uint64_t assemblyId = it.ref->second;
+
+        bool outside =
+            key.x < minX || key.x > maxX ||
+            key.z < minZ || key.z > maxZ;
+
+        // Advance before potentially erasing the current entry.
+        IslandAssemblyMap_iter next = it;
+        IslandAssemblyMap_next(&next);
+
+        if (outside) {
+            voxelWorldRemoveAssembly(&theWorld, assemblyId);
+            IslandAssemblyMap_erase(&islandAssemblies, key);
+
+            SDL_Log(
+                "Unloaded floating island at (%lld, %lld)",
+                (long long)key.x,
+                (long long)key.z
+            );
+        }
+
+        it = next;
+    }
+}
+
 static void unloadDistantTerrainCorners(
     int64_t centerX,
     int64_t centerY,
@@ -585,6 +623,7 @@ static void unloadDistantTerrainCorners(
 
         dit = next;
     }
+    unloadDistantIslandAssemblies(centerX, centerZ);
 }
 
 // --------------------------------------------------
@@ -974,6 +1013,17 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
     b3WorldTransform bodyTransform;
 
     if (!physicsGetBodyTransform(assembly->physicsBody, &bodyTransform))
+        return;
+
+    // The assembly occupies a corner-sized region.
+    // Use its current body position because islands can move.
+    vec3 position = {
+        (float)bodyTransform.p.x,
+        (float)bodyTransform.p.y,
+        (float)bodyTransform.p.z
+    };
+
+    if (!cornerInFrustum(position))
         return;
 
     versor rotation = {
