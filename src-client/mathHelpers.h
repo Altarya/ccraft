@@ -18,5 +18,8 @@ float mathshortMaxFloat(float a, float b);
 float mathshortMinFloat(float a, float b);
 float mathshortClampFloat(float x, float a, float b);
 float mathshortDegreesToRadians(float x);
+int64_t floorDivInt64(int64_t value, int64_t divisor);
+int64_t floorDiv32(int64_t value);
+uint8_t positiveMod32(int64_t value);
 
 #endif

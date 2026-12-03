@@ -47,3 +47,26 @@ float mathshortClampFloat(float x, float a, float b) {
 float mathshortDegreesToRadians(float x) {
     return x * radianConvFactor;
 }
+
+int64_t floorDivInt64(int64_t value, int64_t divisor) {
+    int64_t quotient = value / divisor;
+    int64_t remainder = value % divisor;
+
+    if (remainder < 0)
+        --quotient;
+
+    return quotient;
+}
+
+int64_t floorDiv32(int64_t value) {
+    return floorDivInt64(value, 32);
+}
+
+uint8_t positiveMod32(int64_t value) {
+    int64_t remainder = value % 32;
+
+    if (remainder < 0)
+        remainder += 32;
+
+    return (uint8_t)remainder;
+}

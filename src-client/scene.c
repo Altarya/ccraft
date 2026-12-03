@@ -67,10 +67,6 @@ static inline bool islandKeyEqual(
 static IslandAssemblyMap islandAssemblies;
 static bool islandAssembliesInitialized = false;
 
-// --------------------------------------------------
-// Physics test scene
-// --------------------------------------------------
-
 static b3BodyId physicsTestPlatformBody = {0};
 static b3BodyId physicsTestBodies[3] = {0};
 static GPUMesh physicsTestMeshes[5];
@@ -91,44 +87,9 @@ static int thrownCubeCount = 0;
 
 int selectedBlockType = BLOCK_GRASS;
 
-// --------------------------------------------------
-// Integer coordinate helpers
-// --------------------------------------------------
-
-static int64_t floorDivInt64(int64_t value, int64_t divisor) {
-    int64_t quotient = value / divisor;
-    int64_t remainder = value % divisor;
-
-    if (remainder < 0)
-        --quotient;
-
-    return quotient;
-}
-
-static int64_t floorDiv32(int64_t value) {
-    return floorDivInt64(value, 32);
-}
-
-static uint8_t positiveMod32(int64_t value) {
-    int64_t remainder = value % 32;
-
-    if (remainder < 0)
-        remainder += 32;
-
-    return (uint8_t)remainder;
-}
-
-// --------------------------------------------------
-// Scene state
-// --------------------------------------------------
-
 static void setScene(gameStateList _scene) {
     gameState = _scene;
 }
-
-// --------------------------------------------------
-// Physics test scene
-// --------------------------------------------------
 
 static void destroyPhysicsTestScene(void) {
     for (int i = 0; i < 3; ++i) {
@@ -394,10 +355,6 @@ static void throwCubeFromCamera(void) {
     thrownCubes[thrownCubeCount++] = cube;
 }
 
-// --------------------------------------------------
-// Terrain settings
-// --------------------------------------------------
-
 #define TERRAIN_RENDER_DISTANCE          8
 #define TERRAIN_VERTICAL_RENDER_DISTANCE 8
 
@@ -416,20 +373,21 @@ static void throwCubeFromCamera(void) {
 #define CAVE_NOISE_CAVERN                8
 #define CAVE_NOISE_CAVERN_DETAIL         9
 
-#define CAVE_MINIMUM_DEPTH          8
+#define CAVE_MINIMUM_DEPTH          (-128)
 
-#define CAVE_TUNNEL_FREQUENCY       0.010f
-#define CAVE_TUNNEL_THRESHOLD       0.12f
+#define CAVE_TUNNEL_FREQUENCY       0.01f
+#define CAVE_TUNNEL_THRESHOLD       0.06f
 
 #define CAVE_CAVERN_FREQUENCY       0.004f
-#define CAVE_CAVERN_THRESHOLD       0.52f
+#define CAVE_CAVERN_THRESHOLD       0.26f
+#define CAVE_DETAIL_FREQUENCY       0.04f
+#define CAVE_DETAIL_THRESHOLD       0.11f
 
-#define CAVE_DETAIL_FREQUENCY       0.020f
-#define CAVE_DETAIL_THRESHOLD       0.22f
-
-// --------------------------------------------------
-// Terrain worker pool
-// --------------------------------------------------
+#define TERRAIN_CONTINENTAL_FREQUENCY 0.0012f
+#define TERRAIN_HILLS_FREQUENCY       0.016f
+#define TERRAIN_MOUNTAINS_FREQUENCY   0.0042f
+#define TERRAIN_DETAIL_FREQUENCY      0.035f
+#define TERRAIN_LAKES_FREQUENCY       0.008f
 
 #define TERRAIN_WORKER_COUNT             16
 #define TERRAIN_JOB_QUEUE_CAPACITY       4096
@@ -485,7 +443,6 @@ typedef struct {
 } TerrainWorkers;
 
 static TerrainWorkers terrainWorkers;
-
 
 static bool terrainCoordEqual(
     TerrainCoord a,
@@ -907,31 +864,31 @@ static bool terrainNoiseBatchGenerate(TerrainNoiseBatch *batch) {
 
     terrainGenerateFractalGrid2D(
         batch->noise2D[0], batch->scratch,
-        originX, originZ, 0.0012f,
+        originX, originZ, TERRAIN_CONTINENTAL_FREQUENCY,
         TERRAIN_NOISE_CONTINENTAL, 4
     );
 
     terrainGenerateFractalGrid2D(
         batch->noise2D[1], batch->scratch,
-        originX, originZ, 0.008f,
+        originX, originZ, TERRAIN_HILLS_FREQUENCY,
         TERRAIN_NOISE_HILLS, 4
     );
 
     terrainGenerateFractalGrid2D(
         batch->noise2D[2], batch->scratch,
-        originX, originZ, 0.0028f,
+        originX, originZ, TERRAIN_MOUNTAINS_FREQUENCY,
         TERRAIN_NOISE_MOUNTAINS, 4
     );
 
     terrainGenerateFractalGrid2D(
         batch->noise2D[3], batch->scratch,
-        originX, originZ, 0.035f,
+        originX, originZ, TERRAIN_DETAIL_FREQUENCY,
         TERRAIN_NOISE_DETAIL, 4
     );
 
     terrainGenerateFractalGrid2D(
         batch->noise2D[4], batch->scratch,
-        originX, originZ, 0.004f,
+        originX, originZ, TERRAIN_LAKES_FREQUENCY,
         TERRAIN_NOISE_LAKES, 4
     );
 
@@ -1017,16 +974,11 @@ static float terrainNoiseBatch3D(
 // Cave generation
 // --------------------------------------------------
 
-static bool isCave(
-    int64_t worldX,
-    int64_t worldY,
-    int64_t worldZ,
-    const TerrainNoiseBatch *batch
-) {
-    float tunnelA;
-    float tunnelB;
-    float cavern;
-    float detail;
+static bool isCave(int64_t worldX, int64_t worldY, int64_t worldZ, const TerrainNoiseBatch *batch, bool _isTopSoil) {
+    float tunnelA = 0.0f;
+    float tunnelB = 0.0f;
+    float cavern = 0.0f;
+    float detail = 0.0f;
 
     if (batch) {
         tunnelA = terrainNoiseBatch3D(
@@ -1039,15 +991,17 @@ static bool isCave(
             worldX, worldY, worldZ
         );
 
-        cavern = terrainNoiseBatch3D(
-            batch, CAVE_NOISE_CAVERN,
-            worldX, worldY, worldZ
-        );
+        if (!_isTopSoil) {
+            cavern = terrainNoiseBatch3D(
+                batch, CAVE_NOISE_CAVERN,
+                worldX, worldY, worldZ
+            );
 
-        detail = terrainNoiseBatch3D(
-            batch, CAVE_NOISE_CAVERN_DETAIL,
-            worldX, worldY, worldZ
-        );
+            detail = terrainNoiseBatch3D(
+                batch, CAVE_NOISE_CAVERN_DETAIL,
+                worldX, worldY, worldZ
+            );
+        }
     }
     else {
         tunnelA = terrainNoise3D(
@@ -1062,17 +1016,19 @@ static bool isCave(
             CAVE_NOISE_TUNNEL_B, 3
         );
 
-        cavern = terrainNoise3D(
-            worldX, worldY, worldZ,
-            CAVE_CAVERN_FREQUENCY,
-            CAVE_NOISE_CAVERN, 4
-        );
+        if (!_isTopSoil) {
+            cavern = terrainNoise3D(
+                worldX, worldY, worldZ,
+                CAVE_CAVERN_FREQUENCY,
+                CAVE_NOISE_CAVERN, 4
+            );
 
-        detail = terrainNoise3D(
-            worldX, worldY, worldZ,
-            CAVE_DETAIL_FREQUENCY,
-            CAVE_NOISE_CAVERN_DETAIL, 2
-        );
+            detail = terrainNoise3D(
+                worldX, worldY, worldZ,
+                CAVE_DETAIL_FREQUENCY,
+                CAVE_NOISE_CAVERN_DETAIL, 2
+            );
+        }
     }
 
     bool tunnel =
@@ -1232,11 +1188,12 @@ static uint8_t getGeneratedTerrainBlock(
         blockType = BLOCK_STONE;
     }
 
-    if (blockType == BLOCK_STONE) {
-        int64_t depth = terrainHeight - worldY;
+    int64_t depth = terrainHeight - worldY;
+    bool isTopSoil = (blockType == BLOCK_DIRT || blockType == BLOCK_GRASS);
 
-        if (depth >= CAVE_MINIMUM_DEPTH &&
-            isCave(worldX, worldY, worldZ, noiseBatch)) {
+    if (blockType == BLOCK_STONE || isTopSoil) {
+        if (depth >= CAVE_MINIMUM_DEPTH
+            && isCave(worldX, worldY, worldZ, noiseBatch, isTopSoil)) {
             return BLOCK_AIR;
         }
     }
@@ -2038,13 +1995,7 @@ static bool terrainCornerAlreadyGenerated(TerrainCoord coord) {
         positiveMod32(coord.y),
         positiveMod32(coord.z)
     );
-
-    /*
-     * Keep even empty generated corners resident. Their block
-     * storage distinguishes a completed all-air chunk from a
-     * chunk that has not been generated yet.
-     */
-    return corner && corner->blocks != NULL;
+    return corner;
 }
 
 static void terrainInsertCandidate(
