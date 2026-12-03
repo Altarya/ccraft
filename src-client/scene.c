@@ -63,7 +63,7 @@ static int thrownCubeCount = 0;
 
 #define BLOCK_INTERACTION_RANGE 8.0f
 
-static BlockType selectedBlockType = BLOCK_GRASS;
+int selectedBlockType = BLOCK_GRASS;
 
 static int64_t floorDivInt64(int64_t value, int64_t divisor) {
     int64_t quotient = value / divisor;
