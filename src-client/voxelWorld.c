@@ -2,6 +2,7 @@
 #include "district.h"
 
 VoxelWorld theWorld;
+uint64_t worldSeed = 0;
 
 bool voxelWorldInit(VoxelWorld *world) {
     if (!world)

@@ -57,6 +57,7 @@ typedef struct {
 } VoxelWorld;
 
 extern VoxelWorld theWorld;
+extern uint64_t worldSeed;
 
 bool voxelWorldInit(VoxelWorld *world);
 District *voxelWorldFindDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z);
