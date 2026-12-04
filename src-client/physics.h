@@ -11,6 +11,8 @@ typedef struct {
     float density;
 } PhysicsBox;
 
+extern b3WorldId physicsWorld;
+
 bool physicsInit();
 void physicsUpdate(float deltaTime);
 void physicsDestroy();

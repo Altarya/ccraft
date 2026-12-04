@@ -6,7 +6,7 @@
 #include "district.h"
 #include "corner.h"
 #include "assembly.h"
-#include "physics.h"
+#include "player.h"
 #include "window.h"
 #include "selection.h"
 
@@ -14,6 +14,8 @@
 
 gameStateList gameState = 0;
 gameScene gameSceneList[3] = {0};
+PlayerMovement player;
+bool terrainGenEnabled;
 
 static VoxelSelection voxelSelection;
 static VoxelRayHit hit = {0};
@@ -3630,6 +3632,16 @@ static void gameLoad(void) {
     SDL_CaptureMouse(true);
 
     camera.controlEnabled = true;
+    camera.isAttached = true;
+
+    b3QueryFilter playerQueryFilter = b3DefaultQueryFilter();
+
+    playerMovementInit(
+        &player,
+        physicsWorld,
+        playerQueryFilter,
+        (b3Vec3){ 0.0f, 10.0f, 0.0f }
+    );
 }
 
 static void gameUnload(void) {
@@ -3720,6 +3732,8 @@ static void setupLoad(void) {
      * work until the playable bubble is fully meshed and collidable.
      */
     ensureTerrainAroundCamera();
+
+    terrainGenEnabled = false;
 }
 
 static void setupUnload(void) {
@@ -3761,7 +3775,7 @@ static void gameRender(void) {
         );
     }
 
-    ensureTerrainAroundCamera();
+    if (terrainGenEnabled) ensureTerrainAroundCamera();
 
     if (physicsTestSceneInitialized) {
         vec3 rotation = { 0.0f, 0.0f, 0.0f };
@@ -3886,34 +3900,86 @@ static void inputLoadingScreen(void *_event) {
     SDL_Event *event = (SDL_Event*)_event;
 }
 
+typedef struct PlayerInput {
+    float forward;
+    float right;
+
+    bool jumpHeld;
+    bool jumpPressed;
+
+    bool crouching;
+    bool walking;
+    bool sprinting;
+} PlayerInput;
+
+static PlayerInput playerInput;
+
+static b3Vec3 glmToB3(vec3 v) {
+    return (b3Vec3) {
+        .x = v[0],
+        .y = v[1],
+        .z = v[2]
+    };
+}
+
 static void inputGame(void *_event) {
     if (!_event) return;
     SDL_Event *event = (SDL_Event*)_event;
 
-    vec3 camPos = { 0 };
+    playerInput.jumpPressed = false;
 
     const bool *keys = SDL_GetKeyboardState(NULL);
+    if (keys[SDL_SCANCODE_F1]) camera.isAttached = !camera.isAttached; //Noclip
+    if (keys[SDL_SCANCODE_F2]) terrainGenEnabled = !terrainGenEnabled; //Toggle terrain gen
 
-    if (keys[SDL_SCANCODE_W])
-        glm_vec3_add(camPos, camera.direction, camPos);
+    if (!camera.isAttached) {
+        vec3 camPos = { 0 };
 
-    if (keys[SDL_SCANCODE_S])
-        glm_vec3_sub(camPos, camera.direction, camPos);
+        if (keys[SDL_SCANCODE_W])
+            glm_vec3_add(camPos, camera.direction, camPos);
 
-    if (keys[SDL_SCANCODE_A])
-        glm_vec3_sub(camPos, camera.right, camPos);
+        if (keys[SDL_SCANCODE_S])
+            glm_vec3_sub(camPos, camera.direction, camPos);
 
-    if (keys[SDL_SCANCODE_D])
-        glm_vec3_add(camPos, camera.right, camPos);
+        if (keys[SDL_SCANCODE_A])
+            glm_vec3_sub(camPos, camera.right, camPos);
 
-    if (keys[SDL_SCANCODE_SPACE])
-        camPos[1] += 1.0f;
+        if (keys[SDL_SCANCODE_D])
+            glm_vec3_add(camPos, camera.right, camPos);
 
-    if (
-        keys[SDL_SCANCODE_LCTRL] ||
-        keys[SDL_SCANCODE_RCTRL]
-    ) {
-        camPos[1] -= 1.0f;
+        if (keys[SDL_SCANCODE_SPACE])
+            camPos[1] += 1.0f;
+
+        if (
+            keys[SDL_SCANCODE_LCTRL] ||
+            keys[SDL_SCANCODE_RCTRL]
+        ) {
+            camPos[1] -= 1.0f;
+        }
+        if (glm_vec3_norm(camPos) > 0.0f)
+            glm_vec3_normalize(camPos);
+
+        tickCamera(camPos, 0.0f);
+    } else {
+        playerInput.forward =
+            (float)keys[SDL_SCANCODE_W] -
+            (float)keys[SDL_SCANCODE_S];
+
+        playerInput.right =
+            (float)keys[SDL_SCANCODE_D] -
+            (float)keys[SDL_SCANCODE_A];
+
+        playerInput.jumpHeld =
+            keys[SDL_SCANCODE_SPACE];
+
+        playerInput.crouching =
+            keys[SDL_SCANCODE_LCTRL];
+
+        playerInput.walking =
+            keys[SDL_SCANCODE_LALT];
+
+        playerInput.sprinting =
+            keys[SDL_SCANCODE_LSHIFT];
     }
 
     switch (event->type) {
@@ -3924,7 +3990,6 @@ static void inputGame(void *_event) {
         case SDL_EVENT_KEY_DOWN:
             if (event->key.key == SDLK_ESCAPE)
                 gameIsRunning = false;
-            break;
 
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             const bool *mouseKeys = SDL_GetKeyboardState(NULL);
@@ -4006,11 +4071,6 @@ static void inputGame(void *_event) {
             break;
         }
     }
-
-    if (glm_vec3_norm(camPos) > 0.0f)
-        glm_vec3_normalize(camPos);
-
-    tickCamera(camPos, 0.0f);
 }
 
 // --------------------------------------------------
@@ -4039,7 +4099,40 @@ static void tickLoad(void) {
 }
 
 static void gameTick(void) {
-    
+    playerMovementUpdate(
+        &player,
+        (float)frameDelta/1000000000.0f,
+
+        playerInput.forward,
+        playerInput.right,
+
+        glmToB3(camera.direction),
+        glmToB3(camera.right),
+
+        playerInput.jumpHeld,
+        playerInput.jumpPressed,
+
+        playerInput.crouching,
+        playerInput.walking,
+        playerInput.sprinting
+    );
+
+    // Consume the one-frame jump press.
+    playerInput.jumpPressed = false;
+
+    // Camera follows the player.
+    if(camera.isAttached) {
+        glm_vec3_copy(
+            (vec3) {
+                player.position.x,
+                player.position.y + (playerInput.crouching ? 0.1f : 0.7f),
+                player.position.z
+            },
+            camera.position
+        );
+    } else {
+        player.position = glmToB3(camera.position);
+    }
 }
 
 // --------------------------------------------------

@@ -8,7 +8,7 @@
 
 #define PHYSICS_PLANE_THICKNESS 0.2f
 
-static b3WorldId physicsWorld = {0};
+b3WorldId physicsWorld = {0};
 static bool physicsInitialized = false;
 static float physicsAccumulator = 0.0f;
 
