@@ -22,7 +22,7 @@ void setupPerspectiveView(mat4 _view, mat4 _projection, int _width, int _height)
 }
 
 struct Camera createCamera(float fov, uint64_t frameDelta, float sensitivity) {
-    struct Camera self;
+    struct Camera self = {0};
     glm_mat4_identity(self.hud);
     int width, height;
     SDL_GetWindowSizeInPixels(gameWindow, &width, &height);
@@ -44,51 +44,158 @@ struct Camera createCamera(float fov, uint64_t frameDelta, float sensitivity) {
     self.controlEnabled = false;
     vec3 zero = {0, 0, 0};
     glm_vec3_copy(zero, self.position);
+    self.roll = 0.0f;
+    self.rollSpeed = 6.096f;
+    self.rollAngle = glm_rad(2.0f);
+    self.eyeHeight = 0.7f;
+    self.eyeHeightResponse = 12.0f;
 
     updateCamera(&self, frameDelta, width, height);
     return self;
 }
 
 void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _height) {
-    self->pitch = mathshortClampFloat(self->pitch, -PI_2+0.0001, PI_2-0.0001);
-    self->yaw = (self->yaw < 0 ? TAU : 0.0f) + fmodf(self->yaw, TAU);
+    float dt = (float)frameDelta / 1000000000.0f;
 
+    // Apply mouse input first.
+    if (self->controlEnabled) {
+        float mouseMov =
+            (float)frameDelta /
+            (self->sensitivity * 100000.0f);
+
+        self->pitch -= mouse.delta[1] / mouseMov;
+        self->yaw -= mouse.delta[0] / mouseMov;
+    }
+
+    self->pitch = mathshortClampFloat(
+        self->pitch,
+        -PI_2 + 0.0001f,
+        PI_2 - 0.0001f
+    );
+
+    self->yaw = fmodf(self->yaw, TAU);
+
+    if (self->yaw < 0.0f)
+        self->yaw += TAU;
+
+    // Calculate viewing direction.
     vec3 dir = {
         cosf(self->pitch) * sinf(self->yaw),
         sinf(self->pitch),
         cosf(self->pitch) * cosf(self->yaw)
     };
-    glm_vec3_copy(dir, self->direction);
-    glm_vec3_normalize(self->direction);
 
-    glm_vec3_cross(self->direction, directionvec[UP], self->right);
+    glm_vec3_normalize_to(dir, self->direction);
+
+    glm_vec3_cross(
+        directionvec[UP],
+        self->direction,
+        self->right
+    );
+
     glm_vec3_normalize(self->right);
 
-    glm_vec3_normalize(self->right);
-    glm_vec3_cross(self->right, self->direction, self->up);
+    glm_vec3_cross(
+        self->direction,
+        self->right,
+        self->up
+    );
+
     glm_vec3_normalize(self->up);
-    glm_mat4_identity(self->view);
-    glm_mat4_identity(self->proj);
 
-    if (self->controlEnabled) {
-        float mouseMov =  (((float) frameDelta) / (self->sensitivity * 100000.0f) );
-        self->pitch -= mouse.delta[1] / mouseMov;
-        self->yaw -= mouse.delta[0] / mouseMov;
+    // PBMovement-style velocity-based camera roll.
+    float sideSpeed = glm_vec3_dot(
+        self->movement,
+        self->right
+    );
+
+    float targetRoll = 0.0f;
+
+    if (self->rollSpeed > 0.0f && self->rollAngle > 0.0f) {
+        float amount = glm_clamp(
+            sideSpeed / self->rollSpeed,
+            -1.0f,
+            1.0f
+        );
+
+        targetRoll = amount * self->rollAngle;
     }
 
-    vec3 add;
-    glm_vec3_add(self->position, self->direction, add);
-    glm_lookat(self->position, add, self->up, self->view);
-    self->aspect = ((float)_width / (float)_height);
-    glm_perspective(glm_rad(self->fov), self->aspect, self->zNear, self->zFar, self->proj);
-    glm_ortho(0.0f, (float)_width, (float)_height, 0.0f, 10000.0f, -0.01f, self->hudproj);
+    // Smooth camera roll.
+    float rollAlpha = 1.0f - expf(-10.0f * dt);
 
+    self->roll +=
+        (targetRoll - self->roll) * rollAlpha;
+
+    // Rotate camera up around viewing direction.
+    float c = cosf(self->roll);
+    float s = sinf(self->roll);
+
+    vec3 rolledUp;
+    vec3 cross;
+
+    glm_vec3_cross(
+        self->direction,
+        self->up,
+        cross
+    );
+
+    glm_vec3_scale(self->up, c, rolledUp);
+
+    glm_vec3_muladds(
+        cross,
+        s,
+        rolledUp
+    );
+
+    glm_vec3_normalize(rolledUp);
+
+    // Construct view matrix.
+    vec3 center;
+
+    glm_vec3_add(
+        self->position,
+        self->direction,
+        center
+    );
+
+    glm_lookat(
+        self->position,
+        center,
+        rolledUp,
+        self->view
+    );
+
+    // Projection.
+    self->aspect = (float)_width / (float)_height;
+
+    glm_perspective(
+        glm_rad(self->fov),
+        self->aspect,
+        self->zNear,
+        self->zFar,
+        self->proj
+    );
+
+    glm_ortho(
+        0.0f,
+        (float)_width,
+        (float)_height,
+        0.0f,
+        10000.0f,
+        -0.01f,
+        self->hudproj
+    );
+
+    // Frustum.
     mat4 viewProj;
     glm_mat4_mul(self->proj, self->view, viewProj);
 
     glm_frustum_planes(viewProj, self->frustum);
+
     vec4 box[8];
     mat4 des;
+
     glm_mat4_inv_fast(viewProj, des);
     glm_frustum_corners(des, box);
     glm_frustum_box(box, viewProj, self->frustumBox);

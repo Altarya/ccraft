@@ -4187,7 +4187,7 @@ static void gameTick(void) {
         (float)frameDelta/1000000000.0f,
 
         playerInput.forward,
-        playerInput.right,
+        -playerInput.right,
 
         glmToB3(camera.direction),
         glmToB3(camera.right),
@@ -4204,17 +4204,38 @@ static void gameTick(void) {
     playerInput.jumpPressed = false;
 
     // Camera follows the player.
-    if(camera.isAttached) {
+    if (camera.isAttached) {
+        float dt = (float)frameDelta / 1000000000.0f;
+
+        // Standing/crouching eye height.
+        float targetEyeHeight = player.crouching
+            ? 0.1f
+            : 0.7f;
+
+        float eyeAlpha =
+            1.0f - expf(-camera.eyeHeightResponse * dt);
+
+        camera.eyeHeight +=
+            (targetEyeHeight - camera.eyeHeight) * eyeAlpha;
+
+        // Follow the player's physics position.
+        camera.position[0] = player.position.x;
+        camera.position[1] = player.position.y + camera.eyeHeight;
+        camera.position[2] = player.position.z;
+
+        // Supply velocity to the camera effect.
         glm_vec3_copy(
             (vec3) {
-                player.position.x,
-                player.position.y + (player.crouching ? 0.1f : 0.7f),
-                player.position.z
+                player.velocity.x,
+                player.velocity.y,
+                player.velocity.z
             },
-            camera.position
+            camera.movement
         );
     } else {
         player.position = glmToB3(camera.position);
+
+        glm_vec3_zero(camera.movement);
     }
 }
 

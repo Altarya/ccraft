@@ -19,6 +19,13 @@ struct Camera {
     bool enableHUD, isAttached, controlEnabled;
     vec4 frustum[6];
     vec3 frustumBox[2];
+
+    float roll;
+    float rollSpeed;
+    float rollAngle;
+
+    float eyeHeight;
+    float eyeHeightResponse;
 };
 extern struct Camera camera;
 
