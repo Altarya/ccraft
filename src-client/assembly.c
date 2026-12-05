@@ -1,18 +1,16 @@
 
 #include "assembly.h"
+#include "voxel_geometry.h"
 
 #include <math.h>
+#include <float.h>
+#include <limits.h>
 #include <stdlib.h>
+#include <string.h>
 
 // --------------------------------------------------
 // Internal structures
 // --------------------------------------------------
-
-typedef struct {
-    AssemblyBlockKey key;
-    BlockType type;
-    bool consumed;
-} AssemblyCollisionVoxel;
 
 typedef struct {
     int64_t x, y, z;
@@ -24,8 +22,12 @@ typedef struct {
     bool cancelsGravity;
 } BlockPhysicsProperties;
 
-// Gameplay density values. These are relative values, not real-world
-// measurements. Box3D uses them to calculate mass and inertia.
+typedef struct {
+    PhysicsConvexHull hull;
+    b3Vec3 *vertices;
+} AssemblyHullStorage;
+
+// Gameplay density values. These are relative values.
 static const BlockPhysicsProperties blockPhysicsProperties[BLOCK_TYPE_COUNT] = {
     [BLOCK_AIR] = {
         .density = 0.0f,
@@ -68,39 +70,8 @@ static const BlockPhysicsProperties blockPhysicsProperties[BLOCK_TYPE_COUNT] = {
 // Coordinate helpers
 // --------------------------------------------------
 
-static bool addSmallOffset(
-    int64_t value,
-    int offset,
-    int64_t *result
-) {
-    if (offset > 0 && value > INT64_MAX - offset)
-        return false;
-
-    if (offset < 0 && value < INT64_MIN - offset)
-        return false;
-
-    *result = value + offset;
-    return true;
-}
-
-static bool addVoxelOffset(
-    int64_t base,
-    size_t offset,
-    int64_t *result
-) {
-    if (offset > (size_t)INT64_MAX)
-        return false;
-
-    int64_t signedOffset = (int64_t)offset;
-
-    if (base > INT64_MAX - signedOffset)
-        return false;
-
-    *result = base + signedOffset;
-    return true;
-}
-
-static int64_t floorDivCorner(int64_t value) {
+static int64_t floorDivCorner(int64_t value)
+{
     int64_t quotient = value / CORNER_SIZE;
     int64_t remainder = value % CORNER_SIZE;
 
@@ -110,355 +81,14 @@ static int64_t floorDivCorner(int64_t value) {
     return quotient;
 }
 
-// --------------------------------------------------
-// Collision voxel sorting and lookup
-// --------------------------------------------------
-
-static int compareCollisionVoxels(
-    const void *a,
-    const void *b
+static bool sameAssemblyRegion(
+    const AssemblyRegionKey *a,
+    const AssemblyRegionKey *b
 ) {
-    const AssemblyCollisionVoxel *va = a;
-    const AssemblyCollisionVoxel *vb = b;
-
-    if (va->key.x != vb->key.x)
-        return (va->key.x > vb->key.x) -
-               (va->key.x < vb->key.x);
-
-    if (va->key.y != vb->key.y)
-        return (va->key.y > vb->key.y) -
-               (va->key.y < vb->key.y);
-
-    return (va->key.z > vb->key.z) -
-           (va->key.z < vb->key.z);
+    return a->x == b->x &&
+           a->y == b->y &&
+           a->z == b->z;
 }
-
-static size_t findCollisionVoxel(
-    const AssemblyCollisionVoxel *voxels,
-    size_t count,
-    int64_t x,
-    int64_t y,
-    int64_t z
-) {
-    size_t low = 0;
-    size_t high = count;
-
-    while (low < high) {
-        size_t mid = low + (high - low) / 2;
-        const AssemblyBlockKey *key = &voxels[mid].key;
-
-        int comparison = 0;
-
-        if (key->x != x)
-            comparison = (key->x > x) - (key->x < x);
-        else if (key->y != y)
-            comparison = (key->y > y) - (key->y < y);
-        else
-            comparison = (key->z > z) - (key->z < z);
-
-        if (comparison < 0)
-            low = mid + 1;
-        else
-            high = mid;
-    }
-
-    if (low >= count)
-        return count;
-
-    const AssemblyBlockKey *key = &voxels[low].key;
-
-    if (key->x != x || key->y != y || key->z != z)
-        return count;
-
-    return low;
-}
-
-static bool collisionVoxelAvailable(
-    AssemblyCollisionVoxel *voxels,
-    size_t count,
-    int64_t x,
-    int64_t y,
-    int64_t z,
-    BlockType type,
-    size_t *indexOut
-) {
-    size_t index = findCollisionVoxel(voxels, count, x, y, z);
-
-    if (index == count)
-        return false;
-
-    AssemblyCollisionVoxel *voxel = &voxels[index];
-
-    if (voxel->consumed || voxel->type != type)
-        return false;
-
-    if (indexOut)
-        *indexOut = index;
-
-    return true;
-}
-
-// --------------------------------------------------
-// Collision box generation
-// --------------------------------------------------
-
-static bool buildCollisionBoxes(const VoxelAssembly *assembly, PhysicsBox **boxesOut, size_t *boxCountOut, bool *hasCloudOut) {
-    if (!assembly || !boxesOut || !boxCountOut || !hasCloudOut)
-        return false;
-
-    *boxesOut = NULL;
-    *boxCountOut = 0;
-    *hasCloudOut = false;
-
-    size_t voxelCount = 0;
-
-    // Count collidable blocks and determine gravity behavior.
-    for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
-        BlockType type = (BlockType)it.ref->second;
-
-        if (type <= BLOCK_AIR || type >= BLOCK_TYPE_COUNT)
-            continue;
-
-        const BlockPhysicsProperties *properties =
-            &blockPhysicsProperties[type];
-
-        if (properties->cancelsGravity)
-            *hasCloudOut = true;
-
-        if (properties->collidable)
-            voxelCount++;
-    }
-
-    if (voxelCount == 0)
-        return true;
-
-    if (voxelCount > SIZE_MAX / sizeof(AssemblyCollisionVoxel) ||
-        voxelCount > SIZE_MAX / sizeof(PhysicsBox)) {
-        return false;
-    }
-
-    AssemblyCollisionVoxel *voxels =
-        SDL_malloc(voxelCount * sizeof(*voxels));
-
-    PhysicsBox *boxes =
-        SDL_malloc(voxelCount * sizeof(*boxes));
-
-    if (!voxels || !boxes) {
-        SDL_free(voxels);
-        SDL_free(boxes);
-        return false;
-    }
-
-    // Copy collidable blocks into a sortable array.
-    size_t index = 0;
-
-    for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
-        BlockType type = (BlockType)it.ref->second;
-
-        if (type <= BLOCK_AIR || type >= BLOCK_TYPE_COUNT)
-            continue;
-
-        if (!blockPhysicsProperties[type].collidable)
-            continue;
-
-        voxels[index++] = (AssemblyCollisionVoxel) {
-            .key = it.ref->first,
-            .type = type,
-            .consumed = false
-        };
-    }
-
-    // The map cannot change during this function, so the count
-    // should match. Treat a mismatch as an invalid input state.
-    if (index != voxelCount)
-        goto fail;
-
-    qsort(
-        voxels,
-        voxelCount,
-        sizeof(*voxels),
-        compareCollisionVoxels
-    );
-
-    size_t boxCount = 0;
-
-    // Greedily merge adjacent blocks into same-material cuboids.
-    for (size_t i = 0; i < voxelCount; i++) {
-        AssemblyCollisionVoxel *voxel = &voxels[i];
-
-        if (voxel->consumed)
-            continue;
-
-        const int64_t x = voxel->key.x;
-        const int64_t y = voxel->key.y;
-        const int64_t z = voxel->key.z;
-
-        const BlockType type = voxel->type;
-        const float density = blockPhysicsProperties[type].density;
-
-        if (!(density > 0.0f) || !isfinite(density))
-            goto fail;
-
-        size_t width = 1;
-        size_t height = 1;
-        size_t depth = 1;
-
-        int64_t checkX;
-        int64_t checkY;
-        int64_t checkZ;
-
-        // Extend along X.
-        while (
-            addVoxelOffset(x, width, &checkX) &&
-            collisionVoxelAvailable(
-                voxels, voxelCount,
-                checkX, y, z,
-                type, NULL
-            )
-        ) {
-            width++;
-        }
-
-        // Extend along Y, requiring a complete X row.
-        while (addVoxelOffset(y, height, &checkY)) {
-            bool complete = true;
-
-            for (size_t dx = 0; dx < width; dx++) {
-                if (!addVoxelOffset(x, dx, &checkX) ||
-                    !collisionVoxelAvailable(
-                        voxels, voxelCount,
-                        checkX, checkY, z,
-                        type, NULL
-                    )) {
-                    complete = false;
-                    break;
-                }
-            }
-
-            if (!complete)
-                break;
-
-            height++;
-        }
-
-        // Extend along Z, requiring a complete XY layer.
-        while (addVoxelOffset(z, depth, &checkZ)) {
-            bool complete = true;
-
-            for (size_t dy = 0; dy < height && complete; dy++) {
-                if (!addVoxelOffset(y, dy, &checkY)) {
-                    complete = false;
-                    break;
-                }
-
-                for (size_t dx = 0; dx < width; dx++) {
-                    if (!addVoxelOffset(x, dx, &checkX) ||
-                        !collisionVoxelAvailable(
-                            voxels, voxelCount,
-                            checkX, checkY, checkZ,
-                            type, NULL
-                        )) {
-                        complete = false;
-                        break;
-                    }
-                }
-            }
-
-            if (!complete)
-                break;
-
-            depth++;
-        }
-
-        // Calculate cuboid dimensions in double precision first.
-        const double centerX = (double)x + (double)width * 0.5;
-        const double centerY = (double)y + (double)height* 0.5;
-        const double centerZ = (double)z + (double)depth * 0.5;
-
-        const double halfX = (double)width * 0.5;
-        const double halfY = (double)height * 0.5;
-        const double halfZ = (double)depth * 0.5;
-
-        // Box3D uses floats. Reject coordinates that cannot be
-        // represented as finite floats.
-        if (!isfinite(centerX) || !isfinite(centerY) ||
-            !isfinite(centerZ) ||
-            !isfinite(halfX) || !isfinite(halfY) ||
-            !isfinite(halfZ) ||
-            fabs(centerX) > FLT_MAX ||
-            fabs(centerY) > FLT_MAX ||
-            fabs(centerZ) > FLT_MAX ||
-            halfX > FLT_MAX ||
-            halfY > FLT_MAX ||
-            halfZ > FLT_MAX) {
-            goto fail;
-        }
-
-        // Mark every voxel in this cuboid as consumed.
-        for (size_t dz = 0; dz < depth; dz++) {
-            if (!addVoxelOffset(z, dz, &checkZ))
-                goto fail;
-
-            for (size_t dy = 0; dy < height; dy++) {
-                if (!addVoxelOffset(y, dy, &checkY))
-                    goto fail;
-
-                for (size_t dx = 0; dx < width; dx++) {
-                    if (!addVoxelOffset(x, dx, &checkX))
-                        goto fail;
-
-                    size_t consumedIndex = findCollisionVoxel(
-                        voxels,
-                        voxelCount,
-                        checkX,
-                        checkY,
-                        checkZ
-                    );
-
-                    if (consumedIndex == voxelCount ||
-                        voxels[consumedIndex].consumed ||
-                        voxels[consumedIndex].type != type) {
-                        goto fail;
-                    }
-
-                    voxels[consumedIndex].consumed = true;
-                }
-            }
-        }
-
-        // Store the resulting local-space physics box.
-        boxes[boxCount++] = (PhysicsBox) {
-            .center = {
-                (float)centerX,
-                (float)centerY,
-                (float)centerZ
-            },
-            .halfExtents = {
-                (float)halfX,
-                (float)halfY,
-                (float)halfZ
-            },
-            .density = density
-        };
-    }
-
-    SDL_free(voxels);
-
-    *boxesOut = boxes;
-    *boxCountOut = boxCount;
-
-    return true;
-
-    fail:
-        SDL_free(voxels);
-        SDL_free(boxes);
-        *hasCloudOut = false;
-        return false;
-}
-
-// --------------------------------------------------
-// Assembly mesh region helpers
-// --------------------------------------------------
 
 static int compareAssemblyRegions(
     const void *a,
@@ -476,14 +106,207 @@ static int compareAssemblyRegions(
     return (ra->z > rb->z) - (ra->z < rb->z);
 }
 
-static bool sameAssemblyRegion(
-    const AssemblyRegionKey *a,
-    const AssemblyRegionKey *b
-) {
-    return a->x == b->x &&
-           a->y == b->y &&
-           a->z == b->z;
+// --------------------------------------------------
+// Block validation
+// --------------------------------------------------
+
+static bool validBlock(Block block)
+{
+    if (block.type <= BLOCK_AIR ||
+        block.type >= BLOCK_TYPE_COUNT)
+        return false;
+
+    if (block.shape >= BLOCK_SHAPE_COUNT ||
+        block.rotation >= BLOCK_ROT_COUNT)
+        return false;
+
+    if (block.width > BLOCK_MAX_DIMENSION ||
+        block.height > BLOCK_MAX_DIMENSION ||
+        block.depth > BLOCK_MAX_DIMENSION ||
+        block.rise > BLOCK_MAX_DIMENSION)
+        return false;
+
+    return true;
 }
+
+// --------------------------------------------------
+// Collision generation
+// --------------------------------------------------
+
+static void destroyHullStorage(
+    AssemblyHullStorage *storage,
+    size_t count
+) {
+    if (!storage)
+        return;
+
+    for (size_t i = 0; i < count; ++i)
+        SDL_free(storage[i].vertices);
+
+    SDL_free(storage);
+}
+
+/*
+ * Build one convex hull per collidable block.
+ *
+ * The geometry builder produces block-local vertices. We translate
+ * them into assembly-local coordinates before passing them to Box3D.
+ *
+ * Crossed planes and water do not produce collision.
+ */
+static bool buildCollisionHulls(
+    const VoxelAssembly *assembly,
+    AssemblyHullStorage **storageOut,
+    size_t *hullCountOut,
+    bool *hasCloudOut
+) {
+    if (!assembly ||
+        !storageOut ||
+        !hullCountOut ||
+        !hasCloudOut)
+        return false;
+
+    *storageOut = NULL;
+    *hullCountOut = 0;
+    *hasCloudOut = false;
+
+    size_t blockCount = 0;
+
+    for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
+        Block block = it.ref->second;
+
+        if (!validBlock(block))
+            return false;
+
+        const BlockPhysicsProperties *properties =
+            &blockPhysicsProperties[block.type];
+
+        if (properties->cancelsGravity)
+            *hasCloudOut = true;
+
+        if (properties->collidable &&
+            voxelBlockHasCollision(block))
+            ++blockCount;
+    }
+
+    if (blockCount == 0)
+        return true;
+
+    if (blockCount > SIZE_MAX / sizeof(AssemblyHullStorage))
+        return false;
+
+    AssemblyHullStorage *storage = SDL_calloc(
+        blockCount,
+        sizeof(*storage)
+    );
+
+    if (!storage)
+        return false;
+
+    size_t hullCount = 0;
+
+    for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
+        Block block = it.ref->second;
+
+        const BlockPhysicsProperties *properties =
+            &blockPhysicsProperties[block.type];
+
+        if (!properties->collidable ||
+            !voxelBlockHasCollision(block))
+            continue;
+
+        if (!(properties->density > 0.0f) ||
+            !isfinite(properties->density))
+            goto fail;
+
+        VoxelGeometry geometry = {0};
+
+        if (!voxelBuildBlockGeometry(block, &geometry))
+            goto fail;
+
+        /*
+         * Empty geometry has no physical volume.
+         * This can occur with zero-height or zero-rise shapes.
+         */
+        if (geometry.vertexCount == 0) {
+            voxelGeometryDestroy(&geometry);
+            continue;
+        }
+
+        if (geometry.vertexCount < 4 ||
+            geometry.vertexCount > INT_MAX) {
+            voxelGeometryDestroy(&geometry);
+            goto fail;
+        }
+
+        if (geometry.vertexCount >
+            SIZE_MAX / sizeof(b3Vec3)) {
+            voxelGeometryDestroy(&geometry);
+            goto fail;
+        }
+
+        b3Vec3 *vertices = SDL_malloc(
+            (size_t)geometry.vertexCount * sizeof(b3Vec3)
+        );
+
+        if (!vertices) {
+            voxelGeometryDestroy(&geometry);
+            goto fail;
+        }
+
+        for (uint32_t i = 0; i < geometry.vertexCount; ++i) {
+            const Vertex3D *source = &geometry.vertices[i];
+
+            double x = (double)source->x + (double)it.ref->first.x;
+            double y = (double)source->y + (double)it.ref->first.y;
+            double z = (double)source->z + (double)it.ref->first.z;
+
+            if (!isfinite(x) ||
+                !isfinite(y) ||
+                !isfinite(z) ||
+                fabs(x) > FLT_MAX ||
+                fabs(y) > FLT_MAX ||
+                fabs(z) > FLT_MAX) {
+                SDL_free(vertices);
+                voxelGeometryDestroy(&geometry);
+                goto fail;
+            }
+
+            vertices[i] = (b3Vec3) {
+                (float)x,
+                (float)y,
+                (float)z
+            };
+        }
+
+        storage[hullCount].vertices = vertices;
+
+        storage[hullCount].hull = (PhysicsConvexHull) {
+            .vertices = vertices,
+            .vertexCount = (int)geometry.vertexCount,
+            .density = properties->density
+        };
+
+        ++hullCount;
+
+        voxelGeometryDestroy(&geometry);
+    }
+
+    *storageOut = storage;
+    *hullCountOut = hullCount;
+
+    return true;
+
+fail:
+    destroyHullStorage(storage, blockCount);
+    *hasCloudOut = false;
+
+    return false;
+}
+
+// --------------------------------------------------
+// Assembly mesh regions
+// --------------------------------------------------
 
 static bool buildAssemblyRegionMesh(
     const AssemblyBlockMap *blockMap,
@@ -493,44 +316,47 @@ static bool buildAssemblyRegionMesh(
     if (!blockMap || !region || !out)
         return false;
 
-    uint8_t blocks[CORNER_PADDED_VOLUME] = {0};
-
-    const int64_t baseX = region->x * CORNER_SIZE;
-    const int64_t baseY = region->y * CORNER_SIZE;
-    const int64_t baseZ = region->z * CORNER_SIZE;
+    memset(out, 0, sizeof(*out));
 
     /*
-     * Populate this region directly from the block map.
+     * This mesher currently generates independent block faces and
+     * does not perform neighbor-face culling. Consequently, padding
+     * is not needed here. We populate only the region interior.
      *
-     * The padded range is -1 through CORNER_SIZE inclusive,
-     * allowing the mesher to inspect neighboring blocks.
+     * Using floorDivCorner() instead of subtracting arbitrary
+     * int64_t coordinates also avoids signed subtraction overflow.
      */
+    Block blocks[CORNER_PADDED_VOLUME] = {0};
+
     for (c_each(it, AssemblyBlockMap, *blockMap)) {
         const AssemblyBlockKey *key = &it.ref->first;
 
-        const int64_t x = key->x - baseX;
-        const int64_t y = key->y - baseY;
-        const int64_t z = key->z - baseZ;
-
-        if (x < -1 || x > CORNER_SIZE ||
-            y < -1 || y > CORNER_SIZE ||
-            z < -1 || z > CORNER_SIZE) {
+        if (floorDivCorner(key->x) != region->x ||
+            floorDivCorner(key->y) != region->y ||
+            floorDivCorner(key->z) != region->z)
             continue;
-        }
 
-        const uint8_t type = it.ref->second;
+        int64_t baseX = region->x * CORNER_SIZE;
+        int64_t baseY = region->y * CORNER_SIZE;
+        int64_t baseZ = region->z * CORNER_SIZE;
 
-        if (type >= BLOCK_TYPE_COUNT)
+        /*
+         * Since the key belongs to this region, each difference
+         * is guaranteed to be in [0, CORNER_SIZE - 1].
+         */
+        int x = (int)(key->x - baseX);
+        int y = (int)(key->y - baseY);
+        int z = (int)(key->z - baseZ);
+
+        Block block = it.ref->second;
+
+        if (!validBlock(block))
             return false;
 
-        blocks[CORNER_BLOCK_INDEX(
-            (int)(x + CORNER_PAD),
-            (int)(y + CORNER_PAD),
-            (int)(z + CORNER_PAD)
-        )] = type;
+        blocks[CORNER_BLOCK_INDEX(x, y, z)] = block;
     }
 
-    return voxelBuildMeshFromBlocks(blocks, out, true);
+    return voxelBuildMeshFromBlocks(blocks, out);
 }
 
 static bool appendAssemblyRegionMesh(
@@ -538,16 +364,21 @@ static bool appendAssemblyRegionMesh(
     const Mesh *source,
     const AssemblyRegionKey *region
 ) {
+    if (!destination || !source || !region)
+        return false;
+
     if (source->vertexCount == 0)
         return true;
 
-    if (source->vertexCount > UINT32_MAX - destination->vertexCount ||
-        source->indexCount > UINT32_MAX - destination->indexCount) {
+    if (!source->vertices ||
+        (source->indexCount > 0 && !source->indices))
         return false;
-    }
 
-    // Validate indices before changing the destination buffers.
-    for (uint32_t i = 0; i < source->indexCount; i++) {
+    if (source->vertexCount > UINT32_MAX - destination->vertexCount ||
+        source->indexCount > UINT32_MAX - destination->indexCount)
+        return false;
+
+    for (uint32_t i = 0; i < source->indexCount; ++i) {
         if (source->indices[i] >= source->vertexCount)
             return false;
     }
@@ -562,49 +393,86 @@ static bool appendAssemblyRegionMesh(
         (size_t)oldIndexCount + source->indexCount;
 
     if (newVertexCount > SIZE_MAX / sizeof(Vertex3D) ||
-        newIndexCount > SIZE_MAX / sizeof(uint32_t)) {
+        newIndexCount > SIZE_MAX / sizeof(uint32_t))
         return false;
-    }
 
-    Vertex3D *vertices = SDL_realloc(
-        destination->vertices,
+    /*
+     * Calculate region offsets in double precision before converting
+     * to float. This avoids overflowing the int64_t multiplication.
+     */
+    double dx = (double)region->x * CORNER_SIZE;
+    double dy = (double)region->y * CORNER_SIZE;
+    double dz = (double)region->z * CORNER_SIZE;
+
+    if (!isfinite(dx) || !isfinite(dy) || !isfinite(dz) ||
+        fabs(dx) > FLT_MAX ||
+        fabs(dy) > FLT_MAX ||
+        fabs(dz) > FLT_MAX)
+        return false;
+
+    float offsetX = (float)dx;
+    float offsetY = (float)dy;
+    float offsetZ = (float)dz;
+
+    /*
+     * Allocate both new arrays before replacing either old pointer.
+     * This leaves the original destination intact on allocation
+     * failure.
+     */
+    Vertex3D *vertices = SDL_malloc(
         newVertexCount * sizeof(Vertex3D)
     );
 
-    if (!vertices)
+    uint32_t *indices = NULL;
+
+    if (newIndexCount > 0) {
+        indices = SDL_malloc(
+            newIndexCount * sizeof(uint32_t)
+        );
+    }
+
+    if (!vertices || (newIndexCount > 0 && !indices)) {
+        SDL_free(vertices);
+        SDL_free(indices);
         return false;
+    }
 
-    destination->vertices = vertices;
+    if (oldVertexCount > 0) {
+        memcpy(
+            vertices,
+            destination->vertices,
+            (size_t)oldVertexCount * sizeof(Vertex3D)
+        );
+    }
 
-    uint32_t *indices = SDL_realloc(
-        destination->indices,
-        newIndexCount * sizeof(uint32_t)
-    );
+    if (oldIndexCount > 0) {
+        memcpy(
+            indices,
+            destination->indices,
+            (size_t)oldIndexCount * sizeof(uint32_t)
+        );
+    }
 
-    if (!indices)
-        return false;
-
-    destination->indices = indices;
-
-    const float offsetX = (float)(region->x * CORNER_SIZE);
-    const float offsetY = (float)(region->y * CORNER_SIZE);
-    const float offsetZ = (float)(region->z * CORNER_SIZE);
-
-    for (uint32_t i = 0; i < source->vertexCount; i++) {
+    for (uint32_t i = 0; i < source->vertexCount; ++i) {
         Vertex3D vertex = source->vertices[i];
 
         vertex.x += offsetX;
         vertex.y += offsetY;
         vertex.z += offsetZ;
 
-        destination->vertices[oldVertexCount + i] = vertex;
+        vertices[oldVertexCount + i] = vertex;
     }
 
-    for (uint32_t i = 0; i < source->indexCount; i++) {
-        destination->indices[oldIndexCount + i] =
+    for (uint32_t i = 0; i < source->indexCount; ++i) {
+        indices[oldIndexCount + i] =
             oldVertexCount + source->indices[i];
     }
 
+    SDL_free(destination->vertices);
+    SDL_free(destination->indices);
+
+    destination->vertices = vertices;
+    destination->indices = indices;
     destination->vertexCount = (uint32_t)newVertexCount;
     destination->indexCount = (uint32_t)newIndexCount;
 
@@ -615,7 +483,8 @@ static bool appendAssemblyRegionMesh(
 // Assembly lifecycle
 // --------------------------------------------------
 
-VoxelAssembly *voxelAssemblyInit(uint64_t id) {
+VoxelAssembly *voxelAssemblyInit(uint64_t id)
+{
     VoxelAssembly *assembly = SDL_calloc(
         1,
         sizeof(*assembly)
@@ -639,7 +508,8 @@ VoxelAssembly *voxelAssemblyInit(uint64_t id) {
     return assembly;
 }
 
-void voxelAssemblyDestroy(VoxelAssembly *assembly) {
+void voxelAssemblyDestroy(VoxelAssembly *assembly)
+{
     if (!assembly)
         return;
 
@@ -657,14 +527,14 @@ void voxelAssemblyDestroy(VoxelAssembly *assembly) {
 // Assembly block operations
 // --------------------------------------------------
 
-bool voxelAssemblySetBlock(
+bool voxelAssemblySetBlockShape(
     VoxelAssembly *assembly,
     int64_t x,
     int64_t y,
     int64_t z,
-    BlockType type
+    Block block
 ) {
-    if (!assembly || type <= BLOCK_AIR || type >= BLOCK_TYPE_COUNT)
+    if (!assembly || !validBlock(block))
         return false;
 
     AssemblyBlockKey key = {
@@ -676,7 +546,7 @@ bool voxelAssemblySetBlock(
     AssemblyBlockMap_insert(
         &assembly->blocks,
         key,
-        (uint8_t)type
+        block
     );
 
     assembly->dirty = true;
@@ -686,14 +556,33 @@ bool voxelAssemblySetBlock(
     return true;
 }
 
-BlockType voxelAssemblyGetBlock(
+bool voxelAssemblySetBlock(
+    VoxelAssembly *assembly,
+    int64_t x,
+    int64_t y,
+    int64_t z,
+    BlockType type
+) {
+    if (type <= BLOCK_AIR || type >= BLOCK_TYPE_COUNT)
+        return false;
+
+    return voxelAssemblySetBlockShape(
+        assembly,
+        x,
+        y,
+        z,
+        voxelBlockCreate(type)
+    );
+}
+
+Block voxelAssemblyGetBlock(
     const VoxelAssembly *assembly,
     int64_t x,
     int64_t y,
     int64_t z
 ) {
     if (!assembly)
-        return BLOCK_AIR;
+        return voxelBlockCreate(BLOCK_AIR);
 
     AssemblyBlockKey key = {
         .x = x,
@@ -707,9 +596,9 @@ BlockType voxelAssemblyGetBlock(
     );
 
     if (!it.ref)
-        return BLOCK_AIR;
+        return voxelBlockCreate(BLOCK_AIR);
 
-    return (BlockType)it.ref->second;
+    return it.ref->second;
 }
 
 bool voxelAssemblyRemoveBlock(
@@ -751,14 +640,19 @@ bool voxelAssemblyRemoveBlock(
 // Assembly visual mesh
 // --------------------------------------------------
 
-bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly) {
+bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly)
+{
     if (!assembly)
         return false;
 
     size_t blockCount = 0;
 
-    for (c_each(it, AssemblyBlockMap, assembly->blocks))
+    for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
+        if (blockCount == SIZE_MAX)
+            return false;
+
         ++blockCount;
+    }
 
     if (blockCount > SIZE_MAX / sizeof(AssemblyRegionKey))
         return false;
@@ -798,7 +692,7 @@ bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly) {
     // Remove duplicate region coordinates.
     size_t uniqueCount = 0;
 
-    for (size_t i = 0; i < regionCount; i++) {
+    for (size_t i = 0; i < regionCount; ++i) {
         if (uniqueCount == 0 ||
             !sameAssemblyRegion(
                 &regions[i],
@@ -810,7 +704,7 @@ bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly) {
 
     Mesh generated = {0};
 
-    for (size_t i = 0; i < uniqueCount; i++) {
+    for (size_t i = 0; i < uniqueCount; ++i) {
         Mesh regionMesh = {0};
 
         if (!buildAssemblyRegionMesh(
@@ -839,7 +733,6 @@ bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly) {
     SDL_free(regions);
     regions = NULL;
 
-    // Upload the new mesh before replacing the existing one.
     GPUMesh generatedGpu = {0};
 
     generatedGpu.vertexBuffer.idx = UINT16_MAX;
@@ -852,6 +745,10 @@ bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly) {
         }
     }
 
+    /*
+     * The new CPU and GPU meshes are ready. Replace the old meshes
+     * only now, so a failed rebuild leaves the old assembly visible.
+     */
     primitiveDestroy(&assembly->mesh);
     rendererDestroyMesh(&assembly->gpuMesh);
 
@@ -875,7 +772,8 @@ fail:
 // Assembly GPU mesh
 // --------------------------------------------------
 
-bool voxelAssemblyRebuildGPU(VoxelAssembly *assembly) {
+bool voxelAssemblyRebuildGPU(VoxelAssembly *assembly)
+{
     if (!assembly)
         return false;
 
@@ -914,34 +812,56 @@ bool voxelAssemblyRebuildGPU(VoxelAssembly *assembly) {
 // Assembly physics collision
 // --------------------------------------------------
 
-bool voxelAssemblyRebuildCollision(VoxelAssembly *assembly) {
+bool voxelAssemblyRebuildCollision(VoxelAssembly *assembly)
+{
     if (!assembly)
         return false;
 
-    PhysicsBox *boxes = NULL;
-    size_t boxCount = 0;
+    AssemblyHullStorage *storage = NULL;
+    size_t hullCount = 0;
     bool hasCloud = false;
 
-    if (!buildCollisionBoxes(
+    if (!buildCollisionHulls(
         assembly,
-        &boxes,
-        &boxCount,
+        &storage,
+        &hullCount,
         &hasCloud
     )) {
         return false;
     }
 
-    // No collidable blocks means no physics body.
-    if (boxCount == 0) {
+    // No collidable geometry means no physics body.
+    if (hullCount == 0) {
         physicsDestroyBody(assembly->physicsBody);
 
         assembly->physicsBody = b3_nullBodyId;
         assembly->collisionDirty = false;
 
-        SDL_free(boxes);
+        destroyHullStorage(storage, hullCount);
 
         return true;
     }
+
+    /*
+     * Build a contiguous descriptor array. The vertex arrays remain
+     * owned by AssemblyHullStorage until Box3D has copied the hulls.
+     */
+    if (hullCount > SIZE_MAX / sizeof(PhysicsConvexHull)) {
+        destroyHullStorage(storage, hullCount);
+        return false;
+    }
+
+    PhysicsConvexHull *hulls = SDL_malloc(
+        hullCount * sizeof(*hulls)
+    );
+
+    if (!hulls) {
+        destroyHullStorage(storage, hullCount);
+        return false;
+    }
+
+    for (size_t i = 0; i < hullCount; ++i)
+        hulls[i] = storage[i].hull;
 
     // Preserve the current physics state.
     b3Pos position = assembly->position;
@@ -972,18 +892,17 @@ bool voxelAssemblyRebuildCollision(VoxelAssembly *assembly) {
             b3Body_IsAwake(assembly->physicsBody);
     }
 
-    // A cloud-containing assembly is unaffected by gravity.
-    // Clouds still contribute mass, inertia, and collision.
     const float gravityScale = hasCloud ? 0.0f : 1.0f;
 
-    b3BodyId newBody = physicsCreateDynamicCompoundBoxes(
+    b3BodyId newBody = physicsCreateDynamicCompoundHulls(
         position,
-        boxes,
-        boxCount,
+        hulls,
+        hullCount,
         gravityScale
     );
 
-    SDL_free(boxes);
+    SDL_free(hulls);
+    destroyHullStorage(storage, hullCount);
 
     // Keep the old body if creating the replacement failed.
     if (!b3Body_IsValid(newBody))
@@ -1008,7 +927,8 @@ bool voxelAssemblyRebuildCollision(VoxelAssembly *assembly) {
 // Combined rebuild
 // --------------------------------------------------
 
-bool voxelAssemblyRebuild(VoxelAssembly *assembly) {
+bool voxelAssemblyRebuild(VoxelAssembly *assembly)
+{
     if (!assembly)
         return false;
 
@@ -1025,9 +945,15 @@ bool voxelAssemblyRebuild(VoxelAssembly *assembly) {
     return true;
 }
 
-bool voxelAssemblyGetMass(const VoxelAssembly *assembly, float *mass) {
-    if (!assembly)
+bool voxelAssemblyGetMass(
+    const VoxelAssembly *assembly,
+    float *mass
+) {
+    if (!assembly || !mass)
         return false;
 
-    return physicsGetBodyMass(assembly->physicsBody, mass);
+    return physicsGetBodyMass(
+        assembly->physicsBody,
+        mass
+    );
 }

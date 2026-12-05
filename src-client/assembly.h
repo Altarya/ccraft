@@ -1,3 +1,4 @@
+
 #ifndef ASSEMBLYHED
 #define ASSEMBLYHED
 
@@ -23,13 +24,20 @@ static inline size_t assemblyBlockKeyHash(const AssemblyBlockKey *key) {
     return (size_t)XXH3_64bits(coords, sizeof(coords));
 }
 
-static inline bool assemblyBlockKeyEqual(const AssemblyBlockKey *a, const AssemblyBlockKey *b) {
+static inline bool assemblyBlockKeyEqual(
+    const AssemblyBlockKey *a,
+    const AssemblyBlockKey *b
+) {
     return a->x == b->x &&
            a->y == b->y &&
            a->z == b->z;
 }
 
-#define T AssemblyBlockMap, AssemblyBlockKey, uint8_t
+/*
+ * Assembly blocks use exactly the same Block representation
+ * as static Corner terrain.
+ */
+#define T AssemblyBlockMap, AssemblyBlockKey, Block
 #define i_hash assemblyBlockKeyHash
 #define i_eq assemblyBlockKeyEqual
 #include <stc/hashmap.h>
@@ -55,13 +63,49 @@ typedef struct {
 
 VoxelAssembly *voxelAssemblyInit(uint64_t id);
 void voxelAssemblyDestroy(VoxelAssembly *assembly);
-bool voxelAssemblySetBlock(VoxelAssembly *assembly, int64_t x, int64_t y, int64_t z, BlockType type);
-BlockType voxelAssemblyGetBlock(const VoxelAssembly *assembly, int64_t x, int64_t y, int64_t z);
-bool voxelAssemblyRemoveBlock(VoxelAssembly *assembly, int64_t x, int64_t y, int64_t z);
+
+/*
+ * Creates or replaces a full-sized cube block.
+ */
+bool voxelAssemblySetBlock(
+    VoxelAssembly *assembly,
+    int64_t x,
+    int64_t y,
+    int64_t z,
+    BlockType type
+);
+
+/*
+ * Creates or replaces a block with custom geometry.
+ */
+bool voxelAssemblySetBlockShape(
+    VoxelAssembly *assembly,
+    int64_t x,
+    int64_t y,
+    int64_t z,
+    Block block
+);
+
+Block voxelAssemblyGetBlock(
+    const VoxelAssembly *assembly,
+    int64_t x,
+    int64_t y,
+    int64_t z
+);
+
+bool voxelAssemblyRemoveBlock(
+    VoxelAssembly *assembly,
+    int64_t x,
+    int64_t y,
+    int64_t z
+);
+
 bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly);
 bool voxelAssemblyRebuildGPU(VoxelAssembly *assembly);
 bool voxelAssemblyRebuildCollision(VoxelAssembly *assembly);
 bool voxelAssemblyRebuild(VoxelAssembly *assembly);
 bool voxelAssemblyGetMass(const VoxelAssembly *assembly, float *mass);
+bool voxelAssemblySetBlockShape(VoxelAssembly *assembly, int64_t x, int64_t y, int64_t z, Block block);
+Block voxelAssemblyGetBlock(const VoxelAssembly *assembly, int64_t x, int64_t y, int64_t z);
 
 #endif

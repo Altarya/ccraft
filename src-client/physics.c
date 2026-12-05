@@ -487,3 +487,80 @@ bool physicsGetBodyMass(b3BodyId bodyId, float *mass) {
 
     return true;
 }
+
+b3BodyId physicsCreateDynamicCompoundHulls(b3Pos position, const PhysicsConvexHull *hulls, size_t hullCount, float gravityScale) {
+    if (!physicsInitialized ||
+        !hulls ||
+        hullCount == 0 ||
+        !isfinite(gravityScale)) {
+        return b3_nullBodyId;
+    }
+
+    b3BodyId bodyId = createDynamicBody(position, 1.0f);
+
+    if (!b3Body_IsValid(bodyId))
+        return b3_nullBodyId;
+
+    b3Body_SetGravityScale(bodyId, gravityScale);
+
+    for (size_t i = 0; i < hullCount; ++i) {
+        const PhysicsConvexHull *source = &hulls[i];
+
+        if (!source->vertices ||
+            source->vertexCount < 4 ||
+            source->vertexCount > INT_MAX ||
+            !isfinite(source->density) ||
+            source->density <= 0.0f) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+
+        // Validate every vertex before passing it to Box3D.
+        for (int v = 0; v < source->vertexCount; ++v) {
+            const b3Vec3 *p = &source->vertices[v];
+
+            if (!isfinite(p->x) ||
+                !isfinite(p->y) ||
+                !isfinite(p->z)) {
+                physicsDestroyBody(bodyId);
+                return b3_nullBodyId;
+            }
+        }
+
+        // Generate a convex hull from the supplied point cloud.
+        b3HullData *hull = b3CreateHull(
+            source->vertices,
+            source->vertexCount,
+            source->vertexCount
+        );
+
+        if (!hull) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+
+        b3ShapeDef shapeDef = b3DefaultShapeDef();
+
+        shapeDef.density = source->density;
+        shapeDef.updateBodyMass = false;
+
+        b3ShapeId shapeId = b3CreateHullShape(
+            bodyId,
+            &shapeDef,
+            hull
+        );
+
+        // Box3D copies the hull data when creating the shape.
+        b3DestroyHull(hull);
+
+        if (!b3Shape_IsValid(shapeId)) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+    }
+
+    // Calculate mass and inertia after all shapes are attached.
+    b3Body_ApplyMassFromShapes(bodyId);
+
+    return bodyId;
+}

@@ -11,6 +11,12 @@ typedef struct {
     float density;
 } PhysicsBox;
 
+typedef struct {
+    const b3Vec3 *vertices;
+    int vertexCount;
+    float density;
+} PhysicsConvexHull;
+
 extern b3WorldId physicsWorld;
 
 bool physicsInit();
@@ -27,5 +33,6 @@ b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCou
 void physicsDestroyStaticMesh(b3BodyId bodyId, b3MeshData *meshData);
 b3BodyId physicsCreateDynamicCompoundBoxes(b3Pos position, const PhysicsBox *boxes, size_t boxCount, float gravityScale);
 bool physicsGetBodyMass(b3BodyId bodyId, float *mass);
+b3BodyId physicsCreateDynamicCompoundHulls(b3Pos position, const PhysicsConvexHull *hulls, size_t hullCount, float gravityScale);
 
 #endif

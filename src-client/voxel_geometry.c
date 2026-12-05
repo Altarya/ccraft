@@ -1,0 +1,731 @@
+
+#include "voxel_geometry.h"
+
+#include <math.h>
+#include <stdlib.h>
+#include <string.h>
+#include <limits.h>
+
+typedef struct {
+    Mesh mesh;
+    uint32_t vertexCapacity;
+    uint32_t indexCapacity;
+    bool failed;
+} GeometryBuilder;
+
+typedef struct {
+    float x, y, z;
+} GeometryPoint;
+
+static GeometryPoint point(float x, float y, float z)
+{
+    return (GeometryPoint){ x, y, z };
+}
+
+static GeometryPoint subtractPoint(GeometryPoint a, GeometryPoint b)
+{
+    return point(a.x - b.x, a.y - b.y, a.z - b.z);
+}
+
+static GeometryPoint crossPoint(GeometryPoint a, GeometryPoint b)
+{
+    return point(
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    );
+}
+
+static float dotPoint(GeometryPoint a, GeometryPoint b)
+{
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+static GeometryPoint normalizePoint(GeometryPoint p)
+{
+    float length = sqrtf(dotPoint(p, p));
+
+    if (length < 0.000001f)
+        return point(0.0f, 1.0f, 0.0f);
+
+    return point(p.x / length, p.y / length, p.z / length);
+}
+
+static void getBlockColor(BlockType type, float *r, float *g, float *b)
+{
+    switch (type) {
+        case BLOCK_GRASS:
+            *r = 0.31f; *g = 0.70f; *b = 0.23f;
+            break;
+
+        case BLOCK_DIRT:
+            *r = 0.47f; *g = 0.31f; *b = 0.18f;
+            break;
+
+        case BLOCK_STONE:
+            *r = 0.51f; *g = 0.51f; *b = 0.53f;
+            break;
+
+        case BLOCK_SAND:
+            *r = 0.86f; *g = 0.78f; *b = 0.51f;
+            break;
+
+        case BLOCK_WATER:
+            *r = 0.20f; *g = 0.43f; *b = 0.86f;
+            break;
+
+        case BLOCK_CLOUD:
+            *r = 0.90f; *g = 0.93f; *b = 0.98f;
+            break;
+
+        default:
+            *r = 1.0f; *g = 1.0f; *b = 1.0f;
+            break;
+    }
+}
+
+static bool reserveGeometry(GeometryBuilder *builder, uint32_t additional)
+{
+    if (builder->failed)
+        return false;
+
+    if (additional > UINT32_MAX - builder->mesh.vertexCount) {
+        builder->failed = true;
+        return false;
+    }
+
+    uint32_t required = builder->mesh.vertexCount + additional;
+
+    if (required <= builder->vertexCapacity)
+        return true;
+
+    uint32_t capacity = builder->vertexCapacity ?
+        builder->vertexCapacity : 64;
+
+    while (capacity < required) {
+        if (capacity > UINT32_MAX / 2) {
+            capacity = required;
+            break;
+        }
+
+        capacity *= 2;
+    }
+
+    Vertex3D *vertices = realloc(
+        builder->mesh.vertices,
+        (size_t)capacity * sizeof(Vertex3D)
+    );
+
+    if (!vertices) {
+        builder->failed = true;
+        return false;
+    }
+
+    builder->mesh.vertices = vertices;
+    builder->vertexCapacity = capacity;
+
+    return true;
+}
+
+static bool reserveIndices(GeometryBuilder *builder, uint32_t additional)
+{
+    if (builder->failed)
+        return false;
+
+    if (additional > UINT32_MAX - builder->mesh.indexCount) {
+        builder->failed = true;
+        return false;
+    }
+
+    uint32_t required = builder->mesh.indexCount + additional;
+
+    if (required <= builder->indexCapacity)
+        return true;
+
+    uint32_t capacity = builder->indexCapacity ?
+        builder->indexCapacity : 96;
+
+    while (capacity < required) {
+        if (capacity > UINT32_MAX / 2) {
+            capacity = required;
+            break;
+        }
+
+        capacity *= 2;
+    }
+
+    uint32_t *indices = realloc(
+        builder->mesh.indices,
+        (size_t)capacity * sizeof(uint32_t)
+    );
+
+    if (!indices) {
+        builder->failed = true;
+        return false;
+    }
+
+    builder->mesh.indices = indices;
+    builder->indexCapacity = capacity;
+
+    return true;
+}
+
+static void addTriangle(
+    GeometryBuilder *builder,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    float r,
+    float g,
+    float blue
+) {
+    if (builder->failed)
+        return;
+
+    GeometryPoint ab = subtractPoint(b, a);
+    GeometryPoint ac = subtractPoint(c, a);
+
+    GeometryPoint normal = normalizePoint(crossPoint(ab, ac));
+
+    if (!reserveGeometry(builder, 3) ||
+        !reserveIndices(builder, 3))
+        return;
+
+    uint32_t base = builder->mesh.vertexCount;
+
+    GeometryPoint points[3] = { a, b, c };
+
+    for (int i = 0; i < 3; ++i) {
+        Vertex3D *v = &builder->mesh.vertices[base + i];
+
+        *v = (Vertex3D){
+            .x = points[i].x,
+            .y = points[i].y,
+            .z = points[i].z,
+
+            .nx = normal.x,
+            .ny = normal.y,
+            .nz = normal.z,
+
+            .u = points[i].x,
+            .v = points[i].z,
+
+            .r = r,
+            .g = g,
+            .b = blue,
+            .a = 1.0f //Add transp later
+        };
+    }
+
+    builder->mesh.indices[builder->mesh.indexCount++] = base;
+    builder->mesh.indices[builder->mesh.indexCount++] = base + 1;
+    builder->mesh.indices[builder->mesh.indexCount++] = base + 2;
+
+    builder->mesh.vertexCount += 3;
+}
+
+static void addQuad(
+    GeometryBuilder *builder,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    GeometryPoint d,
+    float r,
+    float g,
+    float blue
+) {
+    addTriangle(builder, a, b, c, r, g, blue);
+    addTriangle(builder, a, c, d, r, g, blue);
+}
+
+static void addDoubleSidedQuad(
+    GeometryBuilder *builder,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    GeometryPoint d,
+    float r,
+    float g,
+    float blue
+) {
+    addQuad(builder, a, b, c, d, r, g, blue);
+    addQuad(builder, d, c, b, a, r, g, blue);
+}
+
+static GeometryPoint rotateDirection(
+    GeometryPoint p,
+    BlockRotation rotation
+) {
+    switch (rotation) {
+        case BLOCK_ROT_90:
+            return point(-p.z, p.y, p.x);
+
+        case BLOCK_ROT_180:
+            return point(-p.x, p.y, -p.z);
+
+        case BLOCK_ROT_270:
+            return point(p.z, p.y, -p.x);
+
+        default:
+            return p;
+    }
+}
+
+/*
+ * Rotate around the center of the voxel cell.
+ * This keeps rectangular shapes inside the cell while rotating their
+ * footprint and orientation.
+ */
+static GeometryPoint rotatePoint(
+    GeometryPoint p,
+    BlockRotation rotation
+) {
+    float x = p.x - 0.5f;
+    float z = p.z - 0.5f;
+
+    switch (rotation) {
+        case BLOCK_ROT_90: {
+            float oldX = x;
+            x = -z;
+            z = oldX;
+            break;
+        }
+
+        case BLOCK_ROT_180:
+            x = -x;
+            z = -z;
+            break;
+
+        case BLOCK_ROT_270: {
+            float oldX = x;
+            x = z;
+            z = -oldX;
+            break;
+        }
+
+        default:
+            break;
+    }
+
+    p.x = x + 0.5f;
+    p.z = z + 0.5f;
+
+    return p;
+}
+
+static GeometryPoint transformPoint(
+    GeometryPoint p,
+    BlockRotation rotation
+) {
+    return rotatePoint(p, rotation);
+}
+
+static void addBox(
+    GeometryBuilder *builder,
+    float x0, float y0, float z0,
+    float x1, float y1, float z1,
+    float r, float g, float blue
+) {
+    GeometryPoint p000 = point(x0, y0, z0);
+    GeometryPoint p001 = point(x0, y0, z1);
+    GeometryPoint p010 = point(x0, y1, z0);
+    GeometryPoint p011 = point(x0, y1, z1);
+    GeometryPoint p100 = point(x1, y0, z0);
+    GeometryPoint p101 = point(x1, y0, z1);
+    GeometryPoint p110 = point(x1, y1, z0);
+    GeometryPoint p111 = point(x1, y1, z1);
+
+    /* Bottom */
+    addQuad(builder, p000, p100, p101, p001, r, g, blue);
+
+    /* Top */
+    addQuad(builder, p010, p011, p111, p110, r, g, blue);
+
+    /* Front and back */
+    addQuad(builder, p000, p001, p011, p010, r, g, blue);
+    addQuad(builder, p100, p110, p111, p101, r, g, blue);
+
+    /* Left and right */
+    addQuad(builder, p000, p010, p110, p100, r, g, blue);
+    addQuad(builder, p001, p101, p111, p011, r, g, blue);
+}
+
+static void buildRamp(
+    GeometryBuilder *builder,
+    float x0, float z0,
+    float x1, float z1,
+    float rise,
+    float r, float g, float blue
+) {
+    GeometryPoint a = point(x0, 0.0f, z0);
+    GeometryPoint b = point(x1, 0.0f, z0);
+    GeometryPoint c = point(x1, rise, z0);
+
+    GeometryPoint d = point(x0, 0.0f, z1);
+    GeometryPoint e = point(x1, 0.0f, z1);
+    GeometryPoint f = point(x1, rise, z1);
+
+    /* Bottom */
+    addQuad(builder, a, d, e, b, r, g, blue);
+
+    /* Vertical end */
+    addQuad(builder, b, e, f, c, r, g, blue);
+
+    /* Sloping surface */
+    addQuad(builder, a, c, f, d, r, g, blue);
+
+    /* Triangular ends */
+    addTriangle(builder, a, b, c, r, g, blue);
+    addTriangle(builder, d, f, e, r, g, blue);
+}
+
+/*
+ * A tetrahedral corner slope:
+ * three corners form the lower triangular base, and the fourth corner
+ * is the raised peak.
+ */
+static void buildCornerSlope(
+    GeometryBuilder *builder,
+    float x0, float z0,
+    float x1, float z1,
+    float rise,
+    float r, float g, float blue
+) {
+    GeometryPoint a = point(x0, 0.0f, z0);
+    GeometryPoint b = point(x1, 0.0f, z0);
+    GeometryPoint c = point(x0, 0.0f, z1);
+    GeometryPoint peak = point(x1, rise, z1);
+
+    addTriangle(builder, a, c, b, r, g, blue);
+    addTriangle(builder, a, b, peak, r, g, blue);
+    addTriangle(builder, b, c, peak, r, g, blue);
+    addTriangle(builder, c, a, peak, r, g, blue);
+}
+
+/*
+ * A square/rectangular pyramid with its peak centered over the base.
+ */
+static void buildPyramidSlope(
+    GeometryBuilder *builder,
+    float x0, float z0,
+    float x1, float z1,
+    float rise,
+    float r, float g, float blue
+) {
+    GeometryPoint a = point(x0, 0.0f, z0);
+    GeometryPoint b = point(x1, 0.0f, z0);
+    GeometryPoint c = point(x1, 0.0f, z1);
+    GeometryPoint d = point(x0, 0.0f, z1);
+
+    GeometryPoint peak = point(
+        (x0 + x1) * 0.5f,
+        rise,
+        (z0 + z1) * 0.5f
+    );
+
+    addQuad(builder, a, d, c, b, r, g, blue);
+
+    addTriangle(builder, a, b, peak, r, g, blue);
+    addTriangle(builder, b, c, peak, r, g, blue);
+    addTriangle(builder, c, d, peak, r, g, blue);
+    addTriangle(builder, d, a, peak, r, g, blue);
+}
+
+static void buildCross(
+    GeometryBuilder *builder,
+    float x0, float z0,
+    float x1, float z1,
+    float y0, float y1,
+    float r, float g, float blue
+) {
+    GeometryPoint a = point(x0, y0, z0);
+    GeometryPoint b = point(x1, y0, z1);
+    GeometryPoint c = point(x1, y1, z1);
+    GeometryPoint d = point(x0, y1, z0);
+
+    GeometryPoint e = point(x1, y0, z0);
+    GeometryPoint f = point(x0, y0, z1);
+    GeometryPoint topF = point(x0, y1, z1);
+    GeometryPoint topE = point(x1, y1, z0);
+
+    addDoubleSidedQuad(builder, a, b, c, d, r, g, blue);
+    addDoubleSidedQuad(builder, e, f, topF, topE, r, g, blue);
+}
+
+void voxelGeometryDestroy(VoxelGeometry *geometry)
+{
+    if (!geometry)
+        return;
+
+    free(geometry->vertices);
+    free(geometry->indices);
+
+    memset(geometry, 0, sizeof(*geometry));
+}
+
+bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
+{
+    if (!out)
+        return false;
+
+    memset(out, 0, sizeof(*out));
+
+    if (block.type <= BLOCK_AIR || block.type >= BLOCK_TYPE_COUNT)
+        return true;
+
+    if (block.shape >= BLOCK_SHAPE_COUNT ||
+        block.rotation >= BLOCK_ROT_COUNT ||
+        block.width > BLOCK_MAX_DIMENSION ||
+        block.height > BLOCK_MAX_DIMENSION ||
+        block.depth > BLOCK_MAX_DIMENSION ||
+        block.rise > BLOCK_MAX_DIMENSION)
+        return false;
+
+    if (block.width == 0 || block.depth == 0)
+        return true;
+
+    GeometryBuilder builder = {0};
+
+    float r, g, blue;
+    getBlockColor((BlockType)block.type, &r, &g, &blue);
+
+    float width = (float)block.width / BLOCK_UNITS_PER_VOXEL;
+    float height = (float)block.height / BLOCK_UNITS_PER_VOXEL;
+    float depth = (float)block.depth / BLOCK_UNITS_PER_VOXEL;
+    float rise = (float)block.rise / BLOCK_UNITS_PER_VOXEL;
+
+    /*
+     * Center the footprint within the voxel.
+     * Rotation then swaps its orientation without moving it outside
+     * the voxel cell.
+     */
+    float x0 = (1.0f - width) * 0.5f;
+    float x1 = x0 + width;
+
+    float z0 = (1.0f - depth) * 0.5f;
+    float z1 = z0 + depth;
+
+    switch ((BlockShape)block.shape) {
+        case BLOCK_SHAPE_CUBE:
+        case BLOCK_SHAPE_SLAB:
+            if (height > 0.0f) {
+                addBox(
+                    &builder,
+                    x0, 0.0f, z0,
+                    x1, height, z1,
+                    r, g, blue
+                );
+            }
+            break;
+
+        case BLOCK_SHAPE_RAMP:
+            if (rise > 0.0f) {
+                buildRamp(
+                    &builder,
+                    x0, z0,
+                    x1, z1,
+                    rise,
+                    r, g, blue
+                );
+            }
+            break;
+
+        case BLOCK_SHAPE_CROSS:
+            if (height > 0.0f) {
+                buildCross(
+                    &builder,
+                    x0, z0,
+                    x1, z1,
+                    0.0f, height,
+                    r, g, blue
+                );
+            }
+            break;
+
+        case BLOCK_SHAPE_CORNER_SLOPE:
+            if (rise > 0.0f) {
+                buildCornerSlope(
+                    &builder,
+                    x0, z0,
+                    x1, z1,
+                    rise,
+                    r, g, blue
+                );
+            }
+            break;
+
+        case BLOCK_SHAPE_PYRAMID_SLOPE:
+            if (rise > 0.0f) {
+                buildPyramidSlope(
+                    &builder,
+                    x0, z0,
+                    x1, z1,
+                    rise,
+                    r, g, blue
+                );
+            }
+            break;
+
+        default:
+            builder.failed = true;
+            break;
+    }
+
+    if (builder.failed) {
+        voxelGeometryDestroy(&builder.mesh);
+        return false;
+    }
+
+    /*
+     * Rotate all generated vertices after constructing the shape.
+     * This also rotates ramp and slope directions.
+     */
+    for (uint32_t i = 0; i < builder.mesh.vertexCount; ++i) {
+        Vertex3D *v = &builder.mesh.vertices[i];
+
+        GeometryPoint rotated = transformPoint(
+            point(v->x, v->y, v->z),
+            (BlockRotation)block.rotation
+        );
+
+        v->x = rotated.x;
+        v->z = rotated.z;
+
+        GeometryPoint normal = rotateDirection(
+            point(v->nx, v->ny, v->nz),
+            (BlockRotation)block.rotation
+        );
+
+        v->nx = normal.x;
+        v->ny = normal.y;
+        v->nz = normal.z;
+    }
+
+    *out = builder.mesh;
+    return true;
+}
+
+bool voxelBlockHasCollision(Block block)
+{
+    if (block.type <= BLOCK_AIR ||
+        block.type >= BLOCK_TYPE_COUNT)
+        return false;
+
+    if (block.type == BLOCK_WATER)
+        return false;
+
+    if (block.shape == BLOCK_SHAPE_CROSS)
+        return false;
+
+    return true;
+}
+
+static bool appendMesh(
+    GeometryBuilder *builder,
+    const Mesh *source,
+    float offsetX,
+    float offsetY,
+    float offsetZ
+) {
+    if (!source || source->vertexCount == 0)
+        return true;
+
+    if (source->vertexCount > UINT32_MAX - builder->mesh.vertexCount ||
+        source->indexCount > UINT32_MAX - builder->mesh.indexCount) {
+        builder->failed = true;
+        return false;
+    }
+
+    if (!reserveGeometry(builder, source->vertexCount) ||
+        !reserveIndices(builder, source->indexCount))
+        return false;
+
+    uint32_t vertexBase = builder->mesh.vertexCount;
+
+    for (uint32_t i = 0; i < source->vertexCount; ++i) {
+        Vertex3D vertex = source->vertices[i];
+
+        vertex.x += offsetX;
+        vertex.y += offsetY;
+        vertex.z += offsetZ;
+
+        builder->mesh.vertices[vertexBase + i] = vertex;
+    }
+
+    for (uint32_t i = 0; i < source->indexCount; ++i) {
+        uint32_t index = source->indices[i];
+
+        if (index >= source->vertexCount) {
+            builder->failed = true;
+            return false;
+        }
+
+        builder->mesh.indices[builder->mesh.indexCount + i] =
+            vertexBase + index;
+    }
+
+    builder->mesh.vertexCount += source->vertexCount;
+    builder->mesh.indexCount += source->indexCount;
+
+    return true;
+}
+
+bool voxelBuildMeshFromBlocks(
+    const Block blocks[CORNER_PADDED_VOLUME],
+    Mesh *out
+) {
+    if (!blocks || !out)
+        return false;
+
+    memset(out, 0, sizeof(*out));
+
+    GeometryBuilder builder = {0};
+
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                const Block block =
+                    blocks[CORNER_BLOCK_INDEX(x, y, z)];
+
+                if (block.type == BLOCK_AIR)
+                    continue;
+
+                VoxelGeometry geometry = {0};
+
+                if (!voxelBuildBlockGeometry(block, &geometry)) {
+                    builder.failed = true;
+                    break;
+                }
+
+                bool success = appendMesh(
+                    &builder,
+                    &geometry,
+                    (float)x,
+                    (float)y,
+                    (float)z
+                );
+
+                voxelGeometryDestroy(&geometry);
+
+                if (!success) {
+                    builder.failed = true;
+                    break;
+                }
+            }
+
+            if (builder.failed)
+                break;
+        }
+
+        if (builder.failed)
+            break;
+    }
+
+    if (builder.failed) {
+        voxelGeometryDestroy(&builder.mesh);
+        return false;
+    }
+
+    *out = builder.mesh;
+    return true;
+}
