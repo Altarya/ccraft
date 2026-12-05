@@ -4136,6 +4136,18 @@ static bool placeTargetedBlock(
     int64_t targetY = hit->y + hit->normalY;
     int64_t targetZ = hit->z + hit->normalZ;
 
+    int64_t playerX = (int64_t)round(player.position.x);
+    int64_t playerY = (int64_t)round(player.position.y);
+    int64_t playerZ = (int64_t)round(player.position.z);
+
+
+    if (playerX == targetX
+        && playerY == targetY
+        && playerZ == targetZ
+    ) {
+        return true;
+    }
+
     if (createAssembly) {
         vec3 assemblyPosition = {
             (float)targetX,

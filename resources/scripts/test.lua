@@ -1,5 +1,3 @@
-print("This is a test")
-C.testPrint(Ccast("char *", "This is test 2"))
 local uiSoundPath = "./resources/sounds/ext/hl2/sound/ui/"
 Sounds = {}
 Sounds.hover = C.loadSound(uiSoundPath.."buttonrollover.ogg", false)

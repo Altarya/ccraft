@@ -97,8 +97,8 @@ Ccast = ffi.cast
 --Test FFI
 C.printf("printf() ran\nStandard C library functions work\n")
 C.testPrint(Ccast("char *", "testPrint() ran\nccraft custom functions work"))
-C.soundPlay(C.beep, 1.0, false)
-C.soundPlay(C.boop, 1.0, false)
+C.soundPlay(C.beep, 0.25, false)
+C.soundPlay(C.boop, 0.25, false)
 
 --[[
     Lua Functions And Globals

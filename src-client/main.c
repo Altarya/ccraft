@@ -60,8 +60,8 @@ int main(int32_t _argc, char** _argv) {
 
         beep = loadSound("./resources/sounds/beep.ogg", false);
         boop = loadSound("./resources/sounds/boop.ogg", false);
-        soundPlay(beep, 1.0f, false);
-        soundPlay(boop, 1.0f, false);
+        soundPlay(beep, 0.25f, false);
+        soundPlay(boop, 0.25f, false);
 
         setup_bgfx(gameWindow, 1280, 720);
         

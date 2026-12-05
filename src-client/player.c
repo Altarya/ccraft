@@ -314,28 +314,6 @@ static bool pmTryStep(
     float height_gained =
         candidate_position.y - start.y;
 
-    printf(
-    "\nSTEP DEBUG\n"
-        "  start:    (%.4f, %.4f, %.4f)\n"
-        "  up:       fraction=%.4f\n"
-        "  raised:   (%.4f, %.4f, %.4f)\n"
-        "  forward:  fraction=%.4f\n"
-        "  forward:  (%.4f, %.4f, %.4f)\n"
-        "  down:     fraction=%.4f\n"
-        "  down vec: (%.4f, %.4f, %.4f)\n"
-        "  landing:  (%.4f, %.4f, %.4f)\n"
-        "  gain:     %.4f\n",
-        start.x, start.y, start.z,
-        up_fraction,
-        raised_position.x, raised_position.y, raised_position.z,
-        forward_fraction,
-        forward_position.x, forward_position.y, forward_position.z,
-        down_fraction,
-        down.x, down.y, down.z,
-        candidate_position.x, candidate_position.y, candidate_position.z,
-        height_gained
-    );
-
     if (height_gained < PM_STEP_PROGRESS_EPSILON ||
         height_gained > movement->config.step_height +
                         movement->config.ground_probe_distance) {
