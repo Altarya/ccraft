@@ -4024,10 +4024,10 @@ static void inputGame(void *_event) {
         if (keys[SDL_SCANCODE_S])
             glm_vec3_sub(camPos, camera.direction, camPos);
 
-        if (keys[SDL_SCANCODE_A])
+        if (keys[SDL_SCANCODE_D])
             glm_vec3_sub(camPos, camera.right, camPos);
 
-        if (keys[SDL_SCANCODE_D])
+        if (keys[SDL_SCANCODE_A])
             glm_vec3_add(camPos, camera.right, camPos);
 
         if (keys[SDL_SCANCODE_SPACE])
