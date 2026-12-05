@@ -150,14 +150,21 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
 
     glm_vec3_normalize(rolledUp);
 
-    // Construct view matrix.
+    vec3 eye;
     vec3 center;
 
-    glm_vec3_add(
-        self->position,
-        self->direction,
-        center
-    );
+    glm_vec3_copy(self->position, eye);
+
+    // Vertical head bob and landing impact.
+    eye[1] += self->bobVertical + self->landOffset;
+
+    // Small horizontal head movement.
+    eye[0] += self->right[0] * self->bobLateral;
+    eye[2] += self->right[2] * self->bobLateral;
+
+    glm_vec3_add(eye, self->direction, center);
+
+    glm_lookat(eye, center, rolledUp, self->view);
 
     glm_lookat(
         self->position,
@@ -203,4 +210,93 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
 
 void tickCamera(vec3 position, float offset) {
     glm_vec3_add(camera.position, position, camera.position);
+}
+
+void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool walking, bool sprinting, bool crouching) {
+    if (dt <= 0.0f)
+        return;
+
+    // Don't allow an unusually long frame to destabilize the spring.
+    if (dt > 0.1f)
+        dt = 0.1f;
+
+    // ---- Head bob ----
+
+    float targetWeight = 0.0f;
+
+    if (grounded && horizontalSpeed > 0.5f)
+        targetWeight = 1.0f;
+
+    float weightResponse = 1.0f - expf(-8.0f * dt);
+    camera.bobWeight +=
+        (targetWeight - camera.bobWeight) * weightResponse;
+
+    if (grounded && horizontalSpeed > 0.5f) {
+        // One cycle per 2.4 metres travelled.
+        camera.bobPhase += horizontalSpeed * dt * (TAU / 4.8f);
+
+        if (camera.bobPhase >= TAU)
+            camera.bobPhase = fmodf(camera.bobPhase, TAU);
+    }
+
+    float amplitude = 0.008f;
+
+    if (walking)
+        amplitude *= 0.75f;
+
+    if (sprinting)
+        amplitude *= 1.15f;
+
+    if (crouching)
+        amplitude *= 0.4f;
+
+    camera.bobVertical =
+        sinf(camera.bobPhase * 2.0f) *
+        amplitude *
+        camera.bobWeight;
+
+    camera.bobLateral =
+        sinf(camera.bobPhase) *
+        amplitude * 0.2f *
+        camera.bobWeight;
+
+    // ---- Landing spring ----
+
+    // A damped spring returns the camera to its normal position.
+    // Substeps make it stable even when frame times fluctuate.
+    float remaining = dt;
+
+    while (remaining > 0.0f) {
+        float step = fminf(remaining, 1.0f / 120.0f);
+        remaining -= step;
+
+        const float stiffness = 90.0f;
+        const float damping = 18.0f;
+
+        float acceleration =
+            -stiffness * camera.landOffset
+            -damping * camera.landVelocity;
+
+        camera.landVelocity += acceleration * step;
+        camera.landOffset += camera.landVelocity * step;
+
+        if (camera.landOffset < -0.25f) {
+            camera.landOffset = -0.25f;
+
+            if (camera.landVelocity < 0.0f)
+                camera.landVelocity = 0.0f;
+        }
+    }
+}
+
+void cameraOnLand(float impactSpeed) {
+    if (impactSpeed <= 0.0f)
+        return;
+
+    // Limit the effect so unusually large falls don't produce
+    // excessively violent camera movement.
+    impactSpeed = fminf(impactSpeed, 20.0f);
+
+    // A downward impulse. The spring will subsequently bounce back.
+    camera.landVelocity -= impactSpeed * 0.12f;
 }

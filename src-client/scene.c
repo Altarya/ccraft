@@ -4182,6 +4182,7 @@ static void tickLoad(void) {
 }
 
 static void gameTick(void) {
+    float impactSpeed = fmaxf(0.0f, -player.velocity.y);
     playerMovementUpdate(
         &player,
         (float)frameDelta/1000000000.0f,
@@ -4200,42 +4201,61 @@ static void gameTick(void) {
         playerInput.sprinting
     );
 
+    bool groundedNow = player.grounded;
+
+    static bool wasGrounded = false;
+
+    if (groundedNow && !wasGrounded)
+        cameraOnLand(impactSpeed);
+
+    wasGrounded = groundedNow;
+
     // Consume the one-frame jump press.
     playerInput.jumpPressed = false;
 
-    // Camera follows the player.
+    float dt = (float)frameDelta / 1000000000.0f;
+
     if (camera.isAttached) {
-        float dt = (float)frameDelta / 1000000000.0f;
-
-        // Standing/crouching eye height.
-        float targetEyeHeight = player.crouching
-            ? 0.1f
-            : 0.7f;
-
-        float eyeAlpha =
-            1.0f - expf(-camera.eyeHeightResponse * dt);
+        float targetEyeHeight = player.crouching ? 0.1f : 0.7f;
+        float eyeAlpha = 1.0f - expf(-camera.eyeHeightResponse * dt);
 
         camera.eyeHeight +=
             (targetEyeHeight - camera.eyeHeight) * eyeAlpha;
 
-        // Follow the player's physics position.
-        camera.position[0] = player.position.x;
-        camera.position[1] = player.position.y + camera.eyeHeight;
-        camera.position[2] = player.position.z;
-
-        // Supply velocity to the camera effect.
         glm_vec3_copy(
             (vec3) {
-                player.velocity.x,
-                player.velocity.y,
-                player.velocity.z
+                player.position.x,
+                player.position.y + camera.eyeHeight,
+                player.position.z
             },
-            camera.movement
+            camera.position
+        );
+
+        camera.movement[0] = player.velocity.x;
+        camera.movement[1] = player.velocity.y;
+        camera.movement[2] = player.velocity.z;
+
+        float horizontalSpeed = sqrtf(
+            player.velocity.x * player.velocity.x +
+            player.velocity.z * player.velocity.z
+        );
+
+        cameraUpdateEffects(
+            dt,
+            horizontalSpeed,
+            groundedNow,
+            playerInput.walking,
+            playerInput.sprinting,
+            player.crouching
         );
     } else {
         player.position = glmToB3(camera.position);
 
-        glm_vec3_zero(camera.movement);
+        camera.movement[0] = 0.0f;
+        camera.movement[1] = 0.0f;
+        camera.movement[2] = 0.0f;
+
+        cameraUpdateEffects(dt, 0.0f, false, false, false, false);
     }
 }
 

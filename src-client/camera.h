@@ -26,6 +26,14 @@ struct Camera {
 
     float eyeHeight;
     float eyeHeightResponse;
+
+    float bobPhase;
+    float bobWeight;
+    float bobVertical;
+    float bobLateral;
+
+    float landOffset;
+    float landVelocity;
 };
 extern struct Camera camera;
 
@@ -34,5 +42,7 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
 void tickCamera(vec3 position, float offset);
 void setupOrthographicView(mat4 _view, mat4 _projection);
 void setupPerspectiveView(mat4 _view, mat4 _projection, int _width, int _height);
+void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool walking, bool sprinting, bool crouching);
+void cameraOnLand(float impactSpeed);
 
 #endif
