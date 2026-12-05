@@ -118,13 +118,13 @@ static Block getSelectedBlock(void) {
 
         if (fabsf(towardPlayerX) >= fabsf(towardPlayerZ)) {
             block.rotation = towardPlayerX >= 0.0f
-                ? BLOCK_ROT_0
-                : BLOCK_ROT_180;
+                ? BLOCK_ROT_180
+                : BLOCK_ROT_0;
         }
         else {
             block.rotation = towardPlayerZ >= 0.0f
-                ? BLOCK_ROT_90
-                : BLOCK_ROT_270;
+                ? BLOCK_ROT_270
+                : BLOCK_ROT_90;
         }
     }
 
