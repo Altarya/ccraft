@@ -8,7 +8,6 @@ require("resources/scripts/compat53/module")
     FFI Setup
 ]]
 local ffi = require "ffi"
-package.cpath = "src-client/?.h"
 ffi.cdef [[
     void testPrint(char *_mess);
     int printf (const char *__restrict __format, ...);
@@ -94,9 +93,12 @@ ffi.cdef [[
 ]]
 C = ffi.C
 Ccast = ffi.cast
+function Cstr (str)
+    return Ccast("char *", str)
+end
 --Test FFI
 C.printf("printf() ran\nStandard C library functions work\n")
-C.testPrint(Ccast("char *", "testPrint() ran\nccraft custom functions work"))
+C.testPrint(Cstr("testPrint() ran\nccraft custom functions work"))
 C.soundPlay(C.beep, 0.25, false)
 C.soundPlay(C.boop, 0.25, false)
 

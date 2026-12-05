@@ -21,3 +21,4 @@
 - Trees
 - Ravines
 - Clouds (made of cloud blocks)
+- Fix bottom of slabs being rendered when they sit atop full cubes
