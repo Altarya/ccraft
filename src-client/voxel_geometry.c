@@ -170,6 +170,7 @@ static bool reserveIndices(GeometryBuilder *builder, uint32_t additional)
     return true;
 }
 
+
 static void addTriangle(
     GeometryBuilder *builder,
     GeometryPoint a,
@@ -182,9 +183,8 @@ static void addTriangle(
     if (builder->failed)
         return;
 
-    GeometryPoint ab = subtractPoint(b, a);
-    GeometryPoint ac = subtractPoint(c, a);
-
+    GeometryPoint ab = subtractPoint(c, a);
+    GeometryPoint ac = subtractPoint(b, a);
     GeometryPoint normal = normalizePoint(crossPoint(ab, ac));
 
     if (!reserveGeometry(builder, 3) ||
@@ -213,20 +213,45 @@ static void addTriangle(
             .r = r,
             .g = g,
             .b = blue,
-            .a = 1.0f //Add transp later
+            .a = 1.0f
         };
     }
 
-    /*
-    * The renderer uses BGFX_STATE_CULL_CCW.
-    * Reverse triangle winding while retaining the outward-facing
-    * normals calculated above.
-    */
+    // addTriangle
     builder->mesh.indices[builder->mesh.indexCount++] = base;
     builder->mesh.indices[builder->mesh.indexCount++] = base + 2;
     builder->mesh.indices[builder->mesh.indexCount++] = base + 1;
 
     builder->mesh.vertexCount += 3;
+}
+
+static void addOrientedTriangle(
+    GeometryBuilder *builder,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    GeometryPoint inside,
+    float r, float g, float blue
+) {
+    GeometryPoint ab = subtractPoint(b, a);
+    GeometryPoint ac = subtractPoint(c, a);
+    GeometryPoint normal = crossPoint(ab, ac);
+
+    GeometryPoint center = point(
+        (a.x + b.x + c.x) / 3.0f,
+        (a.y + b.y + c.y) / 3.0f,
+        (a.z + b.z + c.z) / 3.0f
+    );
+
+    GeometryPoint towardInside = subtractPoint(inside, center);
+
+    if (dotPoint(normal, towardInside) > 0.0f) {
+        GeometryPoint temp = b;
+        b = c;
+        c = temp;
+    }
+
+    addTriangle(builder, a, b, c, r, g, blue);
 }
 
 static void addQuad(
@@ -401,10 +426,16 @@ static void buildCornerSlope(
     GeometryPoint c = point(x0, 0.0f, z1);
     GeometryPoint peak = point(x1, rise, z1);
 
-    addTriangle(builder, a, c, b, r, g, blue);
-    addTriangle(builder, a, b, peak, r, g, blue);
-    addTriangle(builder, b, c, peak, r, g, blue);
-    addTriangle(builder, c, a, peak, r, g, blue);
+    GeometryPoint inside = point(
+        (a.x + b.x + c.x + peak.x) * 0.25f,
+        (a.y + b.y + c.y + peak.y) * 0.25f,
+        (a.z + b.z + c.z + peak.z) * 0.25f
+    );
+
+    addOrientedTriangle(builder, a, c, b, inside, r, g, blue);
+    addOrientedTriangle(builder, a, b, peak, inside, r, g, blue);
+    addOrientedTriangle(builder, b, c, peak, inside, r, g, blue);
+    addOrientedTriangle(builder, c, a, peak, inside, r, g, blue);
 }
 
 /*
@@ -428,12 +459,17 @@ static void buildPyramidSlope(
         (z0 + z1) * 0.5f
     );
 
-    addQuad(builder, a, d, c, b, r, g, blue);
+    GeometryPoint inside = point(
+        (x0 + x1) * 0.5f,
+        rise * 0.25f,
+        (z0 + z1) * 0.5f
+    );
 
-    addTriangle(builder, a, b, peak, r, g, blue);
-    addTriangle(builder, b, c, peak, r, g, blue);
-    addTriangle(builder, c, d, peak, r, g, blue);
-    addTriangle(builder, d, a, peak, r, g, blue);
+    addOrientedTriangle(builder, a, d, c, inside, r, g, blue);
+    addOrientedTriangle(builder, a, b, peak, inside, r, g, blue);
+    addOrientedTriangle(builder, b, c, peak, inside, r, g, blue);
+    addOrientedTriangle(builder, c, d, peak, inside, r, g, blue);
+    addOrientedTriangle(builder, d, a, peak, inside, r, g, blue);
 }
 
 static void buildCross(
@@ -715,6 +751,7 @@ static void addIndexedQuad(
     uint32_t *indices =
         &builder->mesh.indices[builder->mesh.indexCount];
 
+    // addIndexedQuad
     indices[0] = base;
     indices[1] = base + 2;
     indices[2] = base + 1;
