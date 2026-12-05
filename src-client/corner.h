@@ -143,6 +143,7 @@ typedef struct {
 
     bool dirty;
     bool collisionDirty;
+    bool collisionQueued;
     bool hasBlocks;
 } Corner;
 

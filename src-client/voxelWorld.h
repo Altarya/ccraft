@@ -48,12 +48,18 @@ static inline bool assemblyIdEqual(const uint64_t *a, const uint64_t *b) {
 #define i_eq assemblyIdEqual
 #include <stc/hashmap.h>
 
-typedef struct {
+typedef struct VoxelWorld {
     DistrictMap districts;
     AssemblyMap assemblies;
 
-    // IDs start at 1 and are never reused.
     uint64_t nextAssemblyId;
+
+    uint64_t *dirtyAssemblyIds;
+    size_t dirtyAssemblyCount;
+    size_t dirtyAssemblyRead;
+    size_t dirtyAssemblyCapacity;
+
+    bool assemblyQueueFallback;
 } VoxelWorld;
 
 extern VoxelWorld theWorld;
@@ -68,5 +74,7 @@ VoxelAssembly *voxelWorldFindAssembly(VoxelWorld *world, uint64_t id);
 VoxelAssembly *voxelWorldCreateAssembly(VoxelWorld *world);
 bool voxelWorldRemoveAssembly(VoxelWorld *world, uint64_t id);
 bool voxelWorldRebuildDirtyAssemblies(VoxelWorld *world);
+bool voxelWorldQueueAssembly(VoxelWorld *world, VoxelAssembly *assembly);
+bool voxelWorldProcessDirtyAssemblies(VoxelWorld *world, size_t maxAssemblies);
 
 #endif

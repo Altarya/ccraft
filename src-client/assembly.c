@@ -1,12 +1,7 @@
 
 #include "assembly.h"
 #include "voxel_geometry.h"
-
-#include <math.h>
-#include <float.h>
-#include <limits.h>
-#include <stdlib.h>
-#include <string.h>
+#include "voxelWorld.h"
 
 // --------------------------------------------------
 // Internal structures
@@ -554,6 +549,9 @@ bool voxelAssemblySetBlockShape(
     assembly->gpuDirty = true;
     assembly->collisionDirty = true;
 
+    if (assembly->world)
+        voxelWorldQueueAssembly(assembly->world, assembly);
+
     return true;
 }
 
@@ -633,6 +631,9 @@ bool voxelAssemblyRemoveBlock(
     assembly->dirty = true;
     assembly->gpuDirty = true;
     assembly->collisionDirty = true;
+
+    if (assembly->world)
+        voxelWorldQueueAssembly(assembly->world, assembly);
 
     return true;
 }

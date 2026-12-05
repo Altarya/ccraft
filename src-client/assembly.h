@@ -8,6 +8,8 @@
 #include "physics.h"
 #include "corner.h"
 
+struct VoxelWorld;
+
 typedef struct {
     int64_t x;
     int64_t y;
@@ -55,6 +57,9 @@ typedef struct {
     GPUMesh gpuMesh;
 
     b3BodyId physicsBody;
+
+    struct VoxelWorld *world;
+    bool rebuildQueued;
 
     bool dirty;
     bool gpuDirty;

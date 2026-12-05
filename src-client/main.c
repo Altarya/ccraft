@@ -199,7 +199,7 @@ int main(int32_t _argc, char** _argv) {
                 break;
 
                 case INGAME:
-                    voxelWorldRebuildDirtyAssemblies(&theWorld);
+                    voxelWorldProcessDirtyAssemblies(&theWorld, 4);
                     physicsUpdate((float)frameDelta/1000000000.0f);
                     gameSceneList[INGAME].render();
                 break;

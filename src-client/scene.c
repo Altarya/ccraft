@@ -482,6 +482,7 @@ static void throwCubeFromCamera(void) {
 
 #define TERRAIN_QUEUE_PER_FRAME          32
 #define TERRAIN_RESULTS_PER_FRAME        8
+#define TERRAIN_COLLISION_REBUILDS_PER_FRAME 4
 
 typedef struct {
     int64_t x;
@@ -1997,6 +1998,256 @@ static bool rebuildTerrainCornerCollision(
 }
 
 // --------------------------------------------------
+// Terrain collision queue
+// --------------------------------------------------
+
+static TerrainCoord *terrainCollisionQueue = NULL;
+static size_t terrainCollisionQueueRead = 0;
+static size_t terrainCollisionQueueCount = 0;
+static size_t terrainCollisionQueueCapacity = 0;
+
+static bool terrainCollisionQueueFallback = false;
+
+
+static bool queueTerrainCornerCollision(
+    Corner *corner,
+    int64_t x,
+    int64_t y,
+    int64_t z
+) {
+    if (!corner || !corner->collisionDirty)
+        return true;
+
+    if (corner->collisionQueued)
+        return true;
+
+    /*
+     * If allocation previously failed, the fallback scan
+     * will find this corner. No need to attempt another
+     * allocation here.
+     */
+    if (terrainCollisionQueueFallback)
+        return true;
+
+    /*
+     * Reset the queue when everything has been consumed.
+     */
+    if (terrainCollisionQueueRead == terrainCollisionQueueCount) {
+        terrainCollisionQueueRead = 0;
+        terrainCollisionQueueCount = 0;
+    }
+
+    /*
+     * Compact consumed entries if the queue is full.
+     */
+    if (
+        terrainCollisionQueueCount >= terrainCollisionQueueCapacity &&
+        terrainCollisionQueueRead > 0
+    ) {
+        size_t remaining =
+            terrainCollisionQueueCount - terrainCollisionQueueRead;
+
+        SDL_memmove(
+            terrainCollisionQueue,
+            terrainCollisionQueue + terrainCollisionQueueRead,
+            remaining * sizeof(TerrainCoord)
+        );
+
+        terrainCollisionQueueCount = remaining;
+        terrainCollisionQueueRead = 0;
+    }
+
+    /*
+     * Grow the queue if necessary.
+     */
+    if (terrainCollisionQueueCount >= terrainCollisionQueueCapacity) {
+        size_t newCapacity =
+            terrainCollisionQueueCapacity == 0
+                ? 128
+                : terrainCollisionQueueCapacity * 2;
+
+        if (
+            newCapacity < terrainCollisionQueueCapacity ||
+            newCapacity > SIZE_MAX / sizeof(TerrainCoord)
+        ) {
+            terrainCollisionQueueFallback = true;
+            return true;
+        }
+
+        TerrainCoord *newQueue = SDL_realloc(
+            terrainCollisionQueue,
+            newCapacity * sizeof(TerrainCoord)
+        );
+
+        if (!newQueue) {
+            terrainCollisionQueueFallback = true;
+            return true;
+        }
+
+        terrainCollisionQueue = newQueue;
+        terrainCollisionQueueCapacity = newCapacity;
+    }
+
+    terrainCollisionQueue[terrainCollisionQueueCount++] = (TerrainCoord) {
+        .x = x,
+        .y = y,
+        .z = z
+    };
+
+    corner->collisionQueued = true;
+
+    return true;
+}
+
+
+static Corner *findTerrainCorner(TerrainCoord coord) {
+    int64_t districtX = floorDiv32(coord.x);
+    int64_t districtY = floorDiv32(coord.y);
+    int64_t districtZ = floorDiv32(coord.z);
+
+    District *district = voxelWorldFindDistrict(
+        &theWorld,
+        districtX,
+        districtY,
+        districtZ
+    );
+
+    if (!district)
+        return NULL;
+
+    return voxelDistrictFindCorner(
+        district,
+        positiveMod32(coord.x),
+        positiveMod32(coord.y),
+        positiveMod32(coord.z)
+    );
+}
+
+
+/*
+ * Emergency path used only if queue allocation fails.
+ *
+ * It scans all loaded corners, rebuilding dirty collision
+ * meshes and clearing their queued flags. This is deliberately
+ * a recovery path, not the normal per-frame path.
+ */
+static void rebuildAllDirtyTerrainCollisions(void) {
+    bool failed = false;
+
+    for (c_each(dit, DistrictMap, theWorld.districts)) {
+        District *district = dit.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            corner->collisionQueued = false;
+
+            if (!corner->collisionDirty)
+                continue;
+
+            int64_t globalX =
+                district->x * DISTRICT_CORNER_COUNT + corner->x;
+
+            int64_t globalY =
+                district->y * DISTRICT_CORNER_COUNT + corner->y;
+
+            int64_t globalZ =
+                district->z * DISTRICT_CORNER_COUNT + corner->z;
+
+            if (!rebuildTerrainCornerCollision(
+                corner,
+                globalX,
+                globalY,
+                globalZ
+            )) {
+                failed = true;
+            }
+        }
+    }
+
+    terrainCollisionQueueRead = 0;
+    terrainCollisionQueueCount = 0;
+
+    /*
+     * Keep fallback enabled if any rebuild failed.
+     * The next processing pass will retry dirty corners.
+     */
+    terrainCollisionQueueFallback = failed;
+}
+
+
+static void processTerrainCollisionQueue(size_t maxRebuilds) {
+    if (!theWorldInitialized)
+        return;
+
+    if (terrainCollisionQueueFallback) {
+        rebuildAllDirtyTerrainCollisions();
+        return;
+    }
+
+    /*
+     * Snapshot the end of the queue. Anything added after
+     * this point is processed on the next frame.
+     */
+    const size_t queueEnd = terrainCollisionQueueCount;
+
+    size_t rebuilt = 0;
+
+    while (
+        terrainCollisionQueueRead < queueEnd &&
+        rebuilt < maxRebuilds
+    ) {
+        TerrainCoord coord =
+            terrainCollisionQueue[terrainCollisionQueueRead++];
+
+        Corner *corner = findTerrainCorner(coord);
+
+        /*
+         * The corner may have been unloaded since it was queued.
+         */
+        if (!corner)
+            continue;
+
+        corner->collisionQueued = false;
+
+        if (!corner->collisionDirty)
+            continue;
+
+        ++rebuilt;
+
+        if (!rebuildTerrainCornerCollision(
+            corner,
+            coord.x,
+            coord.y,
+            coord.z
+        )) {
+            /*
+             * Don't retry immediately. Switch to the fallback
+             * path on the next frame instead.
+             */
+            terrainCollisionQueueFallback = true;
+            break;
+        }
+    }
+
+    if (terrainCollisionQueueRead == terrainCollisionQueueCount) {
+        terrainCollisionQueueRead = 0;
+        terrainCollisionQueueCount = 0;
+    }
+}
+
+
+static void terrainCollisionQueueShutdown(void) {
+    SDL_free(terrainCollisionQueue);
+
+    terrainCollisionQueue = NULL;
+    terrainCollisionQueueRead = 0;
+    terrainCollisionQueueCount = 0;
+    terrainCollisionQueueCapacity = 0;
+    terrainCollisionQueueFallback = false;
+}
+
+// --------------------------------------------------
 // Terrain result application
 // --------------------------------------------------
 
@@ -2102,7 +2353,7 @@ static void applyTerrainResult(TerrainResult *result) {
         }
     }
 
-    rebuildTerrainCornerCollision(
+    queueTerrainCornerCollision(
         corner,
         result->coord.x,
         result->coord.y,
@@ -2801,16 +3052,16 @@ static void ensureTerrainAroundCamera(void) {
         }
     }
 
-    /*
-     * These run every frame, not just when the camera enters
-     * a new corner. Completed jobs are applied incrementally.
-     */
     processTerrainResults(centerX, centerY, centerZ);
 
     queueTerrainAroundCamera(
         centerX,
         centerY,
         centerZ
+    );
+
+    processTerrainCollisionQueue(
+        TERRAIN_COLLISION_REBUILDS_PER_FRAME
     );
 }
 
@@ -3538,28 +3789,34 @@ static bool setTerrainBlock(
                     positiveMod32(cz)
                 );
 
-                if (!corner || !corner->dirty)
+                                if (!corner)
                     continue;
 
-                if (!voxelRebuildCorner(corner)) {
-                    SDL_Log(
-                        "Failed to rebuild edited terrain corner "
-                        "(%lld, %lld, %lld)",
-                        (long long)cx,
-                        (long long)cy,
-                        (long long)cz
-                    );
+                /*
+                 * Mesh rebuilding remains synchronous for now.
+                 * Collision rebuilding is deferred to the queue.
+                 */
+                if (corner->dirty) {
+                    if (!voxelRebuildCorner(corner)) {
+                        SDL_Log(
+                            "Failed to rebuild edited terrain corner "
+                            "(%lld, %lld, %lld)",
+                            (long long)cx,
+                            (long long)cy,
+                            (long long)cz
+                        );
 
-                    return false;
+                        return false;
+                    }
                 }
 
-                if (!rebuildTerrainCornerCollision(
-                    corner,
-                    cx,
-                    cy,
-                    cz
-                )) {
-                    return false;
+                if (corner->collisionDirty) {
+                    queueTerrainCornerCollision(
+                        corner,
+                        cx,
+                        cy,
+                        cz
+                    );
                 }
             }
         }
@@ -3905,6 +4162,7 @@ static void gameUnload(void) {
      * still need to be released before world teardown.
      */
     terrainWorkersShutdown();
+    terrainCollisionQueueShutdown();
     terrainNoiseShutdown();
 
     if (theWorldInitialized) {

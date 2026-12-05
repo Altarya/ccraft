@@ -4,6 +4,28 @@
 VoxelWorld theWorld;
 uint64_t worldSeed = 0;
 
+static bool rebuildOneAssembly(
+    VoxelWorld *world,
+    VoxelAssembly *assembly
+) {
+    bool success = true;
+
+    if (assembly->dirty || assembly->gpuDirty) {
+        if (!voxelAssemblyRebuildMesh(assembly))
+            success = false;
+    }
+
+    if (assembly->collisionDirty) {
+        if (!voxelAssemblyRebuildCollision(assembly))
+            success = false;
+    }
+
+    if (!success)
+        voxelWorldQueueAssembly(world, assembly);
+
+    return success;
+}
+
 bool voxelWorldInit(VoxelWorld *world) {
     if (!world)
         return false;
@@ -85,6 +107,7 @@ void voxelWorldDestroy(VoxelWorld *world) {
     AssemblyMap_drop(&world->assemblies);
 
     SDL_memset(world, 0, sizeof(*world));
+    SDL_free(world->dirtyAssemblyIds);
 }
 
 bool voxelWorldRemoveDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z) {
@@ -146,6 +169,9 @@ VoxelAssembly *voxelWorldCreateAssembly(VoxelWorld *world) {
         assembly
     );
 
+    assembly->world = world;
+    voxelWorldQueueAssembly(world, assembly);
+
     // Zero indicates that the ID space is exhausted.
     // UINT64_MAX itself can still be used.
     if (id == UINT64_MAX)
@@ -180,25 +206,108 @@ bool voxelWorldRemoveAssembly(VoxelWorld *world, uint64_t id) {
     return true;
 }
 
-bool voxelWorldRebuildDirtyAssemblies(VoxelWorld *world) {
+bool voxelWorldProcessDirtyAssemblies(
+    VoxelWorld *world,
+    size_t maxAssemblies
+) {
     if (!world)
         return false;
 
     bool success = true;
+    size_t processed = 0;
 
     for (c_each(it, AssemblyMap, world->assemblies)) {
+        if (processed >= maxAssemblies)
+            break;
+
         VoxelAssembly *assembly = it.ref->second;
 
-        if (assembly->dirty &&
-            !voxelAssemblyRebuildMesh(assembly)) {
-            success = false;
+        if (!assembly)
+            continue;
+
+        if (!assembly->dirty && !assembly->collisionDirty)
+            continue;
+
+        ++processed;
+
+        if (assembly->dirty) {
+            if (!voxelAssemblyRebuildMesh(assembly))
+                success = false;
         }
 
-        if (assembly->collisionDirty &&
-            !voxelAssemblyRebuildCollision(assembly)) {
-            success = false;
+        if (assembly->collisionDirty) {
+            if (!voxelAssemblyRebuildCollision(assembly))
+                success = false;
         }
     }
 
     return success;
 }
+
+bool voxelWorldRebuildDirtyAssemblies(VoxelWorld *world) {
+    return voxelWorldProcessDirtyAssemblies(world, SIZE_MAX);
+}
+
+bool voxelWorldQueueAssembly(
+    VoxelWorld *world,
+    VoxelAssembly *assembly
+) {
+    if (!world || !assembly)
+        return false;
+
+    if (assembly->rebuildQueued)
+        return true;
+
+    if (world->assemblyQueueFallback)
+        return true;
+
+    if (world->dirtyAssemblyRead > 0) {
+        size_t remaining =
+            world->dirtyAssemblyCount - world->dirtyAssemblyRead;
+
+        SDL_memmove(
+            world->dirtyAssemblyIds,
+            world->dirtyAssemblyIds + world->dirtyAssemblyRead,
+            remaining * sizeof(uint64_t)
+        );
+
+        world->dirtyAssemblyCount = remaining;
+        world->dirtyAssemblyRead = 0;
+    }
+
+    if (world->dirtyAssemblyCount ==
+        world->dirtyAssemblyCapacity) {
+
+        size_t capacity = world->dirtyAssemblyCapacity
+            ? world->dirtyAssemblyCapacity * 2
+            : 64;
+
+        if (capacity < world->dirtyAssemblyCapacity ||
+            capacity > SIZE_MAX / sizeof(uint64_t)) {
+            world->assemblyQueueFallback = true;
+            return false;
+        }
+
+        uint64_t *ids = SDL_realloc(
+            world->dirtyAssemblyIds,
+            capacity * sizeof(uint64_t)
+        );
+
+        if (!ids) {
+            world->assemblyQueueFallback = true;
+            return false;
+        }
+
+        world->dirtyAssemblyIds = ids;
+        world->dirtyAssemblyCapacity = capacity;
+    }
+
+    world->dirtyAssemblyIds[
+        world->dirtyAssemblyCount++
+    ] = assembly->id;
+
+    assembly->rebuildQueued = true;
+
+    return true;
+}
+
