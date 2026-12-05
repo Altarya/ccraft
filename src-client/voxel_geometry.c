@@ -500,18 +500,48 @@ static void buildCornerSlope(
     GeometryPoint a = point(x0, 0.0f, z0);
     GeometryPoint b = point(x1, 0.0f, z0);
     GeometryPoint c = point(x0, 0.0f, z1);
+    GeometryPoint d = point(x1, 0.0f, z1);
+
     GeometryPoint peak = point(x1, rise, z1);
 
     GeometryPoint inside = point(
-        (a.x + b.x + c.x + peak.x) * 0.25f,
-        (a.y + b.y + c.y + peak.y) * 0.25f,
-        (a.z + b.z + c.z + peak.z) * 0.25f
+        (x0 + x1) * 0.5f,
+        rise * 0.2f,
+        (z0 + z1) * 0.5f
     );
 
-    addOrientedTriangle(builder, a, c, b, inside, r, g, blue);
-    addOrientedTriangle(builder, a, b, peak, inside, r, g, blue);
-    addOrientedTriangle(builder, b, c, peak, inside, r, g, blue);
-    addOrientedTriangle(builder, c, a, peak, inside, r, g, blue);
+    /* Full square bottom. */
+    addOrientedQuad(
+        builder, a, c, d, b,
+        inside, r, g, blue
+    );
+
+    /* Two vertical back faces. */
+    addOrientedQuad(
+        builder, a, b, peak, c,
+        inside, r, g, blue
+    );
+
+    /* Sloped surfaces. */
+    addOrientedTriangle(
+        builder, a, b, peak,
+        inside, r, g, blue
+    );
+
+    addOrientedTriangle(
+        builder, b, d, peak,
+        inside, r, g, blue
+    );
+
+    addOrientedTriangle(
+        builder, d, c, peak,
+        inside, r, g, blue
+    );
+
+    addOrientedTriangle(
+        builder, c, a, peak,
+        inside, r, g, blue
+    );
 }
 
 /*
