@@ -270,6 +270,39 @@ static void appendSegmentBox(
     }
 }
 
+static bool samePosition(
+    const Vertex3D *a,
+    const Vertex3D *b
+) {
+    return
+        fabsf(a->x - b->x) < 0.0001f &&
+        fabsf(a->y - b->y) < 0.0001f &&
+        fabsf(a->z - b->z) < 0.0001f;
+}
+
+static bool trianglesShareEdge(
+    const Vertex3D *a0,
+    const Vertex3D *a1,
+    const Vertex3D *b0,
+    const Vertex3D *b1
+) {
+    return
+        (samePosition(a0, b0) && samePosition(a1, b1)) ||
+        (samePosition(a0, b1) && samePosition(a1, b0));
+}
+
+static bool trianglesAreCoplanar(
+    const Vertex3D *a,
+    const Vertex3D *b
+) {
+    const float normalDot =
+        a->nx * b->nx +
+        a->ny * b->ny +
+        a->nz * b->nz;
+
+    return normalDot > 0.9999f;
+}
+
 static bool buildOutline(
     Mesh *mesh,
     const Block *block,
@@ -285,18 +318,28 @@ static bool buildOutline(
     if (!voxelBuildBlockGeometry(*block, &geometry))
         return false;
 
+    const uint32_t triangleCount = geometry.indexCount / 3;
+
+    if (triangleCount == 0) {
+        voxelGeometryDestroy(&geometry);
+        return false;
+    }
+
     /*
-     * Each triangle contributes three candidate edges.
-     * Duplicate edges are harmless visually, and this also
-     * outlines the actual triangulated shape rather than a cube.
+     * At most three edges per triangle, with each edge box
+     * using 24 vertices and 36 indices.
      */
-    const uint32_t maxEdges = geometry.indexCount;
+    const uint32_t maxEdges = triangleCount * 3;
 
-    mesh->vertexCount = maxEdges * 24;
-    mesh->indexCount = maxEdges * 36;
+    mesh->vertices = calloc(
+        maxEdges * 24,
+        sizeof(Vertex3D)
+    );
 
-    mesh->vertices = calloc(mesh->vertexCount, sizeof(Vertex3D));
-    mesh->indices = calloc(mesh->indexCount, sizeof(uint32_t));
+    mesh->indices = calloc(
+        maxEdges * 36,
+        sizeof(uint32_t)
+    );
 
     if (!mesh->vertices || !mesh->indices) {
         free(mesh->vertices);
@@ -310,29 +353,77 @@ static bool buildOutline(
     uint32_t vertexOffset = 0;
     uint32_t indexOffset = 0;
 
-    for (uint32_t i = 0; i + 2 < geometry.indexCount; i += 3) {
-        const uint32_t triangleIndices[3] = {
-            geometry.indices[i],
-            geometry.indices[i + 1],
-            geometry.indices[i + 2]
+    for (uint32_t t = 0; t < triangleCount; ++t) {
+        const uint32_t ia[3] = {
+            geometry.indices[t * 3],
+            geometry.indices[t * 3 + 1],
+            geometry.indices[t * 3 + 2]
+        };
+
+        const Vertex3D *a[3] = {
+            &geometry.vertices[ia[0]],
+            &geometry.vertices[ia[1]],
+            &geometry.vertices[ia[2]]
         };
 
         for (int edge = 0; edge < 3; ++edge) {
-            const Vertex3D *va =
-                &geometry.vertices[triangleIndices[edge]];
+            const int next = (edge + 1) % 3;
 
-            const Vertex3D *vb =
-                &geometry.vertices[triangleIndices[(edge + 1) % 3]];
+            bool internalQuadEdge = false;
 
-            const float a[3] = { va->x, va->y, va->z };
-            const float c[3] = { vb->x, vb->y, vb->z };
+            /*
+             * Search every other triangle for a shared,
+             * coplanar edge. Such an edge is the diagonal
+             * between the two triangles of a quad.
+             */
+            for (uint32_t other = 0; other < triangleCount; ++other) {
+                if (other == t)
+                    continue;
+
+                const uint32_t ib[3] = {
+                    geometry.indices[other * 3],
+                    geometry.indices[other * 3 + 1],
+                    geometry.indices[other * 3 + 2]
+                };
+
+                const Vertex3D *b0 = &geometry.vertices[ib[0]];
+                const Vertex3D *b1 = &geometry.vertices[ib[1]];
+                const Vertex3D *b2 = &geometry.vertices[ib[2]];
+
+                if (!trianglesAreCoplanar(a[0], b0))
+                    continue;
+
+                if (
+                    trianglesShareEdge(a[edge], a[next], b0, b1) ||
+                    trianglesShareEdge(a[edge], a[next], b1, b2) ||
+                    trianglesShareEdge(a[edge], a[next], b2, b0)
+                ) {
+                    internalQuadEdge = true;
+                    break;
+                }
+            }
+
+            if (internalQuadEdge)
+                continue;
+
+            const float start[3] = {
+                a[edge]->x,
+                a[edge]->y,
+                a[edge]->z
+            };
+
+            const float end[3] = {
+                a[next]->x,
+                a[next]->y,
+                a[next]->z
+            };
 
             appendSegmentBox(
                 mesh,
                 &vertexOffset,
                 &indexOffset,
-                a,
-                c,
+                start,
+                end,
                 OUTLINE_THICKNESS * 0.5f,
                 r,
                 g,
