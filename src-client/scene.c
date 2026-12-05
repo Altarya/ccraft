@@ -475,7 +475,7 @@ static void throwCubeFromCamera(void) {
 #define TERRAIN_DETAIL_FREQUENCY      0.035f
 #define TERRAIN_LAKES_FREQUENCY       0.008f
 
-#define TERRAIN_WORKER_COUNT             16
+#define TERRAIN_WORKER_COUNT             8
 #define TERRAIN_JOB_QUEUE_CAPACITY       4096
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
 #define TERRAIN_PENDING_CAPACITY         8192
@@ -4568,12 +4568,6 @@ static void inputGame(void *_event) {
                 mouseKeys[SDL_SCANCODE_LALT] ||
                 mouseKeys[SDL_SCANCODE_RALT];
 
-            /*
-            * Alt + scroll: select block geometry.
-            *
-            * Shape selection takes priority if both modifiers
-            * happen to be held.
-            */
             if (altHeld) {
                 selectedBlockShape = (
                     selectedBlockShape +
@@ -4587,12 +4581,6 @@ static void inputGame(void *_event) {
                 );
             }
 
-            /*
-            * Shift + scroll: change block height.
-            *
-            * Height is stored in tenths of a voxel.
-            * Keep it between 1 and 10 to avoid zero-sized blocks.
-            */
             else if (shiftHeld) {
                 selectedBlockHeight += direction;
 
@@ -4608,11 +4596,6 @@ static void inputGame(void *_event) {
                 );
             }
 
-            /*
-            * Normal scroll: select material.
-            *
-            * BLOCK_AIR is intentionally excluded.
-            */
             else {
                 const int blockCount = BLOCK_TYPE_COUNT - 1;
 

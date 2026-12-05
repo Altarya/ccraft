@@ -34,5 +34,6 @@ void physicsDestroyStaticMesh(b3BodyId bodyId, b3MeshData *meshData);
 b3BodyId physicsCreateDynamicCompoundBoxes(b3Pos position, const PhysicsBox *boxes, size_t boxCount, float gravityScale);
 bool physicsGetBodyMass(b3BodyId bodyId, float *mass);
 b3BodyId physicsCreateDynamicCompoundHulls(b3Pos position, const PhysicsConvexHull *hulls, size_t hullCount, float gravityScale);
+b3BodyId physicsCreateDynamicCompound(b3Pos position, const PhysicsBox *boxes, size_t boxCount, const PhysicsConvexHull *hulls, size_t hullCount, float gravityScale);
 
 #endif

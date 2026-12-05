@@ -564,3 +564,125 @@ b3BodyId physicsCreateDynamicCompoundHulls(b3Pos position, const PhysicsConvexHu
 
     return bodyId;
 }
+
+b3BodyId physicsCreateDynamicCompound(
+    b3Pos position,
+    const PhysicsBox *boxes,
+    size_t boxCount,
+    const PhysicsConvexHull *hulls,
+    size_t hullCount,
+    float gravityScale
+) {
+    if (!physicsInitialized ||
+        !isfinite(gravityScale) ||
+        (boxCount > 0 && !boxes) ||
+        (hullCount > 0 && !hulls) ||
+        (boxCount == 0 && hullCount == 0))
+        return b3_nullBodyId;
+
+    b3BodyId bodyId = createDynamicBody(position, 1.0f);
+
+    if (!b3Body_IsValid(bodyId))
+        return b3_nullBodyId;
+
+    b3Body_SetGravityScale(bodyId, gravityScale);
+
+    // Attach merged box shapes.
+    for (size_t i = 0; i < boxCount; ++i) {
+        const PhysicsBox *box = &boxes[i];
+
+        if (!isfinite(box->center.x) ||
+            !isfinite(box->center.y) ||
+            !isfinite(box->center.z) ||
+            !isfinite(box->halfExtents.x) ||
+            !isfinite(box->halfExtents.y) ||
+            !isfinite(box->halfExtents.z) ||
+            !isfinite(box->density) ||
+            box->halfExtents.x <= 0.0f ||
+            box->halfExtents.y <= 0.0f ||
+            box->halfExtents.z <= 0.0f ||
+            box->density <= 0.0f) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+
+        b3BoxHull hull = b3MakeOffsetBoxHull(
+            box->halfExtents.x,
+            box->halfExtents.y,
+            box->halfExtents.z,
+            box->center
+        );
+
+        b3ShapeDef shapeDef = b3DefaultShapeDef();
+        shapeDef.density = box->density;
+        shapeDef.updateBodyMass = false;
+
+        b3ShapeId shapeId = b3CreateHullShape(
+            bodyId,
+            &shapeDef,
+            &hull.base
+        );
+
+        if (!b3Shape_IsValid(shapeId)) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+    }
+
+    // Attach special convex hull shapes.
+    for (size_t i = 0; i < hullCount; ++i) {
+        const PhysicsConvexHull *source = &hulls[i];
+
+        if (!source->vertices ||
+            source->vertexCount < 4 ||
+            !isfinite(source->density) ||
+            source->density <= 0.0f) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+
+        for (int v = 0; v < source->vertexCount; ++v) {
+            const b3Vec3 *p = &source->vertices[v];
+
+            if (!isfinite(p->x) ||
+                !isfinite(p->y) ||
+                !isfinite(p->z)) {
+                physicsDestroyBody(bodyId);
+                return b3_nullBodyId;
+            }
+        }
+
+        b3HullData *hull = b3CreateHull(
+            source->vertices,
+            source->vertexCount,
+            source->vertexCount
+        );
+
+        if (!hull) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+
+        b3ShapeDef shapeDef = b3DefaultShapeDef();
+        shapeDef.density = source->density;
+        shapeDef.updateBodyMass = false;
+
+        b3ShapeId shapeId = b3CreateHullShape(
+            bodyId,
+            &shapeDef,
+            hull
+        );
+
+        b3DestroyHull(hull);
+
+        if (!b3Shape_IsValid(shapeId)) {
+            physicsDestroyBody(bodyId);
+            return b3_nullBodyId;
+        }
+    }
+
+    // Calculate mass and inertia once for the entire compound.
+    b3Body_ApplyMassFromShapes(bodyId);
+
+    return bodyId;
+}

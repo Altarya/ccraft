@@ -150,23 +150,318 @@ static void destroyHullStorage(
  *
  * Crossed planes and water do not produce collision.
  */
-static bool buildCollisionHulls(
+typedef struct {
+    AssemblyBlockKey key;
+    float density;
+    bool consumed;
+} CollisionCell;
+
+static int compareCollisionCells(
+    const void *a,
+    const void *b
+) {
+    const CollisionCell *ca = a;
+    const CollisionCell *cb = b;
+
+    if (ca->key.x != cb->key.x)
+        return (ca->key.x > cb->key.x) -
+               (ca->key.x < cb->key.x);
+
+    if (ca->key.y != cb->key.y)
+        return (ca->key.y > cb->key.y) -
+               (ca->key.y < cb->key.y);
+
+    return (ca->key.z > cb->key.z) -
+           (ca->key.z < cb->key.z);
+}
+
+static size_t findCollisionCell(
+    const CollisionCell *cells,
+    size_t count,
+    int64_t x,
+    int64_t y,
+    int64_t z
+) {
+    size_t low = 0;
+    size_t high = count;
+
+    while (low < high) {
+        size_t middle = low + (high - low) / 2;
+        const AssemblyBlockKey *key = &cells[middle].key;
+
+        int comparison = 0;
+
+        if (key->x != x)
+            comparison = (key->x > x) ? 1 : -1;
+        else if (key->y != y)
+            comparison = (key->y > y) ? 1 : -1;
+        else if (key->z != z)
+            comparison = (key->z > z) ? 1 : -1;
+
+        if (comparison < 0)
+            low = middle + 1;
+        else if (comparison > 0)
+            high = middle;
+        else
+            return middle;
+    }
+
+    return SIZE_MAX;
+}
+
+static bool collisionCoordinate(
+    int64_t base,
+    size_t offset,
+    int64_t *result
+) {
+    if (offset > (size_t)INT64_MAX)
+        return false;
+
+    int64_t value = (int64_t)offset;
+
+    if (base > INT64_MAX - value)
+        return false;
+
+    *result = base + value;
+    return true;
+}
+
+static bool collisionCellAvailable(
+    const CollisionCell *cells,
+    size_t count,
+    int64_t x,
+    int64_t y,
+    int64_t z,
+    float density
+) {
+    size_t index = findCollisionCell(
+        cells, count, x, y, z
+    );
+
+    return index != SIZE_MAX &&
+           !cells[index].consumed &&
+           cells[index].density == density;
+}
+
+/*
+ * Greedily merge adjacent full cubes into rectangular boxes.
+ *
+ * Expansion order:
+ *   1. X
+ *   2. Y
+ *   3. Z
+ *
+ * Every source cube is consumed exactly once.
+ */
+static bool buildMergedCollisionBoxes(
+    CollisionCell *cells,
+    size_t cellCount,
+    PhysicsBox *boxes,
+    size_t *boxCountOut
+) {
+    if (!boxCountOut)
+        return false;
+
+    *boxCountOut = 0;
+
+    if (cellCount == 0)
+        return true;
+
+    qsort(
+        cells,
+        cellCount,
+        sizeof(*cells),
+        compareCollisionCells
+    );
+
+    size_t boxCount = 0;
+
+    for (size_t i = 0; i < cellCount; ++i) {
+        CollisionCell *seed = &cells[i];
+
+        if (seed->consumed)
+            continue;
+
+        const int64_t x = seed->key.x;
+        const int64_t y = seed->key.y;
+        const int64_t z = seed->key.z;
+        const float density = seed->density;
+
+        size_t width = 1;
+        size_t height = 1;
+        size_t depth = 1;
+
+        int64_t targetX;
+        int64_t targetY;
+        int64_t targetZ;
+
+        // Expand along X.
+        while (width < cellCount &&
+               collisionCoordinate(x, width, &targetX) &&
+               collisionCellAvailable(
+                   cells, cellCount,
+                   targetX, y, z,
+                   density
+               )) {
+            ++width;
+        }
+
+        // Expand along Y if the entire next row is available.
+        while (height < cellCount) {
+            if (!collisionCoordinate(y, height, &targetY))
+                break;
+
+            bool canExpand = true;
+
+            for (size_t dx = 0; dx < width; ++dx) {
+                if (!collisionCoordinate(x, dx, &targetX) ||
+                    !collisionCellAvailable(
+                        cells, cellCount,
+                        targetX, targetY, z,
+                        density
+                    )) {
+                    canExpand = false;
+                    break;
+                }
+            }
+
+            if (!canExpand)
+                break;
+
+            ++height;
+        }
+
+        // Expand along Z if the entire next plane is available.
+        while (depth < cellCount) {
+            if (!collisionCoordinate(z, depth, &targetZ))
+                break;
+
+            bool canExpand = true;
+
+            for (size_t dy = 0; dy < height && canExpand; ++dy) {
+                if (!collisionCoordinate(y, dy, &targetY)) {
+                    canExpand = false;
+                    break;
+                }
+
+                for (size_t dx = 0; dx < width; ++dx) {
+                    if (!collisionCoordinate(x, dx, &targetX) ||
+                        !collisionCellAvailable(
+                            cells, cellCount,
+                            targetX, targetY, targetZ,
+                            density
+                        )) {
+                        canExpand = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!canExpand)
+                break;
+
+            ++depth;
+        }
+
+        // Mark every voxel in the resulting box as consumed.
+        for (size_t dz = 0; dz < depth; ++dz) {
+            if (!collisionCoordinate(z, dz, &targetZ))
+                return false;
+
+            for (size_t dy = 0; dy < height; ++dy) {
+                if (!collisionCoordinate(y, dy, &targetY))
+                    return false;
+
+                for (size_t dx = 0; dx < width; ++dx) {
+                    if (!collisionCoordinate(x, dx, &targetX))
+                        return false;
+
+                    size_t index = findCollisionCell(
+                        cells,
+                        cellCount,
+                        targetX,
+                        targetY,
+                        targetZ
+                    );
+
+                    if (index == SIZE_MAX ||
+                        cells[index].consumed ||
+                        cells[index].density != density)
+                        return false;
+
+                    cells[index].consumed = true;
+                }
+            }
+        }
+
+        // Calculate the box center in assembly-local coordinates.
+        double centerX = (double)x + (double)width * 0.5;
+        double centerY = (double)y + (double)height * 0.5;
+        double centerZ = (double)z + (double)depth * 0.5;
+
+        if (!isfinite(centerX) ||
+            !isfinite(centerY) ||
+            !isfinite(centerZ) ||
+            fabs(centerX) > FLT_MAX ||
+            fabs(centerY) > FLT_MAX ||
+            fabs(centerZ) > FLT_MAX)
+            return false;
+
+        boxes[boxCount++] = (PhysicsBox) {
+            .center = {
+                (float)centerX,
+                (float)centerY,
+                (float)centerZ
+            },
+            .halfExtents = {
+                (float)width * 0.5f,
+                (float)height * 0.5f,
+                (float)depth * 0.5f
+            },
+            .density = density
+        };
+    }
+
+    *boxCountOut = boxCount;
+    return true;
+}
+
+static bool isFullCollisionCube(Block block)
+{
+    return block.shape == BLOCK_SHAPE_CUBE &&
+           block.width == BLOCK_MAX_DIMENSION &&
+           block.height == BLOCK_MAX_DIMENSION &&
+           block.depth == BLOCK_MAX_DIMENSION;
+}
+
+/*
+ * Produces:
+ *   - greedily merged PhysicsBox shapes for full cubes;
+ *   - convex hulls for special shapes.
+ */
+static bool buildCollisionGeometry(
     const VoxelAssembly *assembly,
-    AssemblyHullStorage **storageOut,
+    PhysicsBox **boxesOut,
+    size_t *boxCountOut,
+    AssemblyHullStorage **hullsOut,
     size_t *hullCountOut,
     bool *hasCloudOut
 ) {
     if (!assembly ||
-        !storageOut ||
+        !boxesOut ||
+        !boxCountOut ||
+        !hullsOut ||
         !hullCountOut ||
         !hasCloudOut)
         return false;
 
-    *storageOut = NULL;
+    *boxesOut = NULL;
+    *boxCountOut = 0;
+    *hullsOut = NULL;
     *hullCountOut = 0;
     *hasCloudOut = false;
 
-    size_t blockCount = 0;
+    size_t collidableCount = 0;
 
     for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
         Block block = it.ref->second;
@@ -182,23 +477,38 @@ static bool buildCollisionHulls(
 
         if (properties->collidable &&
             voxelBlockHasCollision(block))
-            ++blockCount;
+            ++collidableCount;
     }
 
-    if (blockCount == 0)
+    if (collidableCount == 0)
         return true;
 
-    if (blockCount > SIZE_MAX / sizeof(AssemblyHullStorage))
+    if (collidableCount > SIZE_MAX / sizeof(CollisionCell) ||
+        collidableCount > SIZE_MAX / sizeof(PhysicsBox) ||
+        collidableCount > SIZE_MAX / sizeof(AssemblyHullStorage))
         return false;
 
-    AssemblyHullStorage *storage = SDL_calloc(
-        blockCount,
-        sizeof(*storage)
+    CollisionCell *cells = SDL_malloc(
+        collidableCount * sizeof(*cells)
     );
 
-    if (!storage)
-        return false;
+    PhysicsBox *boxes = SDL_malloc(
+        collidableCount * sizeof(*boxes)
+    );
 
+    AssemblyHullStorage *hulls = SDL_calloc(
+        collidableCount,
+        sizeof(*hulls)
+    );
+
+    if (!cells || !boxes || !hulls) {
+        SDL_free(cells);
+        SDL_free(boxes);
+        SDL_free(hulls);
+        return false;
+    }
+
+    size_t cellCount = 0;
     size_t hullCount = 0;
 
     for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
@@ -215,34 +525,36 @@ static bool buildCollisionHulls(
             !isfinite(properties->density))
             goto fail;
 
+        if (isFullCollisionCube(block)) {
+            cells[cellCount++] = (CollisionCell) {
+                .key = it.ref->first,
+                .density = properties->density,
+                .consumed = false
+            };
+
+            continue;
+        }
+
+        // Special shapes retain their individual convex hulls.
         VoxelGeometry geometry = {0};
 
         if (!voxelBuildBlockGeometry(block, &geometry))
             goto fail;
 
-        /*
-         * Empty geometry has no physical volume.
-         * This can occur with zero-height or zero-rise shapes.
-         */
         if (geometry.vertexCount == 0) {
             voxelGeometryDestroy(&geometry);
             continue;
         }
 
         if (geometry.vertexCount < 4 ||
-            geometry.vertexCount > INT_MAX) {
-            voxelGeometryDestroy(&geometry);
-            goto fail;
-        }
-
-        if (geometry.vertexCount >
-            SIZE_MAX / sizeof(b3Vec3)) {
+            geometry.vertexCount > INT_MAX ||
+            geometry.vertexCount > SIZE_MAX / sizeof(b3Vec3)) {
             voxelGeometryDestroy(&geometry);
             goto fail;
         }
 
         b3Vec3 *vertices = SDL_malloc(
-            (size_t)geometry.vertexCount * sizeof(b3Vec3)
+            (size_t)geometry.vertexCount * sizeof(*vertices)
         );
 
         if (!vertices) {
@@ -253,9 +565,14 @@ static bool buildCollisionHulls(
         for (uint32_t i = 0; i < geometry.vertexCount; ++i) {
             const Vertex3D *source = &geometry.vertices[i];
 
-            double x = (double)source->x + (double)it.ref->first.x;
-            double y = (double)source->y + (double)it.ref->first.y;
-            double z = (double)source->z + (double)it.ref->first.z;
+            double x = (double)source->x +
+                       (double)it.ref->first.x;
+
+            double y = (double)source->y +
+                       (double)it.ref->first.y;
+
+            double z = (double)source->z +
+                       (double)it.ref->first.z;
 
             if (!isfinite(x) ||
                 !isfinite(y) ||
@@ -275,9 +592,9 @@ static bool buildCollisionHulls(
             };
         }
 
-        storage[hullCount].vertices = vertices;
+        hulls[hullCount].vertices = vertices;
 
-        storage[hullCount].hull = (PhysicsConvexHull) {
+        hulls[hullCount].hull = (PhysicsConvexHull) {
             .vertices = vertices,
             .vertexCount = (int)geometry.vertexCount,
             .density = properties->density
@@ -288,13 +605,30 @@ static bool buildCollisionHulls(
         voxelGeometryDestroy(&geometry);
     }
 
-    *storageOut = storage;
+    size_t boxCount = 0;
+
+    if (!buildMergedCollisionBoxes(
+        cells,
+        cellCount,
+        boxes,
+        &boxCount
+    ))
+        goto fail;
+
+    SDL_free(cells);
+
+    *boxesOut = boxes;
+    *boxCountOut = boxCount;
+    *hullsOut = hulls;
     *hullCountOut = hullCount;
 
     return true;
 
 fail:
-    destroyHullStorage(storage, blockCount);
+    SDL_free(cells);
+    SDL_free(boxes);
+    destroyHullStorage(hulls, collidableCount);
+
     *hasCloudOut = false;
 
     return false;
@@ -819,12 +1153,18 @@ bool voxelAssemblyRebuildCollision(VoxelAssembly *assembly)
     if (!assembly)
         return false;
 
+    PhysicsBox *boxes = NULL;
+    size_t boxCount = 0;
+
     AssemblyHullStorage *storage = NULL;
     size_t hullCount = 0;
+
     bool hasCloud = false;
 
-    if (!buildCollisionHulls(
+    if (!buildCollisionGeometry(
         assembly,
+        &boxes,
+        &boxCount,
         &storage,
         &hullCount,
         &hasCloud
@@ -832,40 +1172,43 @@ bool voxelAssemblyRebuildCollision(VoxelAssembly *assembly)
         return false;
     }
 
-    // No collidable geometry means no physics body.
-    if (hullCount == 0) {
+    // No collision geometry means no physics body.
+    if (boxCount == 0 && hullCount == 0) {
         physicsDestroyBody(assembly->physicsBody);
 
         assembly->physicsBody = b3_nullBodyId;
         assembly->collisionDirty = false;
 
+        SDL_free(boxes);
         destroyHullStorage(storage, hullCount);
 
         return true;
     }
 
-    /*
-     * Build a contiguous descriptor array. The vertex arrays remain
-     * owned by AssemblyHullStorage until Box3D has copied the hulls.
-     */
     if (hullCount > SIZE_MAX / sizeof(PhysicsConvexHull)) {
+        SDL_free(boxes);
         destroyHullStorage(storage, hullCount);
         return false;
     }
 
-    PhysicsConvexHull *hulls = SDL_malloc(
-        hullCount * sizeof(*hulls)
-    );
+    PhysicsConvexHull *hulls = NULL;
 
-    if (!hulls) {
-        destroyHullStorage(storage, hullCount);
-        return false;
+    if (hullCount > 0) {
+        hulls = SDL_malloc(
+            hullCount * sizeof(*hulls)
+        );
+
+        if (!hulls) {
+            SDL_free(boxes);
+            destroyHullStorage(storage, hullCount);
+            return false;
+        }
+
+        for (size_t i = 0; i < hullCount; ++i)
+            hulls[i] = storage[i].hull;
     }
 
-    for (size_t i = 0; i < hullCount; ++i)
-        hulls[i] = storage[i].hull;
-
-    // Preserve the current physics state.
+    // Preserve the existing physics state.
     b3Pos position = assembly->position;
     b3Quat rotation = b3Quat_identity;
 
@@ -896,13 +1239,16 @@ bool voxelAssemblyRebuildCollision(VoxelAssembly *assembly)
 
     const float gravityScale = hasCloud ? 0.0f : 1.0f;
 
-    b3BodyId newBody = physicsCreateDynamicCompoundHulls(
+    b3BodyId newBody = physicsCreateDynamicCompound(
         position,
+        boxes,
+        boxCount,
         hulls,
         hullCount,
         gravityScale
     );
 
+    SDL_free(boxes);
     SDL_free(hulls);
     destroyHullStorage(storage, hullCount);
 
