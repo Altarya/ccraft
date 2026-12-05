@@ -95,11 +95,5 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
 }
 
 void tickCamera(vec3 position, float offset) {
-    if(camera.isAttached) {
-        vec3 toMove;
-        glm_vec3_add(position, (vec3){0.0f, offset/2.0f, 0.0f}, toMove);
-        glm_vec3_add(toMove, camera.position, camera.position);
-    } else {
-        glm_vec3_add(camera.position, position, camera.position);
-    }
+    glm_vec3_add(camera.position, position, camera.position);
 }

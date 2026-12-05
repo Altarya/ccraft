@@ -1,10 +1,6 @@
 
 #include "player.h"
 
-#include <float.h>
-#include <math.h>
-#include <string.h>
-
 /*
  * Project Borealis / HL2-style movement.
  *
@@ -21,6 +17,9 @@
 #define PM_STANDING_HEIGHT         1.3716f
 #define PM_CROUCHING_HEIGHT        0.9144f
 #define PM_STAND_CLEARANCE_MARGIN  0.01f
+#define PM_DEFAULT_STEP_HEIGHT     0.3429f
+#define PM_DEFAULT_JUMP_BUFFER     0.12f
+#define PM_STEP_PROGRESS_EPSILON   0.001f
 
 #define PM_PI 3.14159265358979323846f
 
@@ -196,6 +195,11 @@ static bool pmFindGround(
     bool grounded = false;
     bool surfing = false;
 
+    float best_ground_dot = -1.0f;
+
+    movement->ground_normal =
+        pmVec3(0.0f, 1.0f, 0.0f);
+
     for (int i = 0; i < contacts->count; ++i) {
         b3Vec3 normal =
             contacts->planes[i].plane.normal;
@@ -207,6 +211,11 @@ static bool pmFindGround(
 
         if (up_dot >= min_ground_normal) {
             grounded = true;
+
+            if (up_dot > best_ground_dot) {
+                best_ground_dot = up_dot;
+                movement->ground_normal = normal;
+            }
         } else if (up_dot > 0.01f) {
             surfing = true;
         }
@@ -215,6 +224,185 @@ static bool pmFindGround(
     movement->surfing = surfing && !grounded;
 
     return grounded;
+}
+
+static bool pmTryStep(
+    PlayerMovement *movement,
+    b3Vec3 start,
+    b3Vec3 horizontal_translation,
+    b3Vec3 ordinary_position,
+    float ordinary_progress
+)
+{
+    if (movement->config.step_height <= 0.0f) {
+        return false;
+    }
+
+    const float step_clearance = 0.02f;
+
+    const b3Vec3 up = pmVec3(
+        0.0f,
+        movement->config.step_height + step_clearance,
+        0.0f
+    );
+
+    const b3Vec3 down = pmVec3(
+        0.0f,
+        -(movement->config.step_height * 2.0f +
+        movement->config.ground_probe_distance),
+        0.0f
+    );
+
+    // First, make sure there is room above the player.
+    float up_fraction = b3World_CastMover(
+        movement->world,
+        start,
+        &movement->capsule,
+        up,
+        movement->query_filter,
+        NULL,
+        NULL
+    );
+
+    if (up_fraction < 0.999f) {
+        return false;
+    }
+
+    b3Vec3 raised_position = pmAdd(start, up);
+
+    // Move forward while elevated.
+    float forward_fraction = b3World_CastMover(
+        movement->world,
+        raised_position,
+        &movement->capsule,
+        horizontal_translation,
+        movement->query_filter,
+        NULL,
+        NULL
+    );
+
+    if (forward_fraction <= PM_EPSILON) {
+        return false;
+    }
+
+    b3Vec3 forward_position = pmAdd(
+        raised_position,
+        pmScale(horizontal_translation, forward_fraction)
+    );
+
+    // Find the landing surface.
+    float down_fraction = b3World_CastMover(
+        movement->world,
+        forward_position,
+        &movement->capsule,
+        down,
+        movement->query_filter,
+        NULL,
+        NULL
+    );
+
+    if (down_fraction >= 0.999f) {
+        return false;
+    }
+
+    b3Vec3 candidate_position = pmAdd(
+        forward_position,
+        pmScale(down, down_fraction)
+    );
+
+    // Validate that we actually climbed something.
+    float height_gained =
+        candidate_position.y - start.y;
+
+    printf(
+    "\nSTEP DEBUG\n"
+        "  start:    (%.4f, %.4f, %.4f)\n"
+        "  up:       fraction=%.4f\n"
+        "  raised:   (%.4f, %.4f, %.4f)\n"
+        "  forward:  fraction=%.4f\n"
+        "  forward:  (%.4f, %.4f, %.4f)\n"
+        "  down:     fraction=%.4f\n"
+        "  down vec: (%.4f, %.4f, %.4f)\n"
+        "  landing:  (%.4f, %.4f, %.4f)\n"
+        "  gain:     %.4f\n",
+        start.x, start.y, start.z,
+        up_fraction,
+        raised_position.x, raised_position.y, raised_position.z,
+        forward_fraction,
+        forward_position.x, forward_position.y, forward_position.z,
+        down_fraction,
+        down.x, down.y, down.z,
+        candidate_position.x, candidate_position.y, candidate_position.z,
+        height_gained
+    );
+
+    if (height_gained < PM_STEP_PROGRESS_EPSILON ||
+        height_gained > movement->config.step_height +
+                        movement->config.ground_probe_distance) {
+        return false;
+    }
+
+    // Validate the landing surface.
+    b3Vec3 previous_position = movement->position;
+    movement->position = candidate_position;
+
+    PMContactContext contacts;
+
+    // Probe farther down specifically for step landing validation.
+    memset(&contacts, 0, sizeof(contacts));
+
+    b3Capsule probe = movement->capsule;
+
+    probe.center1.y -= 0.15f;
+    probe.center2.y -= 0.15f;
+
+    b3World_CollideMover(
+        movement->world,
+        movement->position,
+        &probe,
+        movement->query_filter,
+        pmCollectPlanes,
+        &contacts
+    );
+
+    bool candidate_grounded = pmFindGround(
+        movement,
+        &contacts
+    );
+
+    movement->position = previous_position;
+
+    if (!candidate_grounded) {
+        return false;
+    }
+
+    // Compare horizontal progress against ordinary movement.
+    b3Vec3 candidate_delta = pmHorizontal(
+        pmSub(candidate_position, start)
+    );
+
+    b3Vec3 ordinary_delta = pmHorizontal(
+        pmSub(ordinary_position, start)
+    );
+
+    float candidate_progress = pmLength(candidate_delta);
+
+    (void)ordinary_progress;
+
+    if (candidate_progress <=
+        pmLength(ordinary_delta) + PM_STEP_PROGRESS_EPSILON) {
+        return false;
+    }
+
+    movement->position = (b3Vec3){candidate_position.x, candidate_position.y+0.15f, candidate_position.z};
+    movement->grounded = true;
+    movement->surfing = false;
+
+    if (movement->velocity.y < 0.0f) {
+        movement->velocity.y = 0.0f;
+    }
+
+    return true;
 }
 
 /* ---------------------------------------------------------
@@ -440,12 +628,11 @@ static void pmMoveCapsule(
         delta_time
     );
 
-    /*
-     * Sweep the capsule through the world.
-     */
+    b3Vec3 start = movement->position;
+
     float fraction = b3World_CastMover(
         movement->world,
-        movement->position,
+        start,
         &movement->capsule,
         translation,
         movement->query_filter,
@@ -455,14 +642,44 @@ static void pmMoveCapsule(
 
     fraction = pmClamp(fraction, 0.0f, 1.0f);
 
-    movement->position = pmAdd(
-        movement->position,
+    b3Vec3 ordinary_position = pmAdd(
+        start,
         pmScale(translation, fraction)
     );
 
+    float ordinary_progress = pmLength(
+        pmHorizontal(pmSub(ordinary_position, start))
+    );
+
     /*
-     * Collect collision planes at the new position.
+     * Try stepping only when:
+     * - We started grounded.
+     * - We are moving horizontally.
+     * - The ordinary movement was obstructed.
+     *
+     * Do not step while surfing or jumping.
      */
+    if (movement->was_grounded &&
+        !movement->surfing &&
+        fraction < 0.999f &&
+        pmLengthSquared(pmHorizontal(translation)) > PM_EPSILON)
+    {
+        b3Vec3 horizontal_translation =
+            pmHorizontal(translation);
+
+        if (movement->velocity.y <= PM_EPSILON && pmTryStep(
+            movement,
+            start,
+            horizontal_translation,
+            ordinary_position,
+            ordinary_progress
+        )) {
+            return;
+        }
+    }
+
+    movement->position = ordinary_position;
+
     PMContactContext contacts;
 
     pmGetContacts(
@@ -472,9 +689,6 @@ static void pmMoveCapsule(
     );
 
     if (contacts.count > 0) {
-        /*
-         * Resolve remaining overlap.
-         */
         b3PlaneSolverResult result = b3SolvePlanes(
             pmVec3(0.0f, 0.0f, 0.0f),
             contacts.planes,
@@ -486,9 +700,6 @@ static void pmMoveCapsule(
             result.delta
         );
 
-        /*
-         * Clip velocity against collision planes.
-         */
         movement->velocity = b3ClipVector(
             movement->velocity,
             contacts.planes,
@@ -496,9 +707,6 @@ static void pmMoveCapsule(
         );
     }
 
-    /*
-     * Recheck ground state after movement.
-     */
     pmGetContacts(
         movement,
         &contacts,
@@ -510,18 +718,10 @@ static void pmMoveCapsule(
         &contacts
     );
 
-    /*
-     * A player moving upward must not be considered
-     * grounded just because the short ground probe still
-     * reaches the floor.
-     */
     if (movement->velocity.y > PM_EPSILON) {
         movement->grounded = false;
     }
 
-    /*
-     * Stop downward velocity when grounded.
-     */
     if (movement->grounded && movement->velocity.y < 0.0f) {
         movement->velocity.y = 0.0f;
     }
@@ -568,7 +768,10 @@ void playerMovementInit(
         .max_walkable_slope = 45.57f,
         .ground_probe_distance = 0.06f,
 
-        .auto_bhop = true
+        .auto_bhop = false,
+
+        .step_height = PM_DEFAULT_STEP_HEIGHT+0.2f,
+        .jump_buffer_duration = PM_DEFAULT_JUMP_BUFFER,
     };
 
     movement->current_speed_limit =
@@ -591,6 +794,10 @@ void playerMovementInit(
     movement->grounded = false;
     movement->surfing = false;
     movement->jump_was_held = false;
+
+    movement->jump_buffer_remaining = 0.0f;
+    movement->ground_normal = pmVec3(0.0f, 1.0f, 0.0f);
+    movement->was_grounded = false;
 }
 
 /* ---------------------------------------------------------
@@ -646,6 +853,8 @@ void playerMovementUpdate(
         movement->grounded = false;
     }
 
+    movement->was_grounded = movement->grounded;
+
     /*
      * Select movement speed.
      */
@@ -700,12 +909,31 @@ void playerMovementUpdate(
      * Holding jump automatically jumps on landing
      * when auto_bhop is enabled.
      */
-    bool wants_jump =
+    // Detect a new jump press, including a held-key rising edge.
+    bool new_jump_press =
         jump_pressed ||
+        (jump_held && !movement->jump_was_held);
+
+    // Refresh the buffer on a new press.
+    if (new_jump_press) {
+        movement->jump_buffer_remaining =
+            movement->config.jump_buffer_duration;
+    } else {
+        movement->jump_buffer_remaining = fmaxf(
+            0.0f,
+            movement->jump_buffer_remaining - delta_time
+        );
+    }
+
+    // A buffered press always permits jumping.
+    // Holding jump only permits automatic repeated jumps.
+    bool wants_jump =
+        movement->jump_buffer_remaining > 0.0f ||
         (movement->config.auto_bhop && jump_held);
 
     if (movement->grounded && wants_jump) {
         pmJump(movement);
+        movement->jump_buffer_remaining = 0.0f;
     }
 
     /*
@@ -811,4 +1039,8 @@ void playerMovementSetPosition(
 
     movement->capsule.radius =
         movement->config.radius;
+
+    movement->jump_buffer_remaining = 0.0f;
+    movement->ground_normal = pmVec3(0.0f, 1.0f, 0.0f);
+    movement->was_grounded = false;
 }

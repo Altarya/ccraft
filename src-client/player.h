@@ -1,5 +1,5 @@
-#ifndef PLAYER_MOVEMENT_H
-#define PLAYER_MOVEMENT_H
+#ifndef PLAYER_MOVEMENTHED
+#define PLAYER_MOVEMENTHED
 
 #include "physics.h"
 
@@ -27,6 +27,9 @@ typedef struct PlayerMovementConfig {
     float max_walkable_slope;
     float ground_probe_distance;
 
+    float step_height;
+    float jump_buffer_duration;
+
     bool auto_bhop;
 } PlayerMovementConfig;
 
@@ -34,13 +37,10 @@ typedef struct PlayerMovement {
     b3WorldId world;
     b3QueryFilter query_filter;
 
-    // World position of the capsule's bottom sphere center.
     b3Vec3 position;
 
-    // World-space velocity, in metres per second.
     b3Vec3 velocity;
 
-    // Capsule coordinates relative to position.
     b3Capsule capsule;
 
     PlayerMovementConfig config;
@@ -51,32 +51,15 @@ typedef struct PlayerMovement {
     bool jump_was_held;
 
     float current_speed_limit;
+    float jump_buffer_remaining;
+
+    b3Vec3 ground_normal;
+
+    bool was_grounded;
 } PlayerMovement;
 
-void playerMovementInit(
-    PlayerMovement *movement,
-    b3WorldId world,
-    b3QueryFilter query_filter,
-    b3Vec3 position
-);
-
-void playerMovementUpdate(
-    PlayerMovement *movement,
-    float delta_time,
-    float move_forward,
-    float move_right,
-    b3Vec3 camera_forward,
-    b3Vec3 camera_right,
-    bool jump_held,
-    bool jump_pressed,
-    bool crouching,
-    bool walking,
-    bool sprinting
-);
-
-void playerMovementSetPosition(
-    PlayerMovement *movement,
-    b3Vec3 position
-);
+void playerMovementInit(PlayerMovement *movement, b3WorldId world, b3QueryFilter query_filter, b3Vec3 position);
+void playerMovementUpdate(PlayerMovement *movement, float delta_time, float move_forward, float move_right, b3Vec3 camera_forward, b3Vec3 camera_right, bool jump_held, bool jump_pressed, bool crouching, bool walking, bool sprinting);
+void playerMovementSetPosition(PlayerMovement *movement, b3Vec3 position);
 
 #endif

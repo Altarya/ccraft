@@ -70,8 +70,8 @@ static IslandAssemblyMap islandAssemblies;
 static bool islandAssembliesInitialized = false;
 
 static b3BodyId physicsTestPlatformBody = {0};
-static b3BodyId physicsTestBodies[3] = {0};
-static GPUMesh physicsTestMeshes[5];
+static b3BodyId physicsTestBodies[6] = {0};
+static GPUMesh physicsTestMeshes[8];
 
 static bool physicsTestMeshReady[5] = { false };
 static bool physicsTestSceneInitialized = false;
@@ -186,7 +186,7 @@ static bool createPhysicsTestScene(void) {
     physicsTestPlatformPosition[1] =
         camera.position[1] + 2.5f;
 
-    const float platformWidth = 10.0f;
+    const float platformWidth = 15.0f;
     const float platformDepth = 8.0f;
 
     Mesh platform = primitivePlane(
@@ -221,17 +221,57 @@ static bool createPhysicsTestScene(void) {
     );
     objectPosition[1] += 8.0f;
 
+    float cubeHalf = 0.5f;
     physicsTestBodies[0] = physicsCreateDynamicBox(
         (b3Pos){
             objectPosition[0],
             objectPosition[1],
             objectPosition[2]
         },
-        (b3Vec3){ 0.5f, 0.5f, 0.5f },
+        (b3Vec3){ cubeHalf, cubeHalf, cubeHalf },
         1.0f
     );
 
     if (!b3Body_IsValid(physicsTestBodies[0]))
+        goto fail;
+
+    physicsTestBodies[3] = physicsCreateDynamicBox(
+        (b3Pos){
+            objectPosition[0]+0.75f+0.5f+0.25f+0.3f,
+            objectPosition[1],
+            objectPosition[2]
+        },
+        (b3Vec3){ cubeHalf*0.25f, cubeHalf*0.25f, cubeHalf*0.25f },
+        1.0f
+    );
+
+    if (!b3Body_IsValid(physicsTestBodies[3]))
+        goto fail;
+
+    physicsTestBodies[4] = physicsCreateDynamicBox(
+        (b3Pos){
+            objectPosition[0]+0.75f+0.5f+0.1f,
+            objectPosition[1],
+            objectPosition[2]
+        },
+        (b3Vec3){ cubeHalf*0.5f, cubeHalf*0.5f, cubeHalf*0.5f },
+        1.0f
+    );
+
+    if (!b3Body_IsValid(physicsTestBodies[3]))
+        goto fail;
+
+    physicsTestBodies[5] = physicsCreateDynamicBox(
+        (b3Pos){
+            objectPosition[0]+0.75f,
+            objectPosition[1],
+            objectPosition[2]
+        },
+        (b3Vec3){ cubeHalf*0.75f, cubeHalf*0.75f, cubeHalf*0.75f },
+        1.0f
+    );
+
+    if (!b3Body_IsValid(physicsTestBodies[3]))
         goto fail;
 
     glm_vec3_copy(
@@ -280,6 +320,21 @@ static bool createPhysicsTestScene(void) {
         (vec4){ 1.0f, 0.45f, 0.1f, 1.0f }
     );
 
+    Mesh cube3 = primitiveCube(
+        0.5f/2.0f,
+        (vec4){ 1.0f, 0.75f, 0.5f, 1.0f }
+    );
+
+    Mesh cube4 = primitiveCube(
+        0.5f,
+        (vec4){ 1.0f, 0.95f, 0.8f, 1.0f }
+    );
+
+    Mesh cube5 = primitiveCube(
+        0.75f,
+        (vec4){ 0.5f, 1.0f, 0.9f, 1.0f }
+    );
+
     if (!uploadPhysicsTestMesh(1, &cube))
         goto fail;
 
@@ -310,6 +365,15 @@ static bool createPhysicsTestScene(void) {
     );
 
     if (!uploadPhysicsTestMesh(4, &cube2))
+        goto fail;
+
+    if (!uploadPhysicsTestMesh(5, &cube3))
+        goto fail;
+
+    if (!uploadPhysicsTestMesh(6, &cube4))
+        goto fail;
+
+    if (!uploadPhysicsTestMesh(7, &cube5))
         goto fail;
 
     physicsTestSceneInitialized = true;
@@ -3816,6 +3880,24 @@ static void gameRender(void) {
             NULL
         );
 
+        renderPhysicsTestBody(
+            physicsTestBodies[3],
+            &physicsTestMeshes[5],
+            NULL
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[4],
+            &physicsTestMeshes[6],
+            NULL
+        );
+    
+        renderPhysicsTestBody(
+            physicsTestBodies[5],
+            &physicsTestMeshes[7],
+            NULL
+        );
+
         for (int i = 0; i < thrownCubeCount; ++i) {
             renderPhysicsTestBody(
                 thrownCubes[i],
@@ -3931,6 +4013,7 @@ static void inputGame(void *_event) {
     const bool *keys = SDL_GetKeyboardState(NULL);
     if (keys[SDL_SCANCODE_F1]) camera.isAttached = !camera.isAttached; //Noclip
     if (keys[SDL_SCANCODE_F2]) terrainGenEnabled = !terrainGenEnabled; //Toggle terrain gen
+    if (keys[SDL_SCANCODE_F3]) player.config.auto_bhop = !player.config.auto_bhop; //Toggle autobhop
 
     if (!camera.isAttached) {
         vec3 camPos = { 0 };
@@ -4125,7 +4208,7 @@ static void gameTick(void) {
         glm_vec3_copy(
             (vec3) {
                 player.position.x,
-                player.position.y + (playerInput.crouching ? 0.1f : 0.7f),
+                player.position.y + (player.crouching ? 0.1f : 0.7f),
                 player.position.z
             },
             camera.position
