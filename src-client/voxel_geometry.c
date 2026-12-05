@@ -571,7 +571,13 @@ static void buildPyramidSlope(
         (z0 + z1) * 0.5f
     );
 
-    addOrientedTriangle(builder, a, d, c, inside, r, g, blue);
+    /* Full square bottom. */
+    addOrientedQuad(
+        builder, a, d, c, b,
+        inside, r, g, blue
+    );
+
+    /* Four sloped faces. */
     addOrientedTriangle(builder, a, b, peak, inside, r, g, blue);
     addOrientedTriangle(builder, b, c, peak, inside, r, g, blue);
     addOrientedTriangle(builder, c, d, peak, inside, r, g, blue);
