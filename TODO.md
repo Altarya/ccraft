@@ -19,6 +19,5 @@
 
 # Terrain must:
 - Trees
-- Cave entrances on the surface
 - Ravines
 - Clouds (made of cloud blocks)
