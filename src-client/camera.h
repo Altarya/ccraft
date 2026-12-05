@@ -34,6 +34,10 @@ struct Camera {
 
     float landOffset;
     float landVelocity;
+
+    float velocityPitch;
+    float velocityPitchResponse;
+    float velocityPitchScale;
 };
 extern struct Camera camera;
 

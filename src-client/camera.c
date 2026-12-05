@@ -49,6 +49,9 @@ struct Camera createCamera(float fov, uint64_t frameDelta, float sensitivity) {
     self.rollAngle = glm_rad(2.0f);
     self.eyeHeight = 0.7f;
     self.eyeHeightResponse = 12.0f;
+    self.velocityPitch = 0.0f;
+    self.velocityPitchResponse = 6.0f;
+    self.velocityPitchScale = 0.012f;
 
     updateCamera(&self, frameDelta, width, height);
     return self;
@@ -58,7 +61,7 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
     float dt = (float)frameDelta / 1000000000.0f;
 
     // Apply mouse input first.
-    if (self->controlEnabled) {
+    if (self->controlEnabled && dt > 0.0f) {
         float mouseMov =
             (float)frameDelta /
             (self->sensitivity * 100000.0f);
@@ -78,7 +81,8 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
     if (self->yaw < 0.0f)
         self->yaw += TAU;
 
-    // Calculate viewing direction.
+    // ---- Base camera orientation ----
+
     vec3 dir = {
         cosf(self->pitch) * sinf(self->yaw),
         sinf(self->pitch),
@@ -103,8 +107,78 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
 
     glm_vec3_normalize(self->up);
 
-    // PBMovement-style velocity-based camera roll.
-    float sideSpeed = glm_vec3_dot(
+    // ---- Velocity-based camera pitch ----
+
+    vec3 horizontalForward = {
+        sinf(self->yaw),
+        0.0f,
+        cosf(self->yaw)
+    };
+
+    float forwardSpeed = glm_vec3_dot(
+        self->movement,
+        horizontalForward
+    );
+
+    float verticalSpeed = self->movement[1];
+
+    float targetVelocityPitch =
+        (forwardSpeed + verticalSpeed * 2.0f) * 0.012f;
+
+    const float maxVelocityPitch = glm_rad(6.0f);
+
+    targetVelocityPitch = fmaxf(
+        -maxVelocityPitch,
+        fminf(maxVelocityPitch, targetVelocityPitch)
+    );
+
+    float pitchAlpha = 1.0f - expf(-6.0f * dt);
+
+    self->velocityPitch +=
+        (targetVelocityPitch - self->velocityPitch) * pitchAlpha;
+
+    // Apply pitch to a separate direction vector.
+    // Keep self->direction as the original camera direction.
+    float pitchC = cosf(self->velocityPitch);
+    float pitchS = sinf(self->velocityPitch);
+
+    vec3 pitchCross;
+    vec3 viewDirection;
+
+    glm_vec3_cross(
+        self->right,
+        self->direction,
+        pitchCross
+    );
+
+    glm_vec3_scale(
+        self->direction,
+        pitchC,
+        viewDirection
+    );
+
+    glm_vec3_muladds(
+        pitchCross,
+        pitchS,
+        viewDirection
+    );
+
+    glm_vec3_normalize(viewDirection);
+
+    // Recalculate up using the tilted direction.
+    vec3 viewUp;
+
+    glm_vec3_cross(
+        viewDirection,
+        self->right,
+        viewUp
+    );
+
+    glm_vec3_normalize(viewUp);
+
+    // ---- Camera roll ----
+
+    float sideSpeed = -glm_vec3_dot(
         self->movement,
         self->right
     );
@@ -114,66 +188,67 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
     if (self->rollSpeed > 0.0f && self->rollAngle > 0.0f) {
         float amount = glm_clamp(
             sideSpeed / self->rollSpeed,
-            -1.0f,
-            1.0f
+            -2.5f,
+            2.5f
         );
 
         targetRoll = amount * self->rollAngle;
     }
 
-    // Smooth camera roll.
     float rollAlpha = 1.0f - expf(-10.0f * dt);
 
     self->roll +=
         (targetRoll - self->roll) * rollAlpha;
 
-    // Rotate camera up around viewing direction.
+    // Rotate the corrected up vector around the tilted direction.
     float c = cosf(self->roll);
     float s = sinf(self->roll);
 
     vec3 rolledUp;
-    vec3 cross;
+    vec3 rollCross;
 
     glm_vec3_cross(
-        self->direction,
-        self->up,
-        cross
+        viewDirection,
+        viewUp,
+        rollCross
     );
 
-    glm_vec3_scale(self->up, c, rolledUp);
+    glm_vec3_scale(viewUp, c, rolledUp);
 
     glm_vec3_muladds(
-        cross,
+        rollCross,
         s,
         rolledUp
     );
 
     glm_vec3_normalize(rolledUp);
 
+    // ---- Camera position effects ----
+
     vec3 eye;
     vec3 center;
 
     glm_vec3_copy(self->position, eye);
 
-    // Vertical head bob and landing impact.
+    // Head bob and landing impact.
     eye[1] += self->bobVertical + self->landOffset;
 
-    // Small horizontal head movement.
+    // Horizontal head bob.
     eye[0] += self->right[0] * self->bobLateral;
     eye[2] += self->right[2] * self->bobLateral;
 
-    glm_vec3_add(eye, self->direction, center);
-
-    glm_lookat(eye, center, rolledUp, self->view);
+    // Build the final view direction from the adjusted orientation.
+    glm_vec3_add(eye, viewDirection, center);
 
     glm_lookat(
-        self->position,
+        eye,
         center,
         rolledUp,
         self->view
     );
 
-    // Projection.
+    // ---- Projection ----
+
     self->aspect = (float)_width / (float)_height;
 
     glm_perspective(
@@ -194,9 +269,15 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
         self->hudproj
     );
 
-    // Frustum.
+    // ---- Frustum ----
+
     mat4 viewProj;
-    glm_mat4_mul(self->proj, self->view, viewProj);
+
+    glm_mat4_mul(
+        self->proj,
+        self->view,
+        viewProj
+    );
 
     glm_frustum_planes(viewProj, self->frustum);
 
@@ -239,7 +320,7 @@ void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool wa
             camera.bobPhase = fmodf(camera.bobPhase, TAU);
     }
 
-    float amplitude = 0.008f;
+    float amplitude = 0.04f;
 
     if (walking)
         amplitude *= 0.75f;
@@ -257,7 +338,7 @@ void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool wa
 
     camera.bobLateral =
         sinf(camera.bobPhase) *
-        amplitude * 0.2f *
+        amplitude * 0.5f *
         camera.bobWeight;
 
     // ---- Landing spring ----
