@@ -217,9 +217,14 @@ static void addTriangle(
         };
     }
 
+    /*
+    * The renderer uses BGFX_STATE_CULL_CCW.
+    * Reverse triangle winding while retaining the outward-facing
+    * normals calculated above.
+    */
     builder->mesh.indices[builder->mesh.indexCount++] = base;
-    builder->mesh.indices[builder->mesh.indexCount++] = base + 1;
     builder->mesh.indices[builder->mesh.indexCount++] = base + 2;
+    builder->mesh.indices[builder->mesh.indexCount++] = base + 1;
 
     builder->mesh.vertexCount += 3;
 }
@@ -636,6 +641,189 @@ bool voxelBlockHasCollision(Block block)
     return true;
 }
 
+/*
+ * A full cube can completely occlude one face of an adjacent cube.
+ *
+ * Partial blocks and non-cube shapes are deliberately excluded:
+ * they cannot guarantee that the entire neighbouring face is hidden.
+ */
+static bool isFullOccludingCube(Block block)
+{
+    return
+        block.type > BLOCK_AIR &&
+        block.type < BLOCK_TYPE_COUNT &&
+        block.type != BLOCK_WATER &&
+        block.shape == BLOCK_SHAPE_CUBE &&
+        block.width == BLOCK_MAX_DIMENSION &&
+        block.height == BLOCK_MAX_DIMENSION &&
+        block.depth == BLOCK_MAX_DIMENSION;
+}
+
+/*
+ * Append a quad using four shared vertices and six indices.
+ *
+ * Normals are explicitly supplied, so reversing the triangle winding
+ * for the renderer does not affect lighting.
+ */
+static void addIndexedQuad(
+    GeometryBuilder *builder,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    GeometryPoint d,
+    GeometryPoint normal,
+    float r,
+    float g,
+    float blue
+) {
+    if (builder->failed)
+        return;
+
+    if (!reserveGeometry(builder, 4) ||
+        !reserveIndices(builder, 6))
+        return;
+
+    uint32_t base = builder->mesh.vertexCount;
+
+    GeometryPoint points[4] = { a, b, c, d };
+
+    for (int i = 0; i < 4; ++i) {
+        Vertex3D *v = &builder->mesh.vertices[base + i];
+
+        *v = (Vertex3D) {
+            .x = points[i].x,
+            .y = points[i].y,
+            .z = points[i].z,
+
+            .nx = normal.x,
+            .ny = normal.y,
+            .nz = normal.z,
+
+            .u = points[i].x,
+            .v = points[i].z,
+
+            .r = r,
+            .g = g,
+            .b = blue,
+            .a = 1.0f
+        };
+    }
+
+    /*
+     * Reverse winding to match BGFX_STATE_CULL_CCW.
+     */
+    uint32_t *indices =
+        &builder->mesh.indices[builder->mesh.indexCount];
+
+    indices[0] = base;
+    indices[1] = base + 2;
+    indices[2] = base + 1;
+
+    indices[3] = base;
+    indices[4] = base + 3;
+    indices[5] = base + 2;
+
+    builder->mesh.vertexCount += 4;
+    builder->mesh.indexCount += 6;
+}
+
+/*
+ * Builds only the exposed faces of a full cube.
+ *
+ * The padded block array means that neighbouring cells are available
+ * even when the current block lies on a corner boundary.
+ */
+static void addVisibleCubeFaces(
+    GeometryBuilder *builder,
+    const Block blocks[CORNER_PADDED_VOLUME],
+    int x,
+    int y,
+    int z,
+    Block block
+) {
+    float r, g, blue;
+
+    getBlockColor(
+        (BlockType)block.type,
+        &r,
+        &g,
+        &blue
+    );
+
+    GeometryPoint p000 = point(x,     y,     z);
+    GeometryPoint p001 = point(x,     y,     z + 1);
+    GeometryPoint p010 = point(x,     y + 1, z);
+    GeometryPoint p011 = point(x,     y + 1, z + 1);
+
+    GeometryPoint p100 = point(x + 1, y,     z);
+    GeometryPoint p101 = point(x + 1, y,     z + 1);
+    GeometryPoint p110 = point(x + 1, y + 1, z);
+    GeometryPoint p111 = point(x + 1, y + 1, z + 1);
+
+    Block left = blocks[CORNER_BLOCK_INDEX(x - 1, y, z)];
+    Block right = blocks[CORNER_BLOCK_INDEX(x + 1, y, z)];
+
+    Block below = blocks[CORNER_BLOCK_INDEX(x, y - 1, z)];
+    Block above = blocks[CORNER_BLOCK_INDEX(x, y + 1, z)];
+
+    Block back = blocks[CORNER_BLOCK_INDEX(x, y, z - 1)];
+    Block front = blocks[CORNER_BLOCK_INDEX(x, y, z + 1)];
+
+    if (!isFullOccludingCube(below)) {
+        addIndexedQuad(
+            builder,
+            p000, p100, p101, p001,
+            point(0, -1, 0),
+            r, g, blue
+        );
+    }
+
+    if (!isFullOccludingCube(above)) {
+        addIndexedQuad(
+            builder,
+            p010, p011, p111, p110,
+            point(0, 1, 0),
+            r, g, blue
+        );
+    }
+
+    if (!isFullOccludingCube(left)) {
+        addIndexedQuad(
+            builder,
+            p000, p001, p011, p010,
+            point(-1, 0, 0),
+            r, g, blue
+        );
+    }
+
+    if (!isFullOccludingCube(right)) {
+        addIndexedQuad(
+            builder,
+            p100, p110, p111, p101,
+            point(1, 0, 0),
+            r, g, blue
+        );
+    }
+
+    if (!isFullOccludingCube(back)) {
+        addIndexedQuad(
+            builder,
+            p000, p010, p110, p100,
+            point(0, 0, -1),
+            r, g, blue
+        );
+    }
+
+    if (!isFullOccludingCube(front)) {
+        addIndexedQuad(
+            builder,
+            p001, p101, p111, p011,
+            point(0, 0, 1),
+            r, g, blue
+        );
+    }
+}
+
 static bool appendMesh(
     GeometryBuilder *builder,
     const Mesh *source,
@@ -700,18 +888,43 @@ bool voxelBuildMeshFromBlocks(
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
-                const Block block =
-                    blocks[CORNER_BLOCK_INDEX(x, y, z)];
+                Block block = blocks[
+                    CORNER_BLOCK_INDEX(x, y, z)
+                ];
 
                 if (block.type == BLOCK_AIR)
                     continue;
 
+                /*
+                 * Fast path: full cubes.
+                 *
+                 * No temporary geometry allocation, and internal
+                 * faces between solid cubes are never generated.
+                 */
+                if (isFullOccludingCube(block)) {
+                    addVisibleCubeFaces(
+                        &builder,
+                        blocks,
+                        x,
+                        y,
+                        z,
+                        block
+                    );
+
+                    if (builder.failed)
+                        goto fail;
+
+                    continue;
+                }
+
+                /*
+                 * Slow path: slabs, ramps, crossed blocks,
+                 * partial cubes and other custom geometry.
+                 */
                 VoxelGeometry geometry = {0};
 
-                if (!voxelBuildBlockGeometry(block, &geometry)) {
-                    builder.failed = true;
-                    break;
-                }
+                if (!voxelBuildBlockGeometry(block, &geometry))
+                    goto fail;
 
                 bool success = appendMesh(
                     &builder,
@@ -723,25 +936,16 @@ bool voxelBuildMeshFromBlocks(
 
                 voxelGeometryDestroy(&geometry);
 
-                if (!success) {
-                    builder.failed = true;
-                    break;
-                }
+                if (!success)
+                    goto fail;
             }
-
-            if (builder.failed)
-                break;
         }
-
-        if (builder.failed)
-            break;
-    }
-
-    if (builder.failed) {
-        voxelGeometryDestroy(&builder.mesh);
-        return false;
     }
 
     *out = builder.mesh;
     return true;
+
+fail:
+    voxelGeometryDestroy(&builder.mesh);
+    return false;
 }
