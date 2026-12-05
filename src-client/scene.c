@@ -497,8 +497,8 @@ static void throwCubeFromCamera(void) {
 #define TERRAIN_DETAIL_FREQUENCY      0.035f
 #define TERRAIN_LAKES_FREQUENCY       0.008f
 
-#define TERRAIN_WORKER_COUNT             8
-#define TERRAIN_JOB_QUEUE_CAPACITY       4096
+#define TERRAIN_WORKER_COUNT             4
+#define TERRAIN_JOB_QUEUE_CAPACITY       2048
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
 #define TERRAIN_PENDING_CAPACITY         8192
 
@@ -4451,7 +4451,7 @@ static void setupLoad(void) {
      */
     ensureTerrainAroundCamera();
 
-    terrainGenEnabled = false;
+    terrainGenEnabled = true;
 }
 
 static void setupUnload(void) {

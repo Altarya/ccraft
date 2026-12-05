@@ -49,8 +49,8 @@ static void appendQuad(
     }
 
     const uint32_t indices[] = {
-        base, base + 2, base + 1,
-        base, base + 3, base + 2
+        base, base + 1, base + 2,
+        base, base + 2, base + 3
     };
 
     memcpy(
@@ -158,17 +158,6 @@ static void appendSegmentBox(
         }
     }
 
-    const float faces[6][4][3] = {
-        {
-            {p[0][0],p[0][1],p[0][2]},
-            {p[0][0],p[0][1],p[0][2]},
-            {p[0][0],p[0][1],p[0][2]},
-            {p[0][0],p[0][1],p[0][2]}
-        }
-    };
-
-    (void)faces;
-
     const int faceIndices[6][4] = {
         {0, 1, 3, 2},
         {4, 6, 7, 5},
@@ -178,20 +167,95 @@ static void appendSegmentBox(
         {1, 5, 7, 3}
     };
 
+    const float segmentCenter[3] = {
+        (start[0] + end[0]) * 0.5f,
+        (start[1] + end[1]) * 0.5f,
+        (start[2] + end[2]) * 0.5f
+    };
+
     for (int face = 0; face < 6; ++face) {
         float quad[4][3];
 
         for (int j = 0; j < 4; ++j) {
             const int index = faceIndices[face][j];
-
             memcpy(quad[j], p[index], sizeof(quad[j]));
         }
 
-        float normal[3] = {
-            axis[0],
-            axis[1],
-            axis[2]
+        /*
+         * appendQuad renders triangles using:
+         *
+         *     0, 2, 1
+         *     0, 3, 2
+         *
+         * Therefore its normal is cross(p2 - p0, p1 - p0).
+         */
+        float e1[3] = {
+            quad[2][0] - quad[0][0],
+            quad[2][1] - quad[0][1],
+            quad[2][2] - quad[0][2]
         };
+
+        float e2[3] = {
+            quad[1][0] - quad[0][0],
+            quad[1][1] - quad[0][1],
+            quad[1][2] - quad[0][2]
+        };
+
+        float normal[3] = {
+            e1[1] * e2[2] - e1[2] * e2[1],
+            e1[2] * e2[0] - e1[0] * e2[2],
+            e1[0] * e2[1] - e1[1] * e2[0]
+        };
+
+        float faceCenter[3] = {
+            (quad[0][0] + quad[1][0] + quad[2][0] + quad[3][0]) * 0.25f,
+            (quad[0][1] + quad[1][1] + quad[2][1] + quad[3][1]) * 0.25f,
+            (quad[0][2] + quad[1][2] + quad[2][2] + quad[3][2]) * 0.25f
+        };
+
+        float outward[3] = {
+            faceCenter[0] - segmentCenter[0],
+            faceCenter[1] - segmentCenter[1],
+            faceCenter[2] - segmentCenter[2]
+        };
+
+        const float dot =
+            normal[0] * outward[0] +
+            normal[1] * outward[1] +
+            normal[2] * outward[2];
+
+        if (dot < 0.0f) {
+            float temp[3];
+
+            memcpy(temp, quad[1], sizeof(temp));
+            memcpy(quad[1], quad[3], sizeof(temp));
+            memcpy(quad[3], temp, sizeof(temp));
+
+            e1[0] = quad[2][0] - quad[0][0];
+            e1[1] = quad[2][1] - quad[0][1];
+            e1[2] = quad[2][2] - quad[0][2];
+
+            e2[0] = quad[1][0] - quad[0][0];
+            e2[1] = quad[1][1] - quad[0][1];
+            e2[2] = quad[1][2] - quad[0][2];
+
+            normal[0] = e1[1] * e2[2] - e1[2] * e2[1];
+            normal[1] = e1[2] * e2[0] - e1[0] * e2[2];
+            normal[2] = e1[0] * e2[1] - e1[1] * e2[0];
+        }
+
+        const float normalLength = sqrtf(
+            normal[0] * normal[0] +
+            normal[1] * normal[1] +
+            normal[2] * normal[2]
+        );
+
+        if (normalLength < 0.00001f)
+            continue;
+
+        normal[0] /= normalLength;
+        normal[1] /= normalLength;
+        normal[2] /= normalLength;
 
         appendQuad(
             mesh,
@@ -285,64 +349,6 @@ static bool buildOutline(
     return mesh->vertexCount > 0 && mesh->indexCount > 0;
 }
 
-static bool buildFace(
-    Mesh *mesh,
-    const VoxelRayHit *hit,
-    float brightness,
-    float r,
-    float g,
-    float b
-) {
-    if (!mesh || !hit)
-        return false;
-
-    mesh->vertexCount = 3;
-    mesh->indexCount = 3;
-
-    mesh->vertices = calloc(3, sizeof(Vertex3D));
-    mesh->indices = calloc(3, sizeof(uint32_t));
-
-    if (!mesh->vertices || !mesh->indices) {
-        free(mesh->vertices);
-        free(mesh->indices);
-        memset(mesh, 0, sizeof(*mesh));
-        return false;
-    }
-
-    r = fminf(1.0f, r * brightness + 0.2f * brightness);
-    g = fminf(1.0f, g * brightness + 0.2f * brightness);
-    b = fminf(1.0f, b * brightness + 0.2f * brightness);
-
-    for (int i = 0; i < 3; ++i) {
-        Vertex3D *v = &mesh->vertices[i];
-
-        v->x = hit->hitTriangle[i][0] +
-               hit->hitNormal[0] * FACE_OFFSET;
-
-        v->y = hit->hitTriangle[i][1] +
-               hit->hitNormal[1] * FACE_OFFSET;
-
-        v->z = hit->hitTriangle[i][2] +
-               hit->hitNormal[2] * FACE_OFFSET;
-
-        v->nx = hit->hitNormal[0];
-        v->ny = hit->hitNormal[1];
-        v->nz = hit->hitNormal[2];
-
-        v->u = (i == 1) ? 1.0f : 0.0f;
-        v->v = (i == 2) ? 1.0f : 0.0f;
-
-        v->r = r;
-        v->g = g;
-        v->b = b;
-        v->a = 1.0f;
-
-        mesh->indices[i] = (uint32_t)i;
-    }
-
-    return true;
-}
-
 static void getHighlightColour(
     BlockType type,
     float *r,
@@ -393,6 +399,306 @@ void selectionDestroy(VoxelSelection *selection) {
 
     selection->initialized = false;
     selection->hasHit = false;
+}
+
+static bool sameVertexPosition(
+    const Vertex3D *a,
+    const Vertex3D *b
+) {
+    return
+        fabsf(a->x - b->x) < 0.0001f &&
+        fabsf(a->y - b->y) < 0.0001f &&
+        fabsf(a->z - b->z) < 0.0001f;
+}
+
+static bool matchesHitTriangle(
+    const Vertex3D *a,
+    const Vertex3D *b,
+    const Vertex3D *c,
+    const VoxelRayHit *hit
+) {
+    const Vertex3D *vertices[3] = { a, b, c };
+
+    for (int i = 0; i < 3; ++i) {
+        if (
+            fabsf(vertices[i]->x - hit->hitTriangle[i][0]) > 0.0001f ||
+            fabsf(vertices[i]->y - hit->hitTriangle[i][1]) > 0.0001f ||
+            fabsf(vertices[i]->z - hit->hitTriangle[i][2]) > 0.0001f
+        ) {
+            return false;
+        }
+    }
+
+    return true;
+}
+
+static bool buildFace(
+    Mesh *mesh,
+    const VoxelRayHit *hit,
+    float brightness,
+    float r,
+    float g,
+    float b
+) {
+    if (!mesh || !hit)
+        return false;
+
+    VoxelGeometry geometry = {0};
+
+    if (!voxelBuildBlockGeometry(hit->block, &geometry))
+        return false;
+
+    Vertex3D faceVertices[6] = {0};
+
+    bool foundTriangle = false;
+    bool foundQuad = false;
+
+    const Vertex3D *selected[3] = {0};
+
+    /*
+     * Find the exact triangle returned by the raycast.
+     */
+    for (
+        uint32_t i = 0;
+        i + 2 < geometry.indexCount;
+        i += 3
+    ) {
+        const Vertex3D *a =
+            &geometry.vertices[geometry.indices[i]];
+
+        const Vertex3D *bb =
+            &geometry.vertices[geometry.indices[i + 1]];
+
+        const Vertex3D *c =
+            &geometry.vertices[geometry.indices[i + 2]];
+
+        if (!matchesHitTriangle(a, bb, c, hit))
+            continue;
+
+        selected[0] = a;
+        selected[1] = bb;
+        selected[2] = c;
+
+        foundTriangle = true;
+        break;
+    }
+
+    if (foundTriangle) {
+        /*
+         * Start with the selected triangle as the fallback.
+         */
+        memcpy(&faceVertices[0], selected[0], sizeof(Vertex3D));
+        memcpy(&faceVertices[1], selected[1], sizeof(Vertex3D));
+        memcpy(&faceVertices[2], selected[2], sizeof(Vertex3D));
+
+        /*
+         * Search for the other triangle forming the same quad.
+         */
+        for (
+            uint32_t i = 0;
+            i + 2 < geometry.indexCount;
+            i += 3
+        ) {
+            const Vertex3D *candidate[3] = {
+                &geometry.vertices[geometry.indices[i]],
+                &geometry.vertices[geometry.indices[i + 1]],
+                &geometry.vertices[geometry.indices[i + 2]]
+            };
+
+            if (
+                matchesHitTriangle(
+                    candidate[0],
+                    candidate[1],
+                    candidate[2],
+                    hit
+                )
+            ) {
+                continue;
+            }
+
+            int sharedSelected[2] = { -1, -1 };
+            int sharedCandidate[2] = { -1, -1 };
+
+            int sharedCount = 0;
+
+            for (int s = 0; s < 3; ++s) {
+                for (int c = 0; c < 3; ++c) {
+                    if (!sameVertexPosition(selected[s], candidate[c]))
+                        continue;
+
+                    if (sharedCount < 2) {
+                        sharedSelected[sharedCount] = s;
+                        sharedCandidate[sharedCount] = c;
+                    }
+
+                    ++sharedCount;
+                }
+            }
+
+            if (sharedCount != 2)
+                continue;
+
+            /*
+             * Find the candidate's unique vertex.
+             */
+            int candidateUnique = -1;
+
+            for (int c = 0; c < 3; ++c) {
+                if (
+                    c != sharedCandidate[0] &&
+                    c != sharedCandidate[1]
+                ) {
+                    candidateUnique = c;
+                    break;
+                }
+            }
+
+            if (candidateUnique < 0)
+                continue;
+
+            const Vertex3D *unique = candidate[candidateUnique];
+
+            /*
+             * The candidate triangle must face the same direction.
+             */
+            float candidateNormal[3] = {
+                candidate[0]->nx +
+                    candidate[1]->nx +
+                    candidate[2]->nx,
+
+                candidate[0]->ny +
+                    candidate[1]->ny +
+                    candidate[2]->ny,
+
+                candidate[0]->nz +
+                    candidate[1]->nz +
+                    candidate[2]->nz
+            };
+
+            const float normalLength = sqrtf(
+                candidateNormal[0] * candidateNormal[0] +
+                candidateNormal[1] * candidateNormal[1] +
+                candidateNormal[2] * candidateNormal[2]
+            );
+
+            if (normalLength < 0.00001f)
+                continue;
+
+            candidateNormal[0] /= normalLength;
+            candidateNormal[1] /= normalLength;
+            candidateNormal[2] /= normalLength;
+
+            const float normalDot =
+                candidateNormal[0] * hit->hitNormal[0] +
+                candidateNormal[1] * hit->hitNormal[1] +
+                candidateNormal[2] * hit->hitNormal[2];
+
+            if (normalDot < 0.999f)
+                continue;
+
+            /*
+             * The fourth vertex must lie on the selected triangle's
+             * plane. This prevents combining triangles from different
+             * faces of the block.
+             */
+            const Vertex3D *planePoint = selected[0];
+
+            const float planeDistance =
+                (unique->x - planePoint->x) * hit->hitNormal[0] +
+                (unique->y - planePoint->y) * hit->hitNormal[1] +
+                (unique->z - planePoint->z) * hit->hitNormal[2];
+
+            if (fabsf(planeDistance) > 0.0001f)
+                continue;
+
+            /*
+             * Preserve the original winding of both triangles.
+             * This is important because the geometry builder reverses
+             * the triangle indices when generating its mesh.
+             */
+            memcpy(&faceVertices[0], selected[0], sizeof(Vertex3D));
+            memcpy(&faceVertices[1], selected[1], sizeof(Vertex3D));
+            memcpy(&faceVertices[2], selected[2], sizeof(Vertex3D));
+
+            memcpy(&faceVertices[3], candidate[0], sizeof(Vertex3D));
+            memcpy(&faceVertices[4], candidate[1], sizeof(Vertex3D));
+            memcpy(&faceVertices[5], candidate[2], sizeof(Vertex3D));
+
+            foundQuad = true;
+            break;
+        }
+    }
+
+    /*
+     * All geometry data needed by the selection mesh has now been
+     * copied, so it is safe to destroy the temporary geometry.
+     */
+    voxelGeometryDestroy(&geometry);
+
+    if (!foundTriangle)
+        return false;
+
+    const uint32_t vertexCount = foundQuad ? 6 : 3;
+    const uint32_t indexCount = vertexCount;
+
+    mesh->vertexCount = vertexCount;
+    mesh->indexCount = indexCount;
+
+    mesh->vertices = calloc(vertexCount, sizeof(Vertex3D));
+    mesh->indices = calloc(indexCount, sizeof(uint32_t));
+
+    if (!mesh->vertices || !mesh->indices) {
+        free(mesh->vertices);
+        free(mesh->indices);
+
+        memset(mesh, 0, sizeof(*mesh));
+        return false;
+    }
+
+    r = fminf(1.0f, r * brightness + 0.2f * brightness);
+    g = fminf(1.0f, g * brightness + 0.2f * brightness);
+    b = fminf(1.0f, b * brightness + 0.2f * brightness);
+
+    for (uint32_t i = 0; i < vertexCount; ++i) {
+        Vertex3D *v = &mesh->vertices[i];
+
+        const float px = foundQuad
+            ? faceVertices[i].x
+            : hit->hitTriangle[i][0];
+
+        const float py = foundQuad
+            ? faceVertices[i].y
+            : hit->hitTriangle[i][1];
+
+        const float pz = foundQuad
+            ? faceVertices[i].z
+            : hit->hitTriangle[i][2];
+
+        v->x = px + hit->hitNormal[0] * FACE_OFFSET;
+        v->y = py + hit->hitNormal[1] * FACE_OFFSET;
+        v->z = pz + hit->hitNormal[2] * FACE_OFFSET;
+
+        v->nx = hit->hitNormal[0];
+        v->ny = hit->hitNormal[1];
+        v->nz = hit->hitNormal[2];
+
+        v->u = (i == 1 || i == 2 || i == 4 || i == 5)
+            ? 1.0f
+            : 0.0f;
+
+        v->v = (i == 2 || i == 5)
+            ? 1.0f
+            : 0.0f;
+
+        v->r = r;
+        v->g = g;
+        v->b = b;
+        v->a = 1.0f;
+
+        mesh->indices[i] = i;
+    }
+
+    return true;
 }
 
 static bool sameBlock(const Block *a, const Block *b) {
