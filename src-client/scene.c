@@ -99,12 +99,34 @@ static Block getSelectedBlock(void) {
 
     block.shape = (uint8_t)selectedBlockShape;
 
-    /*
-     * Height affects cubes, slabs and crossed blocks.
-     * Rise affects ramps and the slope shapes.
-     */
     block.height = (uint8_t)selectedBlockHeight;
     block.rise = (uint8_t)selectedBlockHeight;
+
+    /*
+     * The default ramp rises toward +X.
+     * Rotate it so its raised end faces the player.
+     *
+     * camera.direction points away from the player,
+     * toward the direction they are looking.
+     */
+    if (
+        block.shape == BLOCK_SHAPE_RAMP ||
+        block.shape == BLOCK_SHAPE_CORNER_SLOPE
+    ) {
+        float towardPlayerX = -camera.direction[0];
+        float towardPlayerZ = -camera.direction[2];
+
+        if (fabsf(towardPlayerX) >= fabsf(towardPlayerZ)) {
+            block.rotation = towardPlayerX >= 0.0f
+                ? BLOCK_ROT_0
+                : BLOCK_ROT_180;
+        }
+        else {
+            block.rotation = towardPlayerZ >= 0.0f
+                ? BLOCK_ROT_90
+                : BLOCK_ROT_270;
+        }
+    }
 
     return block;
 }

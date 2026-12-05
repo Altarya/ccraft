@@ -183,8 +183,12 @@ static void addTriangle(
     if (builder->failed)
         return;
 
-    GeometryPoint ab = subtractPoint(c, a);
-    GeometryPoint ac = subtractPoint(b, a);
+    /*
+     * Calculate the outward normal using the original vertex order.
+     * The indices below deliberately reverse that winding.
+     */
+    GeometryPoint ab = subtractPoint(b, a);
+    GeometryPoint ac = subtractPoint(c, a);
     GeometryPoint normal = normalizePoint(crossPoint(ab, ac));
 
     if (!reserveGeometry(builder, 3) ||
@@ -217,7 +221,7 @@ static void addTriangle(
         };
     }
 
-    // addTriangle
+    /* Reverse winding to match the full-cube rendering path. */
     builder->mesh.indices[builder->mesh.indexCount++] = base;
     builder->mesh.indices[builder->mesh.indexCount++] = base + 2;
     builder->mesh.indices[builder->mesh.indexCount++] = base + 1;
@@ -233,6 +237,10 @@ static void addOrientedTriangle(
     GeometryPoint inside,
     float r, float g, float blue
 ) {
+    /*
+     * Calculate the normal using the original vertex order.
+     * This is the normal addTriangle() will assign to the vertices.
+     */
     GeometryPoint ab = subtractPoint(b, a);
     GeometryPoint ac = subtractPoint(c, a);
     GeometryPoint normal = crossPoint(ab, ac);
@@ -245,6 +253,10 @@ static void addOrientedTriangle(
 
     GeometryPoint towardInside = subtractPoint(inside, center);
 
+    /*
+     * The normal must point away from the interior.
+     * Swap vertices if it points inward.
+     */
     if (dotPoint(normal, towardInside) > 0.0f) {
         GeometryPoint temp = b;
         b = c;
@@ -252,6 +264,19 @@ static void addOrientedTriangle(
     }
 
     addTriangle(builder, a, b, c, r, g, blue);
+}
+
+static void addOrientedQuad(
+    GeometryBuilder *builder,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    GeometryPoint d,
+    GeometryPoint inside,
+    float r, float g, float blue
+) {
+    addOrientedTriangle(builder, a, b, c, inside, r, g, blue);
+    addOrientedTriangle(builder, a, c, d, inside, r, g, blue);
 }
 
 static void addQuad(
@@ -365,19 +390,45 @@ static void addBox(
     GeometryPoint p110 = point(x1, y1, z0);
     GeometryPoint p111 = point(x1, y1, z1);
 
+    GeometryPoint inside = point(
+        (x0 + x1) * 0.5f,
+        (y0 + y1) * 0.5f,
+        (z0 + z1) * 0.5f
+    );
+
     /* Bottom */
-    addQuad(builder, p000, p100, p101, p001, r, g, blue);
+    addOrientedQuad(
+        builder, p000, p100, p101, p001,
+        inside, r, g, blue
+    );
 
     /* Top */
-    addQuad(builder, p010, p011, p111, p110, r, g, blue);
+    addOrientedQuad(
+        builder, p010, p011, p111, p110,
+        inside, r, g, blue
+    );
 
     /* Front and back */
-    addQuad(builder, p000, p001, p011, p010, r, g, blue);
-    addQuad(builder, p100, p110, p111, p101, r, g, blue);
+    addOrientedQuad(
+        builder, p000, p001, p011, p010,
+        inside, r, g, blue
+    );
+
+    addOrientedQuad(
+        builder, p100, p110, p111, p101,
+        inside, r, g, blue
+    );
 
     /* Left and right */
-    addQuad(builder, p000, p010, p110, p100, r, g, blue);
-    addQuad(builder, p001, p101, p111, p011, r, g, blue);
+    addOrientedQuad(
+        builder, p000, p010, p110, p100,
+        inside, r, g, blue
+    );
+
+    addOrientedQuad(
+        builder, p001, p101, p111, p011,
+        inside, r, g, blue
+    );
 }
 
 static void buildRamp(
@@ -395,18 +446,43 @@ static void buildRamp(
     GeometryPoint e = point(x1, 0.0f, z1);
     GeometryPoint f = point(x1, rise, z1);
 
+    /*
+     * Interior point of the triangular-prism ramp.
+     */
+    GeometryPoint inside = point(
+        (x0 + x1) * 0.5f,
+        rise / 3.0f,
+        (z0 + z1) * 0.5f
+    );
+
     /* Bottom */
-    addQuad(builder, a, d, e, b, r, g, blue);
+    addOrientedQuad(
+        builder, a, d, e, b,
+        inside, r, g, blue
+    );
 
     /* Vertical end */
-    addQuad(builder, b, e, f, c, r, g, blue);
+    addOrientedQuad(
+        builder, b, e, f, c,
+        inside, r, g, blue
+    );
 
     /* Sloping surface */
-    addQuad(builder, a, c, f, d, r, g, blue);
+    addOrientedQuad(
+        builder, a, c, f, d,
+        inside, r, g, blue
+    );
 
     /* Triangular ends */
-    addTriangle(builder, a, b, c, r, g, blue);
-    addTriangle(builder, d, f, e, r, g, blue);
+    addOrientedTriangle(
+        builder, a, b, c,
+        inside, r, g, blue
+    );
+
+    addOrientedTriangle(
+        builder, d, f, e,
+        inside, r, g, blue
+    );
 }
 
 /*
