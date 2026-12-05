@@ -106,8 +106,10 @@ void voxelWorldDestroy(VoxelWorld *world) {
 
     AssemblyMap_drop(&world->assemblies);
 
-    SDL_memset(world, 0, sizeof(*world));
     SDL_free(world->dirtyAssemblyIds);
+    world->dirtyAssemblyIds = NULL;
+
+    SDL_memset(world, 0, sizeof(*world));
 }
 
 bool voxelWorldRemoveDistrict(VoxelWorld *world, int64_t x, int64_t y, int64_t z) {
@@ -216,29 +218,81 @@ bool voxelWorldProcessDirtyAssemblies(
     bool success = true;
     size_t processed = 0;
 
-    for (c_each(it, AssemblyMap, world->assemblies)) {
-        if (processed >= maxAssemblies)
-            break;
+    /*
+     * Allocation failure recovery: scan the map only when
+     * the queue could not be maintained.
+     */
+    if (world->assemblyQueueFallback) {
+        bool remaining = false;
 
-        VoxelAssembly *assembly = it.ref->second;
+        for (c_each(it, AssemblyMap, world->assemblies)) {
+            VoxelAssembly *assembly = it.ref->second;
 
+            if (!assembly)
+                continue;
+
+            assembly->rebuildQueued = false;
+
+            if (!assembly->dirty &&
+                !assembly->gpuDirty &&
+                !assembly->collisionDirty) {
+                continue;
+            }
+
+            if (processed >= maxAssemblies) {
+                remaining = true;
+                break;
+            }
+
+            ++processed;
+
+            if (!rebuildOneAssembly(world, assembly))
+                success = false;
+        }
+
+        if (!remaining && success)
+            world->assemblyQueueFallback = false;
+
+        return success;
+    }
+
+    /*
+     * Only process entries that existed when this pass began.
+     * Failed rebuilds can append themselves for a later pass.
+     */
+    const size_t queueEnd = world->dirtyAssemblyCount;
+
+    while (
+        world->dirtyAssemblyRead < queueEnd &&
+        processed < maxAssemblies
+    ) {
+        uint64_t id =
+            world->dirtyAssemblyIds[world->dirtyAssemblyRead++];
+
+        VoxelAssembly *assembly =
+            voxelWorldFindAssembly(world, id);
+
+        // The assembly may have been deleted after being queued.
         if (!assembly)
             continue;
 
-        if (!assembly->dirty && !assembly->collisionDirty)
+        assembly->rebuildQueued = false;
+
+        if (!assembly->dirty &&
+            !assembly->gpuDirty &&
+            !assembly->collisionDirty) {
             continue;
+        }
 
         ++processed;
 
-        if (assembly->dirty) {
-            if (!voxelAssemblyRebuildMesh(assembly))
-                success = false;
-        }
+        if (!rebuildOneAssembly(world, assembly))
+            success = false;
+    }
 
-        if (assembly->collisionDirty) {
-            if (!voxelAssemblyRebuildCollision(assembly))
-                success = false;
-        }
+    if (world->dirtyAssemblyRead == world->dirtyAssemblyCount) {
+        world->dirtyAssemblyRead = 0;
+        world->dirtyAssemblyCount = 0;
     }
 
     return success;
@@ -261,7 +315,16 @@ bool voxelWorldQueueAssembly(
     if (world->assemblyQueueFallback)
         return true;
 
-    if (world->dirtyAssemblyRead > 0) {
+    if (world->dirtyAssemblyRead == world->dirtyAssemblyCount) {
+        world->dirtyAssemblyRead = 0;
+        world->dirtyAssemblyCount = 0;
+    }
+
+    /* Compact only when the queue is actually full. */
+    if (
+        world->dirtyAssemblyCount >= world->dirtyAssemblyCapacity &&
+        world->dirtyAssemblyRead > 0
+    ) {
         size_t remaining =
             world->dirtyAssemblyCount - world->dirtyAssemblyRead;
 
