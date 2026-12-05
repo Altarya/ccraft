@@ -49,3 +49,12 @@
 [submodule "deps/FastNoise2"]
 	path = deps/FastNoise2
 	url = https://github.com/Auburn/FastNoise2.git
+[submodule "deps/hl1"]
+	path = deps/hl1
+	url = https://github.com/sourcesounds/hl1.git
+[submodule "deps/hl2"]
+	path = deps/hl2
+	url = https://github.com/sourcesounds/hl2.git
+[submodule "deps/portal2"]
+	path = deps/portal2
+	url = https://github.com/sourcesounds/portal2.git

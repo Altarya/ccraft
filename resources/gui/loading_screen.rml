@@ -13,7 +13,7 @@
             <h2>LOADING_TEXT</h2>
         </div>
         <div class="buttons">
-            <button onmouseover="C.soundPlay(C.beep, 1.0, false)" onclick="C.soundPlay(C.boop, 1.0, false);C.gameIsRunning =false">Quit</button>
+            <button onmouseover="C.soundPlay(Sounds.hover, 1.0, false)" onclick="C.soundPlay(Sounds.confirm, 1.0, false);quitGame();C.gameIsRunning =false">Quit</button>
         </div>
     </body>
 </rml>

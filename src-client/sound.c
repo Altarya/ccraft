@@ -140,7 +140,7 @@ void soundFree(const soundObject *_sound) {
 }
 
 void soundFreeAll() {
-    while (vec_sound_size(&sounds) > 0) {
+    while (vec_sound_size(&sounds) > 1) {
         const soundObject *sound = vec_sound_at(&sounds, 0);
         soundFree(sound);
         vec_sound_erase_at(&sounds, vec_sound_begin(&sounds));

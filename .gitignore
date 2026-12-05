@@ -6,4 +6,5 @@ resources/shaders/vulkan
 resources/shaders/bgfx_shader.sh
 resources/shaders/shaderlib.sh
 resources/scripts/compat53/*.lua
+resources/sounds/ext
 temp

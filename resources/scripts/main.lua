@@ -85,7 +85,6 @@ ffi.cdef [[
     extern soundObject boop;
 
     soundObject loadSound(const char* _filename, bool _is3D);
-    soundObject loadSound(const char* _filename, bool _is3D);
     void soundPlay(soundObject _sound, float _volume, bool _loop);
     void soundStop(soundObject _sound);
     void newSoundSource(soundObject *_sound);
