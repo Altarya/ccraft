@@ -4281,7 +4281,11 @@ static void gameRender(void) {
         );
     }
 
-    if (terrainGenEnabled) ensureTerrainAroundCamera();
+    if (terrainGenEnabled) {
+        ensureTerrainAroundCamera();
+    } else {
+        processTerrainCollisionQueue(TERRAIN_COLLISION_REBUILDS_PER_FRAME);
+    }
 
     if (physicsTestSceneInitialized) {
         vec3 rotation = { 0.0f, 0.0f, 0.0f };

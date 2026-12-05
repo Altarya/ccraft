@@ -762,7 +762,7 @@ void playerMovementInit(
 
         .gravity = 11.43f,
         //.jump_velocity = 3.048f, // Default Source jump height
-        .jump_velocity = 3.048f*1.8f, // Doubled up due to cube height
+        .jump_velocity = 3.048f*1.2f, // Doubled up due to cube height
         //You still need to crouch jump to get over blocks sometimes, maybe fine?
 
         .max_walkable_slope = 45.57f,
