@@ -1484,13 +1484,28 @@ static bool generateTerrainBlocks(
                     &noiseBatch
                 );
 
+                Block generatedBlock = voxelBlockCreate(
+                    (BlockType)blockType
+                );
+
+                /*
+                * The uppermost water layer is a half-height slab.
+                * Keep it bottom-anchored, matching the terrain surface slabs.
+                */
+                if (
+                    blockType == BLOCK_WATER &&
+                    worldY == TERRAIN_SEA_LEVEL
+                ) {
+                    generatedBlock.shape = BLOCK_SHAPE_SLAB;
+                    generatedBlock.height = BLOCK_MAX_DIMENSION / 2;
+                    generatedBlock.inverted = 0;
+                }
+
                 blocks[CORNER_INDEX(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
                     z + CORNER_PAD
-                )] = voxelBlockCreate(
-                    (BlockType)blockType
-                );
+                )] = generatedBlock;
 
                 if (blockType != BLOCK_AIR)
                     hasBlocks = true;
