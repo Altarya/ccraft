@@ -464,7 +464,7 @@ static void throwCubeFromCamera(void) {
 }
 
 #define TERRAIN_RENDER_DISTANCE          8
-#define TERRAIN_VERTICAL_RENDER_DISTANCE 6
+#define TERRAIN_VERTICAL_RENDER_DISTANCE 8
 
 #define TERRAIN_SEA_LEVEL                (-8)
 #define TERRAIN_DIRT_DEPTH               3
