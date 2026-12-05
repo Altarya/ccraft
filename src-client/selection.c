@@ -1,4 +1,5 @@
 #include "selection.h"
+#include "voxel_geometry.h"
 
 vec3 blockPalette[BLOCK_TYPE_COUNT] = {
     [BLOCK_AIR]   = {   0,   0,   0 },
@@ -10,10 +11,9 @@ vec3 blockPalette[BLOCK_TYPE_COUNT] = {
     [BLOCK_CLOUD] = { 255, 255, 255 },
 };
 
-#define OUTLINE_THICKNESS 0.035f
+#define OUTLINE_THICKNESS 0.025f
 #define OUTLINE_EXPANSION 0.002f
 #define FACE_OFFSET       0.003f
-
 #define FLASH_INTERVAL    0.5f
 
 static void appendQuad(
@@ -53,55 +53,183 @@ static void appendQuad(
         base, base + 3, base + 2
     };
 
-    memcpy(&mesh->indices[*indexOffset], indices, sizeof(indices));
+    memcpy(
+        &mesh->indices[*indexOffset],
+        indices,
+        sizeof(indices)
+    );
 
     *vertexOffset += 4;
     *indexOffset += 6;
 }
 
-static void appendBox(
+static void appendSegmentBox(
     Mesh *mesh,
     uint32_t *vertexOffset,
     uint32_t *indexOffset,
-    float x0, float y0, float z0,
-    float x1, float y1, float z1,
-    float r, float g, float b
+    const float a[3],
+    const float b[3],
+    float radius,
+    float r,
+    float g,
+    float blue
 ) {
+    float axis[3] = {
+        b[0] - a[0],
+        b[1] - a[1],
+        b[2] - a[2]
+    };
+
+    float length = sqrtf(
+        axis[0] * axis[0] +
+        axis[1] * axis[1] +
+        axis[2] * axis[2]
+    );
+
+    if (length < 0.00001f)
+        return;
+
+    axis[0] /= length;
+    axis[1] /= length;
+    axis[2] /= length;
+
+    float helper[3] = { 0.0f, 1.0f, 0.0f };
+
+    if (fabsf(axis[1]) > 0.9f) {
+        helper[0] = 1.0f;
+        helper[1] = 0.0f;
+        helper[2] = 0.0f;
+    }
+
+    float u[3] = {
+        axis[1] * helper[2] - axis[2] * helper[1],
+        axis[2] * helper[0] - axis[0] * helper[2],
+        axis[0] * helper[1] - axis[1] * helper[0]
+    };
+
+    float uLength = sqrtf(
+        u[0] * u[0] +
+        u[1] * u[1] +
+        u[2] * u[2]
+    );
+
+    if (uLength < 0.00001f)
+        return;
+
+    u[0] /= uLength;
+    u[1] /= uLength;
+    u[2] /= uLength;
+
+    float v[3] = {
+        axis[1] * u[2] - axis[2] * u[1],
+        axis[2] * u[0] - axis[0] * u[2],
+        axis[0] * u[1] - axis[1] * u[0]
+    };
+
+    float start[3] = {
+        a[0] - axis[0] * OUTLINE_EXPANSION,
+        a[1] - axis[1] * OUTLINE_EXPANSION,
+        a[2] - axis[2] * OUTLINE_EXPANSION
+    };
+
+    float end[3] = {
+        b[0] + axis[0] * OUTLINE_EXPANSION,
+        b[1] + axis[1] * OUTLINE_EXPANSION,
+        b[2] + axis[2] * OUTLINE_EXPANSION
+    };
+
+    float p[8][3];
+
+    for (int i = 0; i < 2; ++i) {
+        const float *center = i == 0 ? start : end;
+
+        for (int j = 0; j < 4; ++j) {
+            const float su = (j & 1) ? 1.0f : -1.0f;
+            const float sv = (j & 2) ? 1.0f : -1.0f;
+
+            p[i * 4 + j][0] =
+                center[0] + radius * (u[0] * su + v[0] * sv);
+
+            p[i * 4 + j][1] =
+                center[1] + radius * (u[1] * su + v[1] * sv);
+
+            p[i * 4 + j][2] =
+                center[2] + radius * (u[2] * su + v[2] * sv);
+        }
+    }
+
     const float faces[6][4][3] = {
-        { {x0,y0,z0}, {x0,y1,z0}, {x1,y1,z0}, {x1,y0,z0} },
-        { {x1,y0,z1}, {x1,y1,z1}, {x0,y1,z1}, {x0,y0,z1} },
-        { {x0,y0,z1}, {x0,y1,z1}, {x0,y1,z0}, {x0,y0,z0} },
-        { {x1,y0,z0}, {x1,y1,z0}, {x1,y1,z1}, {x1,y0,z1} },
-        { {x0,y1,z0}, {x0,y1,z1}, {x1,y1,z1}, {x1,y1,z0} },
-        { {x0,y0,z1}, {x0,y0,z0}, {x1,y0,z0}, {x1,y0,z1} }
+        {
+            {p[0][0],p[0][1],p[0][2]},
+            {p[0][0],p[0][1],p[0][2]},
+            {p[0][0],p[0][1],p[0][2]},
+            {p[0][0],p[0][1],p[0][2]}
+        }
     };
 
-    const float normals[6][3] = {
-        { 0,  0, -1},
-        { 0,  0,  1},
-        {-1,  0,  0},
-        { 1,  0,  0},
-        { 0,  1,  0},
-        { 0, -1,  0}
+    (void)faces;
+
+    const int faceIndices[6][4] = {
+        {0, 1, 3, 2},
+        {4, 6, 7, 5},
+        {0, 4, 5, 1},
+        {2, 3, 7, 6},
+        {0, 2, 6, 4},
+        {1, 5, 7, 3}
     };
 
-    for (int i = 0; i < 6; ++i) {
+    for (int face = 0; face < 6; ++face) {
+        float quad[4][3];
+
+        for (int j = 0; j < 4; ++j) {
+            const int index = faceIndices[face][j];
+
+            memcpy(quad[j], p[index], sizeof(quad[j]));
+        }
+
+        float normal[3] = {
+            axis[0],
+            axis[1],
+            axis[2]
+        };
+
         appendQuad(
             mesh,
             vertexOffset,
             indexOffset,
-            faces[i],
-            normals[i],
-            r, g, b
+            quad,
+            normal,
+            r,
+            g,
+            blue
         );
     }
 }
 
-static bool buildOutline(Mesh *mesh, float r, float g, float b) {
-    const uint32_t boxCount = 12;
+static bool buildOutline(
+    Mesh *mesh,
+    const Block *block,
+    float r,
+    float g,
+    float b
+) {
+    if (!mesh || !block)
+        return false;
 
-    mesh->vertexCount = boxCount * 24;
-    mesh->indexCount = boxCount * 36;
+    VoxelGeometry geometry = {0};
+
+    if (!voxelBuildBlockGeometry(*block, &geometry))
+        return false;
+
+    /*
+     * Each triangle contributes three candidate edges.
+     * Duplicate edges are harmless visually, and this also
+     * outlines the actual triangulated shape rather than a cube.
+     */
+    const uint32_t maxEdges = geometry.indexCount;
+
+    mesh->vertexCount = maxEdges * 24;
+    mesh->indexCount = maxEdges * 36;
 
     mesh->vertices = calloc(mesh->vertexCount, sizeof(Vertex3D));
     mesh->indices = calloc(mesh->indexCount, sizeof(uint32_t));
@@ -110,61 +238,51 @@ static bool buildOutline(Mesh *mesh, float r, float g, float b) {
         free(mesh->vertices);
         free(mesh->indices);
         memset(mesh, 0, sizeof(*mesh));
+
+        voxelGeometryDestroy(&geometry);
         return false;
     }
 
-    const float t = OUTLINE_THICKNESS;
-    const float e = OUTLINE_EXPANSION;
+    uint32_t vertexOffset = 0;
+    uint32_t indexOffset = 0;
 
-    uint32_t v = 0;
-    uint32_t i = 0;
+    for (uint32_t i = 0; i + 2 < geometry.indexCount; i += 3) {
+        const uint32_t triangleIndices[3] = {
+            geometry.indices[i],
+            geometry.indices[i + 1],
+            geometry.indices[i + 2]
+        };
 
-    // Edges parallel to X.
-    for (int y = 0; y <= 1; ++y) {
-        for (int z = 0; z <= 1; ++z) {
-            float cy = (float)y;
-            float cz = (float)z;
+        for (int edge = 0; edge < 3; ++edge) {
+            const Vertex3D *va =
+                &geometry.vertices[triangleIndices[edge]];
 
-            appendBox(
-                mesh, &v, &i,
-                -e, cy - t * 0.5f, cz - t * 0.5f,
-                1.0f + e, cy + t * 0.5f, cz + t * 0.5f,
-                r, g, b
+            const Vertex3D *vb =
+                &geometry.vertices[triangleIndices[(edge + 1) % 3]];
+
+            const float a[3] = { va->x, va->y, va->z };
+            const float c[3] = { vb->x, vb->y, vb->z };
+
+            appendSegmentBox(
+                mesh,
+                &vertexOffset,
+                &indexOffset,
+                a,
+                c,
+                OUTLINE_THICKNESS * 0.5f,
+                r,
+                g,
+                b
             );
         }
     }
 
-    // Edges parallel to Y.
-    for (int x = 0; x <= 1; ++x) {
-        for (int z = 0; z <= 1; ++z) {
-            float cx = (float)x;
-            float cz = (float)z;
+    mesh->vertexCount = vertexOffset;
+    mesh->indexCount = indexOffset;
 
-            appendBox(
-                mesh, &v, &i,
-                cx - t * 0.5f, -e, cz - t * 0.5f,
-                cx + t * 0.5f, 1.0f + e, cz + t * 0.5f,
-                r, g, b
-            );
-        }
-    }
+    voxelGeometryDestroy(&geometry);
 
-    // Edges parallel to Z.
-    for (int x = 0; x <= 1; ++x) {
-        for (int y = 0; y <= 1; ++y) {
-            float cx = (float)x;
-            float cy = (float)y;
-
-            appendBox(
-                mesh, &v, &i,
-                cx - t * 0.5f, cy - t * 0.5f, -e,
-                cx + t * 0.5f, cy + t * 0.5f, 1.0f + e,
-                r, g, b
-            );
-        }
-    }
-
-    return true;
+    return mesh->vertexCount > 0 && mesh->indexCount > 0;
 }
 
 static bool buildFace(
@@ -175,11 +293,14 @@ static bool buildFace(
     float g,
     float b
 ) {
-    mesh->vertexCount = 4;
-    mesh->indexCount = 6;
+    if (!mesh || !hit)
+        return false;
 
-    mesh->vertices = calloc(4, sizeof(Vertex3D));
-    mesh->indices = calloc(6, sizeof(uint32_t));
+    mesh->vertexCount = 3;
+    mesh->indexCount = 3;
+
+    mesh->vertices = calloc(3, sizeof(Vertex3D));
+    mesh->indices = calloc(3, sizeof(uint32_t));
 
     if (!mesh->vertices || !mesh->indices) {
         free(mesh->vertices);
@@ -188,69 +309,36 @@ static bool buildFace(
         return false;
     }
 
-    float p[4][3];
-    float normal[3] = {
-        (float)hit->normalX,
-        (float)hit->normalY,
-        (float)hit->normalZ
-    };
+    r = fminf(1.0f, r * brightness + 0.2f * brightness);
+    g = fminf(1.0f, g * brightness + 0.2f * brightness);
+    b = fminf(1.0f, b * brightness + 0.2f * brightness);
 
-    const float o = FACE_OFFSET;
-    const float c = brightness;
+    for (int i = 0; i < 3; ++i) {
+        Vertex3D *v = &mesh->vertices[i];
 
-    const float pulse = 0.2f * brightness;
+        v->x = hit->hitTriangle[i][0] +
+               hit->hitNormal[0] * FACE_OFFSET;
 
-    r = fminf(1.0f, r * brightness + pulse);
-    g = fminf(1.0f, g * brightness + pulse);
-    b = fminf(1.0f, b * brightness + pulse);
+        v->y = hit->hitTriangle[i][1] +
+               hit->hitNormal[1] * FACE_OFFSET;
 
-    if (hit->normalX == 1) {
-        float x = 1.0f + o;
-        float tmp[4][3] = {
-            {x, 0, 0}, {x, 1, 0}, {x, 1, 1}, {x, 0, 1}
-        };
-        memcpy(p, tmp, sizeof(p));
-    } else if (hit->normalX == -1) {
-        float x = -o;
-        float tmp[4][3] = {
-            {x, 0, 1}, {x, 1, 1}, {x, 1, 0}, {x, 0, 0}
-        };
-        memcpy(p, tmp, sizeof(p));
-    } else if (hit->normalY == 1) {
-        float y = 1.0f + o;
-        float tmp[4][3] = {
-            {0, y, 0}, {0, y, 1}, {1, y, 1}, {1, y, 0}
-        };
-        memcpy(p, tmp, sizeof(p));
-    } else if (hit->normalY == -1) {
-        float y = -o;
-        float tmp[4][3] = {
-            {0, y, 1}, {0, y, 0}, {1, y, 0}, {1, y, 1}
-        };
-        memcpy(p, tmp, sizeof(p));
-    } else if (hit->normalZ == 1) {
-        float z = 1.0f + o;
-        float tmp[4][3] = {
-            {1, 0, z}, {1, 1, z}, {0, 1, z}, {0, 0, z}
-        };
-        memcpy(p, tmp, sizeof(p));
-    } else if (hit->normalZ == -1) {
-        float z = -o;
-        float tmp[4][3] = {
-            {0, 0, z}, {0, 1, z}, {1, 1, z}, {1, 0, z}
-        };
-        memcpy(p, tmp, sizeof(p));
-    } else {
-        free(mesh->vertices);
-        free(mesh->indices);
-        memset(mesh, 0, sizeof(*mesh));
-        return false;
+        v->z = hit->hitTriangle[i][2] +
+               hit->hitNormal[2] * FACE_OFFSET;
+
+        v->nx = hit->hitNormal[0];
+        v->ny = hit->hitNormal[1];
+        v->nz = hit->hitNormal[2];
+
+        v->u = (i == 1) ? 1.0f : 0.0f;
+        v->v = (i == 2) ? 1.0f : 0.0f;
+
+        v->r = r;
+        v->g = g;
+        v->b = b;
+        v->a = 1.0f;
+
+        mesh->indices[i] = (uint32_t)i;
     }
-
-    uint32_t v = 0;
-    uint32_t i = 0;
-
-    appendQuad(mesh, &v, &i, p, normal, r, g, b);
 
     return true;
 }
@@ -261,19 +349,19 @@ static void getHighlightColour(
     float *g,
     float *b
 ) {
-    vec3 colour;
-    glm_vec3_copy(blockPalette[type], colour);
+    if (type >= BLOCK_TYPE_COUNT)
+        type = BLOCK_AIR;
 
-    float cr = (float)colour[0] / 255.0f;
-    float cg = (float)colour[1] / 255.0f;
-    float cb = (float)colour[2] / 255.0f;
+    const float cr = blockPalette[type][0] / 255.0f;
+    const float cg = blockPalette[type][1] / 255.0f;
+    const float cb = blockPalette[type][2] / 255.0f;
 
-    float luminance =
+    const float luminance =
         0.2126f * cr +
         0.7152f * cg +
         0.0722f * cb;
 
-    float inverse = 1.0f - luminance;
+    const float inverse = 1.0f - luminance;
 
     *r = inverse;
     *g = inverse;
@@ -292,6 +380,7 @@ bool selectionInit(VoxelSelection *selection) {
     selection->face.indexBuffer.idx = UINT16_MAX;
 
     selection->initialized = true;
+
     return true;
 }
 
@@ -306,32 +395,76 @@ void selectionDestroy(VoxelSelection *selection) {
     selection->hasHit = false;
 }
 
+static bool sameBlock(const Block *a, const Block *b) {
+    return
+        a->type == b->type &&
+        a->shape == b->shape &&
+        a->width == b->width &&
+        a->height == b->height &&
+        a->depth == b->depth &&
+        a->rise == b->rise &&
+        a->rotation == b->rotation &&
+        a->inverted == b->inverted;
+}
+
 static bool sameSelection(const VoxelRayHit *a, const VoxelRayHit *b) {
-    return a->hit &&
-           b->hit &&
-           a->source == b->source &&
-           a->blockType == b->blockType &&
-           a->x == b->x &&
-           a->y == b->y &&
-           a->z == b->z &&
-           a->normalX == b->normalX &&
-           a->normalY == b->normalY &&
-           a->normalZ == b->normalZ &&
-           a->assemblyId == b->assemblyId;
+    return
+        a->hit &&
+        b->hit &&
+        a->source == b->source &&
+        a->x == b->x &&
+        a->y == b->y &&
+        a->z == b->z &&
+        a->assemblyId == b->assemblyId &&
+        sameBlock(&a->block, &b->block);
+}
+
+static bool sameHitTriangle(
+    const VoxelRayHit *a,
+    const VoxelRayHit *b
+) {
+    for (int i = 0; i < 3; ++i) {
+        for (int j = 0; j < 3; ++j) {
+            if (fabsf(
+                a->hitTriangle[i][j] -
+                b->hitTriangle[i][j]
+            ) > 0.0001f) {
+                return false;
+            }
+        }
+    }
+
+    return true;
 }
 
 static bool rebuildSelectionMeshes(VoxelSelection *selection) {
     float r, g, b;
-    getHighlightColour(selection->hit.blockType, &r, &g, &b);
+
+    getHighlightColour(
+        selection->hit.blockType,
+        &r,
+        &g,
+        &b
+    );
 
     Mesh outline = {0};
 
-    if (!buildOutline(&outline, r, g, b))
+    if (!buildOutline(
+        &outline,
+        &selection->hit.block,
+        r,
+        g,
+        b
+    )) {
         return false;
+    }
 
     rendererDestroyMesh(&selection->outline);
 
-    bool uploaded = rendererUploadMesh(&selection->outline, &outline);
+    const bool uploaded = rendererUploadMesh(
+        &selection->outline,
+        &outline
+    );
 
     free(outline.vertices);
     free(outline.indices);
@@ -344,18 +477,38 @@ static bool rebuildSelectionMeshes(VoxelSelection *selection) {
     return true;
 }
 
-static bool rebuildFaceMesh(VoxelSelection *selection, float brightness) {
+static bool rebuildFaceMesh(
+    VoxelSelection *selection,
+    float brightness
+) {
     float r, g, b;
-    getHighlightColour(selection->hit.blockType, &r, &g, &b);
+
+    getHighlightColour(
+        selection->hit.blockType,
+        &r,
+        &g,
+        &b
+    );
 
     Mesh face = {0};
 
-    if (!buildFace(&face, &selection->hit, brightness, r, g, b))
+    if (!buildFace(
+        &face,
+        &selection->hit,
+        brightness,
+        r,
+        g,
+        b
+    )) {
         return false;
+    }
 
     rendererDestroyMesh(&selection->face);
 
-    bool uploaded = rendererUploadMesh(&selection->face, &face);
+    const bool uploaded = rendererUploadMesh(
+        &selection->face,
+        &face
+    );
 
     free(face.vertices);
     free(face.indices);
@@ -379,13 +532,18 @@ void selectionUpdate(
         return;
     }
 
-    bool changed = !selection->hasHit ||
-                   !sameSelection(&selection->hit, hit);
+    const bool selectionChanged =
+        !selection->hasHit ||
+        !sameSelection(&selection->hit, hit);
+
+    const bool faceChanged =
+        !selection->hasHit ||
+        !sameHitTriangle(&selection->hit, hit);
 
     selection->hit = *hit;
     selection->hasHit = true;
 
-    if (changed) {
+    if (selectionChanged) {
         selection->flashTimer = 0.0f;
         selection->flashBrightness = 1.0f;
 
@@ -394,17 +552,27 @@ void selectionUpdate(
 
         rebuildFaceMesh(selection, 1.0f);
     }
+    else if (faceChanged) {
+        rebuildFaceMesh(
+            selection,
+            selection->flashBrightness
+        );
+    }
 
     selection->flashTimer += deltaTime;
 
     if (selection->flashTimer >= FLASH_INTERVAL) {
         selection->flashTimer = 0.0f;
 
-        // Alternate between full brightness and a dimmer face.
         selection->flashBrightness =
-            selection->flashBrightness > 0.75f ? 0.35f : 1.0f;
+            selection->flashBrightness > 0.75f
+                ? 0.35f
+                : 1.0f;
 
-        rebuildFaceMesh(selection, selection->flashBrightness);
+        rebuildFaceMesh(
+            selection,
+            selection->flashBrightness
+        );
     }
 }
 
@@ -456,9 +624,11 @@ void selectionRender(const VoxelSelection *selection) {
         bodyMatrix[3][1] = (float)bodyTransform.p.y;
         bodyMatrix[3][2] = (float)bodyTransform.p.z;
 
-        // Transform the voxel's local position by the assembly's
-        // current world transform.
-        glm_mat4_mul(bodyMatrix, voxelTransform, transform);
+        glm_mat4_mul(
+            bodyMatrix,
+            voxelTransform,
+            transform
+        );
     }
     else {
         return;

@@ -22,15 +22,21 @@ typedef struct {
     VoxelSource source;
 
     BlockType blockType;
+    Block block;
 
     // Integer coordinates of the hit voxel.
     int64_t x, y, z;
 
-    // Face normal in the coordinate system of the hit voxel.
-    // For assemblies, this is assembly-local.
+    // Dominant-axis face normal, in voxel-local coordinates.
+    // Used by existing block placement code.
     int normalX, normalY, normalZ;
 
     float distance;
+
+    // Exact intersection data, in block-local coordinates.
+    float hitPosition[3];
+    float hitNormal[3];
+    float hitTriangle[3][3];
 
     // Only valid for assembly hits.
     uint64_t assemblyId;

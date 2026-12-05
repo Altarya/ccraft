@@ -3246,11 +3246,82 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
 // Voxel raycasting
 // --------------------------------------------------
 
+static bool rayTriangleIntersection(
+    const vec3 origin,
+    const vec3 direction,
+    const vec3 a,
+    const vec3 b,
+    const vec3 c,
+    float *outDistance
+) {
+    const float epsilon = 0.000001f;
+
+    vec3 edge1, edge2;
+    glm_vec3_sub(b, a, edge1);
+    glm_vec3_sub(c, a, edge2);
+
+    vec3 p;
+    glm_vec3_cross(direction, edge2, p);
+
+    const float determinant = glm_vec3_dot(edge1, p);
+
+    if (fabsf(determinant) < epsilon)
+        return false;
+
+    const float inverseDeterminant = 1.0f / determinant;
+
+    vec3 t;
+    glm_vec3_sub(origin, a, t);
+
+    const float u = glm_vec3_dot(t, p) * inverseDeterminant;
+
+    if (u < 0.0f || u > 1.0f)
+        return false;
+
+    vec3 q;
+    glm_vec3_cross(t, edge1, q);
+
+    const float v = glm_vec3_dot(direction, q) * inverseDeterminant;
+
+    if (v < 0.0f || u + v > 1.0f)
+        return false;
+
+    const float distance =
+        glm_vec3_dot(edge2, q) * inverseDeterminant;
+
+    if (distance < 0.0f)
+        return false;
+
+    *outDistance = distance;
+
+    return true;
+}
+
+static void setDominantNormal(VoxelRayHit *hit) {
+    const float x = fabsf(hit->hitNormal[0]);
+    const float y = fabsf(hit->hitNormal[1]);
+    const float z = fabsf(hit->hitNormal[2]);
+
+    hit->normalX = 0;
+    hit->normalY = 0;
+    hit->normalZ = 0;
+
+    if (x >= y && x >= z) {
+        hit->normalX = hit->hitNormal[0] >= 0.0f ? 1 : -1;
+    }
+    else if (y >= x && y >= z) {
+        hit->normalY = hit->hitNormal[1] >= 0.0f ? 1 : -1;
+    }
+    else {
+        hit->normalZ = hit->hitNormal[2] >= 0.0f ? 1 : -1;
+    }
+}
+
 static bool raycastVoxelGrid(
     vec3 origin,
     vec3 direction,
     float maxDistance,
-    BlockType (*getBlock)(
+    Block (*getBlock)(
         int64_t,
         int64_t,
         int64_t,
@@ -3273,13 +3344,16 @@ static bool raycastVoxelGrid(
     const float infinity = INFINITY;
 
     const float deltaX = direction[0] != 0.0f
-        ? fabsf(1.0f / direction[0]) : infinity;
+        ? fabsf(1.0f / direction[0])
+        : infinity;
 
     const float deltaY = direction[1] != 0.0f
-        ? fabsf(1.0f / direction[1]) : infinity;
+        ? fabsf(1.0f / direction[1])
+        : infinity;
 
     const float deltaZ = direction[2] != 0.0f
-        ? fabsf(1.0f / direction[2]) : infinity;
+        ? fabsf(1.0f / direction[2])
+        : infinity;
 
     float maxX = direction[0] > 0.0f
         ? ((float)x + 1.0f - origin[0]) * deltaX
@@ -3299,58 +3373,159 @@ static bool raycastVoxelGrid(
             ? (origin[2] - (float)z) * deltaZ
             : infinity;
 
-    float distance = 0.0f;
+    float cellEntryDistance = 0.0f;
 
-    int normalX = 0;
-    int normalY = 0;
-    int normalZ = 0;
+    while (cellEntryDistance <= maxDistance) {
+        const Block block = getBlock(x, y, z, context);
 
-    while (distance <= maxDistance) {
-        BlockType block = getBlock(x, y, z, context);
+        if (block.type != BLOCK_AIR) {
+            VoxelGeometry geometry = {0};
 
-        if (block != BLOCK_AIR) {
-            outHit->hit = true;
-            outHit->blockType = block;
+            if (voxelBuildBlockGeometry(block, &geometry)) {
+                float closestDistance = INFINITY;
+                uint32_t closestTriangle = UINT32_MAX;
 
-            outHit->x = x;
-            outHit->y = y;
-            outHit->z = z;
+                vec3 localOrigin = {
+                    origin[0] - (float)x,
+                    origin[1] - (float)y,
+                    origin[2] - (float)z
+                };
 
-            outHit->normalX = normalX;
-            outHit->normalY = normalY;
-            outHit->normalZ = normalZ;
+                for (
+                    uint32_t i = 0;
+                    i + 2 < geometry.indexCount;
+                    i += 3
+                ) {
+                    const uint32_t ia = geometry.indices[i];
+                    const uint32_t ib = geometry.indices[i + 1];
+                    const uint32_t ic = geometry.indices[i + 2];
 
-            outHit->distance = distance;
+                    const Vertex3D *va = &geometry.vertices[ia];
+                    const Vertex3D *vb = &geometry.vertices[ib];
+                    const Vertex3D *vc = &geometry.vertices[ic];
 
-            return true;
+                    const vec3 a = { va->x, va->y, va->z };
+                    const vec3 b = { vb->x, vb->y, vb->z };
+                    const vec3 c = { vc->x, vc->y, vc->z };
+
+                    float triangleDistance;
+
+                    if (!rayTriangleIntersection(
+                        localOrigin,
+                        direction,
+                        a,
+                        b,
+                        c,
+                        &triangleDistance
+                    )) {
+                        continue;
+                    }
+
+                    /*
+                     * Ignore intersections behind the current DDA cell.
+                     * A small tolerance avoids rejecting shared boundaries.
+                     */
+                    if (
+                        triangleDistance + 0.0001f <
+                        cellEntryDistance
+                    ) {
+                        continue;
+                    }
+
+                    if (
+                        triangleDistance > maxDistance ||
+                        triangleDistance >= closestDistance
+                    ) {
+                        continue;
+                    }
+
+                    closestDistance = triangleDistance;
+                    closestTriangle = i;
+                }
+
+                if (closestTriangle != UINT32_MAX) {
+                    const uint32_t ia = geometry.indices[closestTriangle];
+                    const uint32_t ib = geometry.indices[closestTriangle + 1];
+                    const uint32_t ic = geometry.indices[closestTriangle + 2];
+
+                    const Vertex3D *va = &geometry.vertices[ia];
+                    const Vertex3D *vb = &geometry.vertices[ib];
+                    const Vertex3D *vc = &geometry.vertices[ic];
+
+                    const vec3 a = { va->x, va->y, va->z };
+                    const vec3 b = { vb->x, vb->y, vb->z };
+                    const vec3 c = { vc->x, vc->y, vc->z };
+
+                    outHit->hit = true;
+                    outHit->block = block;
+                    outHit->blockType = (BlockType)block.type;
+
+                    outHit->x = x;
+                    outHit->y = y;
+                    outHit->z = z;
+
+                    outHit->distance = closestDistance;
+
+                    outHit->hitPosition[0] =
+                        localOrigin[0] + direction[0] * closestDistance;
+
+                    outHit->hitPosition[1] =
+                        localOrigin[1] + direction[1] * closestDistance;
+
+                    outHit->hitPosition[2] =
+                        localOrigin[2] + direction[2] * closestDistance;
+
+                    outHit->hitTriangle[0][0] = va->x;
+                    outHit->hitTriangle[0][1] = va->y;
+                    outHit->hitTriangle[0][2] = va->z;
+
+                    outHit->hitTriangle[1][0] = vb->x;
+                    outHit->hitTriangle[1][1] = vb->y;
+                    outHit->hitTriangle[1][2] = vb->z;
+
+                    outHit->hitTriangle[2][0] = vc->x;
+                    outHit->hitTriangle[2][1] = vc->y;
+                    outHit->hitTriangle[2][2] = vc->z;
+
+                    outHit->hitNormal[0] = va->nx + vb->nx + vc->nx;
+                    outHit->hitNormal[1] = va->ny + vb->ny + vc->ny;
+                    outHit->hitNormal[2] = va->nz + vb->nz + vc->nz;
+
+                    if (glm_vec3_norm(outHit->hitNormal) < 0.00001f) {
+                        vec3 edge1, edge2;
+
+                        glm_vec3_sub(b, a, edge1);
+                        glm_vec3_sub(c, a, edge2);
+
+                        glm_vec3_cross(edge1, edge2, outHit->hitNormal);
+                    }
+
+                    glm_vec3_normalize(outHit->hitNormal);
+
+                    setDominantNormal(outHit);
+
+                    voxelGeometryDestroy(&geometry);
+                    return true;
+                }
+
+                voxelGeometryDestroy(&geometry);
+            }
         }
 
         if (maxX < maxY && maxX < maxZ) {
-            distance = maxX;
+            cellEntryDistance = maxX;
             maxX += deltaX;
-
             x += stepX;
-            normalX = -stepX;
-            normalY = 0;
-            normalZ = 0;
         }
         else if (maxY < maxZ) {
-            distance = maxY;
+            cellEntryDistance = maxY;
             maxY += deltaY;
-
             y += stepY;
-            normalX = 0;
-            normalY = -stepY;
-            normalZ = 0;
         }
         else {
-            distance = maxZ;
+            cellEntryDistance = maxZ;
             maxZ += deltaZ;
-
             z += stepZ;
-            normalX = 0;
-            normalY = 0;
-            normalZ = -stepZ;
         }
     }
 
@@ -3361,7 +3536,7 @@ static bool raycastVoxelGrid(
 // Terrain block access
 // --------------------------------------------------
 
-static BlockType getTerrainBlock(
+static Block getTerrainBlock(
     int64_t worldX,
     int64_t worldY,
     int64_t worldZ
@@ -3393,7 +3568,7 @@ static BlockType getTerrainBlock(
     );
 
     if (!district)
-        return BLOCK_AIR;
+        return voxelBlockCreate(BLOCK_AIR);
 
     int64_t localX =
         positiveMod32(cornerX) * CORNER_SIZE +
@@ -3407,14 +3582,12 @@ static BlockType getTerrainBlock(
         positiveMod32(cornerZ) * CORNER_SIZE +
         positiveMod32(worldZ);
 
-    Block block = voxelDistrictGetBlock(
+    return voxelDistrictGetBlock(
         district,
         localX,
         localY,
         localZ
     );
-
-    return (BlockType)block.type;
 }
 
 static Corner *getOrCreateTerrainCorner(
@@ -3450,7 +3623,7 @@ static Corner *getOrCreateTerrainCorner(
 // Raycast callbacks
 // --------------------------------------------------
 
-static BlockType getTerrainBlockCallback(
+static Block getTerrainBlockCallback(
     int64_t x,
     int64_t y,
     int64_t z,
@@ -3461,7 +3634,7 @@ static BlockType getTerrainBlockCallback(
     return getTerrainBlock(x, y, z);
 }
 
-static BlockType getAssemblyBlockCallback(
+static Block getAssemblyBlockCallback(
     int64_t x,
     int64_t y,
     int64_t z,
@@ -3469,12 +3642,12 @@ static BlockType getAssemblyBlockCallback(
 ) {
     const VoxelAssembly *assembly = context;
 
-    return (BlockType)voxelAssemblyGetBlock(
+    return voxelAssemblyGetBlock(
         assembly,
         x,
         y,
         z
-    ).type;
+    );
 }
 
 // --------------------------------------------------
@@ -3624,8 +3797,10 @@ static void refreshTerrainCornerPadding(
                 int64_t worldZ =
                     globalCornerZ * CORNER_SIZE + z;
 
-                Block block = voxelBlockCreate(
-                    getTerrainBlock(worldX, worldY, worldZ)
+                Block block = getTerrainBlock(
+                    worldX,
+                    worldY,
+                    worldZ
                 );
 
                 size_t index = CORNER_INDEX(
