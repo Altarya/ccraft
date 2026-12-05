@@ -110,11 +110,9 @@ typedef struct {
     uint8_t rise;
 
     uint8_t rotation;
+    uint8_t inverted;
 } Block;
 
-/*
- * Creates a full-sized cube block of the specified material.
- */
 static inline Block voxelBlockCreate(BlockType type) {
     return (Block) {
         .type = (uint8_t)type,
@@ -123,7 +121,8 @@ static inline Block voxelBlockCreate(BlockType type) {
         .height = BLOCK_UNITS_PER_VOXEL,
         .depth = BLOCK_UNITS_PER_VOXEL,
         .rise = BLOCK_UNITS_PER_VOXEL,
-        .rotation = BLOCK_ROT_0
+        .rotation = BLOCK_ROT_0,
+        .inverted = 0
     };
 }
 

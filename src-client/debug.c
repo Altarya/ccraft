@@ -61,4 +61,55 @@ void debugLoop() {
     char blockSel[64];
     SDL_snprintf(blockSel, 64, "BLOCK SELECTED: %s", block);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, blockSel);
+
+    char shape[32];
+    switch (selectedBlockShape) {
+        case BLOCK_SHAPE_CUBE:
+            SDL_snprintf(shape, sizeof(shape), "CUBE");
+            break;
+
+        case BLOCK_SHAPE_SLAB:
+            SDL_snprintf(shape, sizeof(shape), "SLAB");
+            break;
+
+        case BLOCK_SHAPE_RAMP:
+            SDL_snprintf(shape, sizeof(shape), "RAMP");
+            break;
+
+        case BLOCK_SHAPE_CROSS:
+            SDL_snprintf(shape, sizeof(shape), "CROSS");
+            break;
+
+        case BLOCK_SHAPE_CORNER_SLOPE:
+            SDL_snprintf(shape, sizeof(shape), "CORNER SLOPE");
+            break;
+
+        case BLOCK_SHAPE_PYRAMID_SLOPE:
+            SDL_snprintf(shape, sizeof(shape), "PYRAMID");
+            break;
+
+        default:
+            SDL_snprintf(shape, sizeof(shape), "INVALID");
+            break;
+    }
+
+    char shapeSel[64];
+    SDL_snprintf(
+        shapeSel,
+        sizeof(shapeSel),
+        "BLOCK SHAPE: %s",
+        shape
+    );
+
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, shapeSel);
+
+    char heightSel[64];
+    SDL_snprintf(
+        heightSel,
+        sizeof(heightSel),
+        "BLOCK HEIGHT: %d/10",
+        selectedBlockHeight
+    );
+
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, heightSel);
 }

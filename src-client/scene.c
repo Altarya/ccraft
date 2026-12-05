@@ -9,6 +9,7 @@
 #include "player.h"
 #include "window.h"
 #include "selection.h"
+#include "voxel_geometry.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -88,6 +89,25 @@ static int thrownCubeCount = 0;
 #define BLOCK_INTERACTION_RANGE 8.0f
 
 int selectedBlockType = BLOCK_GRASS;
+int selectedBlockHeight = BLOCK_MAX_DIMENSION;
+int selectedBlockShape = BLOCK_SHAPE_CUBE;
+
+static Block getSelectedBlock(void) {
+    Block block = voxelBlockCreate(
+        (BlockType)selectedBlockType
+    );
+
+    block.shape = (uint8_t)selectedBlockShape;
+
+    /*
+     * Height affects cubes, slabs and crossed blocks.
+     * Rise affects ramps and the slope shapes.
+     */
+    block.height = (uint8_t)selectedBlockHeight;
+    block.rise = (uint8_t)selectedBlockHeight;
+
+    return block;
+}
 
 static void setScene(gameStateList _scene) {
     gameState = _scene;
@@ -476,7 +496,7 @@ typedef struct {
 typedef struct {
     TerrainCoord coord;
 
-    uint8_t *blocks;
+    Block *blocks;
     Mesh mesh;
 
     bool hasBlocks;
@@ -1267,12 +1287,94 @@ static uint8_t getGeneratedTerrainBlock(
     return blockType;
 }
 
+/*
+ * Counts the six cardinal neighbours that provide actual
+ * collision geometry.
+ *
+ * Water does not count as a covered face. Crossed geometry
+ * likewise does not count as a solid neighbour.
+ */
+static int terrainCountCoveredFaces(
+    const Block *blocks,
+    int x,
+    int y,
+    int z
+) {
+    const Block neighbours[6] = {
+        blocks[CORNER_BLOCK_INDEX(x - 1, y, z)],
+        blocks[CORNER_BLOCK_INDEX(x + 1, y, z)],
+
+        blocks[CORNER_BLOCK_INDEX(x, y - 1, z)],
+        blocks[CORNER_BLOCK_INDEX(x, y + 1, z)],
+
+        blocks[CORNER_BLOCK_INDEX(x, y, z - 1)],
+        blocks[CORNER_BLOCK_INDEX(x, y, z + 1)]
+    };
+
+    int covered = 0;
+
+    for (int i = 0; i < 6; ++i) {
+        if (voxelBlockHasCollision(neighbours[i]))
+            ++covered;
+    }
+
+    return covered;
+}
+
+/*
+ * Converts exposed terrain blocks into half-height slabs.
+ *
+ * Normal slabs are anchored to the bottom of their cell.
+ * When the block has solid material above and open space
+ * below, it becomes an inverted slab attached to the ceiling.
+ *
+ * x/y/z are interior coordinates. The padded border makes
+ * all six neighbour accesses valid, including at corner edges.
+ */
+static void terrainShapeExposedBlock(
+    Block *blocks,
+    int x,
+    int y,
+    int z
+) {
+    Block *block = &blocks[
+        CORNER_BLOCK_INDEX(x, y, z)
+    ];
+
+    if (!voxelBlockHasCollision(*block))
+        return;
+
+    if (block->type == BLOCK_CLOUD)
+        return;
+
+    if (terrainCountCoveredFaces(blocks, x, y, z) >= 4)
+        return;
+
+    Block above = blocks[
+        CORNER_BLOCK_INDEX(x, y + 1, z)
+    ];
+
+    Block below = blocks[
+        CORNER_BLOCK_INDEX(x, y - 1, z)
+    ];
+
+    bool aboveSolid = voxelBlockHasCollision(above);
+    bool belowSolid = voxelBlockHasCollision(below);
+
+    block->shape = BLOCK_SHAPE_SLAB;
+    block->height = BLOCK_MAX_DIMENSION / 2;
+
+    block->inverted = (
+        aboveSolid && !belowSolid
+    ) ? 1 : 0;
+}
+
 // --------------------------------------------------
 // Terrain block generation
 // --------------------------------------------------
 
 static bool generateTerrainBlocks(
-    uint8_t *blocks,
+    Block *blocks,
     int64_t globalCornerX,
     int64_t globalCornerY,
     int64_t globalCornerZ
@@ -1328,6 +1430,12 @@ static bool generateTerrainBlocks(
         }
     }
 
+    /*
+     * First pass: populate the entire padded block array.
+     *
+     * Do not shape blocks during this pass. Their neighbours
+     * may not have been generated yet.
+     */
     for (int z = -CORNER_PAD;
          z < CORNER_SIZE + CORNER_PAD;
          ++z) {
@@ -1357,7 +1465,9 @@ static bool generateTerrainBlocks(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
                     z + CORNER_PAD
-                )] = blockType;
+                )] = voxelBlockCreate(
+                    (BlockType)blockType
+                );
 
                 if (blockType != BLOCK_AIR)
                     hasBlocks = true;
@@ -1365,7 +1475,28 @@ static bool generateTerrainBlocks(
         }
     }
 
+    /*
+     * Second pass: shape exposed interior blocks.
+     *
+     * The padded border contains the neighbouring procedural
+     * terrain, so blocks at corner boundaries are treated
+     * exactly like blocks in the middle of a corner.
+     */
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                terrainShapeExposedBlock(
+                    blocks,
+                    x,
+                    y,
+                    z
+                );
+            }
+        }
+    }
+
     terrainNoiseBatchDestroy(&noiseBatch);
+
     return hasBlocks;
 }
 
@@ -1410,7 +1541,9 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
 
         result.coord = job.coord;
 
-        result.blocks = SDL_malloc(CORNER_PADDED_VOLUME);
+        result.blocks = SDL_malloc(
+            CORNER_PADDED_VOLUME * sizeof(Block)
+        );
 
         if (result.blocks) {
             result.hasBlocks = generateTerrainBlocks(
@@ -1422,8 +1555,7 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
 
             result.meshReady = voxelBuildMeshFromBlocks(
                 result.blocks,
-                &result.mesh,
-                false
+                &result.mesh
             );
         }
 
@@ -1918,7 +2050,7 @@ static void applyTerrainResult(TerrainResult *result) {
     SDL_memcpy(
         corner->blocks,
         result->blocks,
-        CORNER_PADDED_VOLUME
+        CORNER_PADDED_VOLUME * sizeof(Block)
     );
 
     corner->hasBlocks = result->hasBlocks;
@@ -2233,7 +2365,8 @@ static void generateFloatingIsland(
     if (outAssemblyId)
         *outAssemblyId = 0;
 
-    VoxelAssembly *assembly = voxelWorldCreateAssembly(&theWorld);
+    VoxelAssembly *assembly =
+        voxelWorldCreateAssembly(&theWorld);
 
     if (!assembly) {
         SDL_Log("Failed to create floating island assembly.");
@@ -2246,6 +2379,14 @@ static void generateFloatingIsland(
         (double)(cornerZ * CORNER_SIZE)
     };
 
+    Block *blocks = SDL_calloc(
+        CORNER_PADDED_VOLUME,
+        sizeof(Block)
+    );
+
+    if (!blocks)
+        goto fail;
+
     const float centerX = 16.0f;
     const float centerY = 16.0f;
     const float centerZ = 16.0f;
@@ -2254,6 +2395,9 @@ static void generateFloatingIsland(
     const float radiusY = 5.0f;
     const float radiusZ = 10.0f;
 
+    /*
+     * First pass: generate the island's materials.
+     */
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int x = 0; x < CORNER_SIZE; ++x) {
             float dx = (x - centerX) / radiusX;
@@ -2279,32 +2423,63 @@ static void generateFloatingIsland(
                 else
                     blockType = BLOCK_STONE;
 
-                if (!voxelAssemblySetBlock(
-                    assembly,
-                    x,
-                    y,
-                    z,
-                    blockType
-                )) {
-                    goto fail;
-                }
+                blocks[CORNER_BLOCK_INDEX(x, y, z)] =
+                    voxelBlockCreate(blockType);
             }
 
             int cloudY = bottom - 1;
 
             if (cloudY >= 0 && cloudY < CORNER_SIZE) {
-                if (!voxelAssemblySetBlock(
+                blocks[CORNER_BLOCK_INDEX(x, cloudY, z)] =
+                    voxelBlockCreate(BLOCK_CLOUD);
+            }
+        }
+    }
+
+    /*
+     * Second pass: shape exposed island blocks.
+     */
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                terrainShapeExposedBlock(
+                    blocks,
+                    x,
+                    y,
+                    z
+                );
+            }
+        }
+    }
+
+    /*
+     * Third pass: transfer the finished blocks into the assembly.
+     */
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                Block block = blocks[
+                    CORNER_BLOCK_INDEX(x, y, z)
+                ];
+
+                if (block.type == BLOCK_AIR)
+                    continue;
+
+                if (!voxelAssemblySetBlockShape(
                     assembly,
                     x,
-                    cloudY,
+                    y,
                     z,
-                    BLOCK_CLOUD
+                    block
                 )) {
+                    SDL_free(blocks);
                     goto fail;
                 }
             }
         }
     }
+
+    SDL_free(blocks);
 
     IslandKey key = {
         .x = cornerX,
@@ -2944,12 +3119,14 @@ static BlockType getTerrainBlock(
         positiveMod32(cornerZ) * CORNER_SIZE +
         positiveMod32(worldZ);
 
-    return (BlockType)voxelDistrictGetBlock(
+    Block block = voxelDistrictGetBlock(
         district,
         localX,
         localY,
         localZ
     );
+
+    return (BlockType)block.type;
 }
 
 static Corner *getOrCreateTerrainCorner(
@@ -3004,12 +3181,12 @@ static BlockType getAssemblyBlockCallback(
 ) {
     const VoxelAssembly *assembly = context;
 
-    return voxelAssemblyGetBlock(
+    return (BlockType)voxelAssemblyGetBlock(
         assembly,
         x,
         y,
         z
-    );
+    ).type;
 }
 
 // --------------------------------------------------
@@ -3159,10 +3336,8 @@ static void refreshTerrainCornerPadding(
                 int64_t worldZ =
                     globalCornerZ * CORNER_SIZE + z;
 
-                uint8_t block = (uint8_t)getTerrainBlock(
-                    worldX,
-                    worldY,
-                    worldZ
+                Block block = voxelBlockCreate(
+                    getTerrainBlock(worldX, worldY, worldZ)
                 );
 
                 size_t index = CORNER_INDEX(
@@ -3171,7 +3346,11 @@ static void refreshTerrainCornerPadding(
                     z + CORNER_PAD
                 );
 
-                if (corner->blocks[index] != block) {
+                if (SDL_memcmp(
+                    &corner->blocks[index],
+                    &block,
+                    sizeof(Block)
+                ) != 0) {
                     corner->blocks[index] = block;
                     changed = true;
                 }
@@ -3189,11 +3368,9 @@ static bool terrainCornerHasBlocks(const Corner *corner) {
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
-                if (
-                    corner->blocks[
-                        CORNER_BLOCK_INDEX(x, y, z)
-                    ] != BLOCK_AIR
-                ) {
+                if (corner->blocks[
+                    CORNER_BLOCK_INDEX(x, y, z)
+                ].type != BLOCK_AIR) {
                     return true;
                 }
             }
@@ -3211,10 +3388,16 @@ static bool setTerrainBlock(
     int64_t worldX,
     int64_t worldY,
     int64_t worldZ,
-    BlockType blockType
+    Block block
 ) {
-    if (blockType < BLOCK_AIR ||
-        blockType >= BLOCK_TYPE_COUNT) {
+    if (block.type >= BLOCK_TYPE_COUNT ||
+        block.shape >= BLOCK_SHAPE_COUNT ||
+        block.rotation >= BLOCK_ROT_COUNT ||
+        block.width > BLOCK_MAX_DIMENSION ||
+        block.height > BLOCK_MAX_DIMENSION ||
+        block.depth > BLOCK_MAX_DIMENSION ||
+        block.rise > BLOCK_MAX_DIMENSION ||
+        block.inverted > 1) {
         return false;
     }
 
@@ -3252,16 +3435,15 @@ static bool setTerrainBlock(
         localZ
     );
 
-    if (blockType == BLOCK_AIR) {
-        if (target->blocks[index] == BLOCK_AIR)
-            return false;
+    if (block.type == BLOCK_AIR) {
+        if (target->blocks[index].type == BLOCK_AIR) return false;
     }
     else {
-        if (target->blocks[index] != BLOCK_AIR)
+        if (target->blocks[index].type != BLOCK_AIR)
             return false;
     }
 
-    target->blocks[index] = (uint8_t)blockType;
+    target->blocks[index] = block;
     target->dirty = true;
     target->collisionDirty = true;
 
@@ -3429,7 +3611,7 @@ static bool breakTargetedBlock(const VoxelRayHit *hit) {
             hit->x,
             hit->y,
             hit->z,
-            BLOCK_AIR
+            voxelBlockCreate(BLOCK_AIR)
         );
     }
 
@@ -3478,6 +3660,8 @@ static bool placeTargetedBlock(
 ) {
     if (!hit || !hit->hit)
         return false;
+
+    Block selectedBlock = getSelectedBlock();
 
     int64_t targetX = hit->x + hit->normalX;
     int64_t targetY = hit->y + hit->normalY;
@@ -3552,12 +3736,12 @@ static bool placeTargetedBlock(
             assemblyPosition[2]
         };
 
-        if (!voxelAssemblySetBlock(
+        if (!voxelAssemblySetBlockShape(
             assembly,
             0,
             0,
             0,
-            selectedBlockType
+            selectedBlock
         )) {
             voxelWorldRemoveAssembly(
                 &theWorld,
@@ -3584,7 +3768,7 @@ static bool placeTargetedBlock(
             targetX,
             targetY,
             targetZ,
-            selectedBlockType
+            selectedBlock
         );
     }
 
@@ -3597,12 +3781,12 @@ static bool placeTargetedBlock(
         if (!assembly)
             return false;
 
-        if (!voxelAssemblySetBlock(
+        if (!voxelAssemblySetBlockShape(
             assembly,
             targetX,
             targetY,
             targetZ,
-            selectedBlockType
+            selectedBlock
         )) {
             return false;
         }
@@ -4110,23 +4294,83 @@ static void inputGame(void *_event) {
         }
 
         case SDL_EVENT_MOUSE_WHEEL: {
+            if (event->wheel.y == 0.0f)
+                break;
+
             int direction =
                 event->wheel.y > 0.0f ? 1 : -1;
 
-            int blockCount = BLOCK_TYPE_COUNT - 1;
+            const bool *mouseKeys = SDL_GetKeyboardState(NULL);
 
-            int selected = (int)selectedBlockType - 1;
+            bool shiftHeld =
+                mouseKeys[SDL_SCANCODE_LSHIFT] ||
+                mouseKeys[SDL_SCANCODE_RSHIFT];
 
-            selected = (
-                selected + direction + blockCount
-            ) % blockCount;
+            bool altHeld =
+                mouseKeys[SDL_SCANCODE_LALT] ||
+                mouseKeys[SDL_SCANCODE_RALT];
 
-            selectedBlockType = (BlockType)(selected + 1);
+            /*
+            * Alt + scroll: select block geometry.
+            *
+            * Shape selection takes priority if both modifiers
+            * happen to be held.
+            */
+            if (altHeld) {
+                selectedBlockShape = (
+                    selectedBlockShape +
+                    direction +
+                    BLOCK_SHAPE_COUNT
+                ) % BLOCK_SHAPE_COUNT;
 
-            SDL_Log(
-                "Selected block type: %d",
-                selectedBlockType
-            );
+                SDL_Log(
+                    "Selected block shape: %d",
+                    selectedBlockShape
+                );
+            }
+
+            /*
+            * Shift + scroll: change block height.
+            *
+            * Height is stored in tenths of a voxel.
+            * Keep it between 1 and 10 to avoid zero-sized blocks.
+            */
+            else if (shiftHeld) {
+                selectedBlockHeight += direction;
+
+                if (selectedBlockHeight < 1)
+                    selectedBlockHeight = 1;
+
+                if (selectedBlockHeight > BLOCK_MAX_DIMENSION)
+                    selectedBlockHeight = BLOCK_MAX_DIMENSION;
+
+                SDL_Log(
+                    "Selected block height: %d/10",
+                    selectedBlockHeight
+                );
+            }
+
+            /*
+            * Normal scroll: select material.
+            *
+            * BLOCK_AIR is intentionally excluded.
+            */
+            else {
+                const int blockCount = BLOCK_TYPE_COUNT - 1;
+
+                int selected = selectedBlockType - 1;
+
+                selected = (
+                    selected + direction + blockCount
+                ) % blockCount;
+
+                selectedBlockType = selected + 1;
+
+                SDL_Log(
+                    "Selected block material: %d",
+                    selectedBlockType
+                );
+            }
 
             break;
         }

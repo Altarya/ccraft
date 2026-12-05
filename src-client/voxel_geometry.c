@@ -478,7 +478,8 @@ bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
         block.width > BLOCK_MAX_DIMENSION ||
         block.height > BLOCK_MAX_DIMENSION ||
         block.depth > BLOCK_MAX_DIMENSION ||
-        block.rise > BLOCK_MAX_DIMENSION)
+        block.rise > BLOCK_MAX_DIMENSION ||
+        block.inverted > 1)
         return false;
 
     if (block.width == 0 || block.depth == 0)
@@ -507,7 +508,6 @@ bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
 
     switch ((BlockShape)block.shape) {
         case BLOCK_SHAPE_CUBE:
-        case BLOCK_SHAPE_SLAB:
             if (height > 0.0f) {
                 addBox(
                     &builder,
@@ -517,6 +517,22 @@ bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
                 );
             }
             break;
+        case BLOCK_SHAPE_SLAB: {
+            if (height <= 0.0f)
+                break;
+
+            float y0 = block.inverted ? 1.0f - height : 0.0f;
+            float y1 = block.inverted ? 1.0f : height;
+
+            addBox(
+                &builder,
+                x0, y0, z0,
+                x1, y1, z1,
+                r, g, blue
+            );
+            break;
+        }
+
 
         case BLOCK_SHAPE_RAMP:
             if (rise > 0.0f) {
