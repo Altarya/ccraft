@@ -73,3 +73,5 @@
 - radiation, temperature, hunger, thirst, battery charge(flashlight and such)
 - add some real (coloured) lighting
 - orphaned floating blocks must split off into assemblies
+- microblocks
+- unicorns and bats get two 'hand' slots by default(because of levitation), earth ponies and pegasi get 1 but can get a second one later with a special piece of equipment that adds secondary levitation
