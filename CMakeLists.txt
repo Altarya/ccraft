@@ -94,7 +94,12 @@ foreach(BGFXITLib ${BGFXITLibs})
 					COMMAND ${CMAKE_COMMAND} -E
 						copy ${BGFXITLib} ${CMAKE_SOURCE_DIR}/build)
 endforeach()
+
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+	#set(BUILDWITHBGFXDEBUG ON)
+endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+
+if(BUILDWITHBGFXDEBUG)
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbgfxDebug.a")
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbxDebug.a")
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimg_encodeDebug.a")
@@ -106,7 +111,7 @@ else()
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimg_encodeRelease.a")
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimg_decodeRelease.a")
 	target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libbimgRelease.a")
-endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+endif(BUILDWITHBGFXDEBUG)
 
 #Copy bgfx shader helpers
 add_custom_command(TARGET ccraft PRE_BUILD
@@ -203,7 +208,7 @@ add_subdirectory(${CMAKE_SOURCE_DIR}/deps/rlottie)
 #RmlUi
 set(RMLUI_BACKEND "native" CACHE STRING "" FORCE)
 set(RMLUI_FONT_ENGINE_ENABLED ON CACHE BOOL "" FORCE)
-#set(RMLUI_LOTTIE_PLUGIN ON CACHE BOOL "" FORCE)
+#set(RMLUI_LOTTIE_PLUGIN ON CACHE BOOL "" FORCE) TODO: FIX THIS BREAKING FUNCTION EXPORTS
 set(RMLUI_SVG_PLUGIN ON CACHE BOOL "" FORCE)
 set(RMLUI_LUA_BINDINGS ON CACHE BOOL "" FORCE)
 set(RML_LUA_BINDINGS_LIBRARY "luajit" CACHE STRING "" FORCE)

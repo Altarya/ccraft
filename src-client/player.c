@@ -1,6 +1,8 @@
 
 #include "player.h"
 
+PlayerMovement player;
+
 /*
  * Project Borealis / HL2-style movement.
  *

@@ -411,6 +411,42 @@ void unloadRmlDoc(void *_doc) {
     doc->Close();
 }
 
+void setRmlDocElementProperty(void *_doc, const char *_class, const char *_property, const char *_value) {
+    Rml::ElementDocument *doc = (Rml::ElementDocument *)_doc;
+    if (doc && _class) {
+        Rml::Element* element = doc->GetElementById(_class);
+        if (!element) {
+            SDL_Log("Class %s not found in %s", _class, doc->GetTitle().c_str());
+            return;
+        }
+        if (!_property) {
+            if (!_value) {
+                SDL_Log("No value for class %s in %s", _class, doc->GetTitle().c_str());
+                return;
+            }
+            element->SetInnerRML(_value);
+            return;
+        }
+        element->SetProperty(_property, _value);
+        return;
+    }
+    SDL_Log("Invalid document or no class name");
+}
+
+void setRmlDocElementDisplay(void *_doc, const char *_class, bool _value) {
+    Rml::ElementDocument *doc = (Rml::ElementDocument *)_doc;
+    if (doc && _class) {
+        Rml::Element* element = doc->GetElementById(_class);
+        if (!element) {
+            SDL_Log("Class %s not found in %s", _class, doc->GetTitle().c_str());
+            return;
+        }
+        element->SetClass(_class, _value);
+        return;
+    }
+    SDL_Log("Invalid document or no class name");
+}
+
 void closeMainMenu() {
     mainMenuDocument->Hide();
 }

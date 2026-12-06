@@ -1,6 +1,7 @@
 #include "scene.h"
 
 #include "gui.h"
+#include "luaengine.h"
 #include "renderer.h"
 #include "voxelWorld.h"
 #include "district.h"
@@ -15,7 +16,6 @@
 
 gameStateList gameState = 0;
 gameScene gameSceneList[3] = {0};
-PlayerMovement player;
 bool terrainGenEnabled;
 
 static VoxelSelection voxelSelection;
@@ -23,6 +23,7 @@ static VoxelRayHit hit = {0};
 
 static bool theWorldInitialized = false;
 static void *loadingScreenDoc = NULL;
+static void *HUDDoc = NULL;
 
 static void *terrainPerlinNode = NULL;
 static bool terrainNoiseInitialized = false;
@@ -4371,9 +4372,25 @@ static void gameLoad(void) {
         playerQueryFilter,
         (b3Vec3){ 0.0f, 10.0f, 0.0f }
     );
+
+    HUDDoc = loadRmlDoc(
+        "./resources/gui/hud.rml"
+    );
+    if (HUDDoc) {
+        setRmlDocDisplay(HUDDoc, true);
+        lua_pushlightuserdata(LuaVM.Lua, HUDDoc);
+        lua_setglobal(LuaVM.Lua, "hudDocument");
+        doFileLua("./resources/scripts/hud.lua");
+    }
 }
 
 static void gameUnload(void) {
+    if (HUDDoc) {
+        setRmlDocDisplay(HUDDoc, false);
+        unloadRmlDoc(HUDDoc);
+        HUDDoc = NULL;
+    }
+
     SDL_ShowCursor();
     SDL_SetWindowRelativeMouseMode(gameWindow, false);
     SDL_CaptureMouse(false);
@@ -4625,6 +4642,8 @@ static void gameRender(void) {
     }
 
     selectionRender(&voxelSelection);
+
+    doFileLua("./resources/scripts/frameUpdate.lua");
 }
 
 // --------------------------------------------------
@@ -4970,6 +4989,8 @@ static void gameTick(void) {
 
         cameraUpdateEffects(dt, 0.0f, false, false, false, false);
     }
+
+    doFileLua("./resources/scripts/tickUpdate.lua");
 }
 
 // --------------------------------------------------

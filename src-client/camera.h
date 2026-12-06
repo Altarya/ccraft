@@ -48,5 +48,7 @@ void setupOrthographicView(mat4 _view, mat4 _projection);
 void setupPerspectiveView(mat4 _view, mat4 _projection, int _width, int _height);
 void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool walking, bool sprinting, bool crouching);
 void cameraOnLand(float impactSpeed);
+double getCameraYaw(vec3 _dir);
+double getCameraPitch(vec3 _dir);
 
 #endif

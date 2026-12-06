@@ -33,6 +33,8 @@ extern uint64_t nanosecondsPerTick;
 extern uint64_t tickTime;
 extern uint64_t tickRemainder;
 extern uint64_t last;
+extern double frameDeltaMili;
+extern double frameDeltaSec;
 
 
 int SDLInit(SDL_Window** _window, int* _initState, const char* _windowName, uint _width, uint _height, SDL_WindowFlags _windowFlags);

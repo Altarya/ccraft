@@ -146,6 +146,8 @@ int main(int32_t _argc, char** _argv) {
             if (frameDelta == 0) {
                 frameDelta = 1;
             }
+            frameDeltaMili = frameDelta/1000000.0;
+            frameDeltaSec = frameDelta/1000000000.0;
             lastFrame = now;
             uint64_t resetTiming = now - lastSecond;
             if (resetTiming > 1000000000)

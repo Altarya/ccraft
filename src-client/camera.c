@@ -381,3 +381,11 @@ void cameraOnLand(float impactSpeed) {
     // A downward impulse. The spring will subsequently bounce back.
     camera.landVelocity -= impactSpeed * 0.12f;
 }
+
+double getCameraYaw(vec3 _dir) {
+    return glm_deg(atan2f(_dir[0], -_dir[2]));
+}
+
+double getCameraPitch(vec3 _dir) {
+    return glm_deg(asinf(-_dir[1]));
+}

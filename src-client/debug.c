@@ -2,6 +2,7 @@
 #include "scene.h"
 #include "window.h"
 #include "corner.h"
+#include "player.h"
 
 void debugSetup() {
     #ifdef NDEBUG /* For what doesn't run during a debug session */
@@ -112,4 +113,24 @@ void debugLoop() {
     );
 
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, heightSel);
+
+    char playerPos[64];
+    SDL_snprintf(
+        playerPos,
+        sizeof(playerPos),
+        "PLAYER POS: %f %f %f",
+        player.position.x, player.position.y, player.position.z
+    );
+
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, playerPos);
+
+    char playerVel[64];
+    SDL_snprintf(
+        playerVel,
+        sizeof(playerVel),
+        "PLAYER VEL: %f %f %f",
+        player.velocity.x, player.velocity.y, player.velocity.z
+    );
+
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, playerVel);
 }

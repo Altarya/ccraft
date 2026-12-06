@@ -16,6 +16,8 @@ uint64_t nanosecondsPerTick = (1000000000 / 60);
 uint64_t tickRemainder = 0;
 uint64_t tickTime = 0;
 uint64_t last = 0;
+double frameDeltaMili = 0.0;
+double frameDeltaSec = 0.0;
 
 int sdl_init = 0;
 
@@ -48,6 +50,9 @@ bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height) {
 
 	init.platformData.type = (bgfx_native_window_handle_type_t)BGFX_RENDERER_TYPE_COUNT;
     init.type = BGFX_RENDERER_TYPE_OPENGL;
+    init.debug = true;
+    init.diagnostics = BGFX_DIAGNOSTIC_NONE;
+    //init.diagnostics = BGFX_DIAGNOSTIC_VERBOSE;
 
     const char* driver = SDL_GetCurrentVideoDriver();
 

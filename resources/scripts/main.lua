@@ -12,31 +12,6 @@ ffi.cdef [[
     void testPrint(char *_mess);
     int printf (const char *__restrict __format, ...);
 
-    extern bool gameIsRunning;
-
-    typedef enum {
-        MAIN_MENU = 0,
-        LOADING,
-        INGAME,
-    } gameStateList;
-
-    typedef struct {
-        void (*load)(void);
-        void (*render)(void);
-        void (*tick)(void);
-        void (*input)(void*);
-        void (*unload)(void);
-    } gameScene;
-
-    extern gameStateList gameState;
-    extern gameScene gameSceneList[3];
-
-    void *loadRmlDoc(char *_docName);
-    void setRmlDocDisplay(void *_doc, bool _state);
-    void unloadRmlDoc(void *_doc);
-    void closeMainMenu();
-    void showMainMenu();
-
     typedef int ivec2[2];
     typedef int ivec3[3];
     typedef int ivec4[4];
@@ -90,9 +65,91 @@ ffi.cdef [[
     void updateSoundSource(ALuint _source, vec3 _pos, vec3 _vel);
     void updateSoundListener(vec3 _pos, vec3 _vel, ALfloat *_orientation);
     void soundFree(const soundObject *_sound);
+
+    struct Mouse {
+        vec2 position, delta, scrollPos, scrollDelta;
+    };
+
+    extern struct Mouse mouse;
+    extern int sdl_init;
+    extern bool gameIsRunning;
+    extern uint64_t frames;
+    extern uint64_t ticks;
+    extern uint64_t lastFrame;
+    extern uint64_t frameDelta;
+    extern uint64_t lastSecond;
+    extern uint64_t FPS;
+    extern uint64_t TPS;
+    extern uint64_t CUC;
+    extern uint64_t PHY;
+    extern uint64_t nanosecondsPerTick;
+    extern uint64_t tickTime;
+    extern uint64_t tickRemainder;
+    extern uint64_t last;
+    extern double frameDeltaMili;
+    extern double frameDeltaSec;
+
+    typedef enum {
+        MAIN_MENU = 0,
+        LOADING,
+        INGAME,
+    } gameStateList;
+
+    typedef struct {
+        void (*load)(void);
+        void (*render)(void);
+        void (*tick)(void);
+        void (*input)(void*);
+        void (*unload)(void);
+    } gameScene;
+
+    extern gameStateList gameState;
+    extern gameScene gameSceneList[3];
+
+    void *loadRmlDoc(char *_docName);
+    void setRmlDocDisplay(void *_doc, bool _state);
+    void setRmlDocElementProperty(void *_doc, const char *_class, const char *_property, const char *_value);
+    void setRmlDocElementDisplay(void *_doc, const char *_class, bool _value);
+    void unloadRmlDoc(void *_doc);
+    void closeMainMenu();
+    void showMainMenu();
+
+    struct Camera {
+        mat4 view, proj, hudproj, hud;
+        vec3 position, direction, up, right, movement;
+        float pitch, yaw, fov, aspect, zNear, zFar, sensitivity;
+        bool enableHUD, isAttached, controlEnabled;
+        vec4 frustum[6];
+        vec3 frustumBox[2];
+
+        float roll;
+        float rollSpeed;
+        float rollAngle;
+
+        float eyeHeight;
+        float eyeHeightResponse;
+
+        float bobPhase;
+        float bobWeight;
+        float bobVertical;
+        float bobLateral;
+
+        float landOffset;
+        float landVelocity;
+
+        float velocityPitch;
+        float velocityPitchResponse;
+        float velocityPitchScale;
+    };
+    extern struct Camera camera;
+
+    double getCameraYaw(vec3 _dir);
+    double getCameraPitch(vec3 _dir);
 ]]
 C = ffi.C
 Ccast = ffi.cast
+---@diagnostic disable-next-line: undefined-field
+NULL_POINTER = ffi.NULL
 function Cstr (str)
     return Ccast("char *", str)
 end

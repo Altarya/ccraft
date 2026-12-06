@@ -1,0 +1,657 @@
+/* ------------------------------------------------------------
+   ANIMATIONS
+   ------------------------------------------------------------ */
+
+@keyframes reticle-pulse {
+    0% {
+        opacity: 0.65;
+    }
+    50% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 0.65;
+    }
+}
+
+@keyframes reticle-spin {
+    from {
+        transform: rotate(0deg);
+    }
+    to {
+        transform: rotate(360deg);
+    }
+}
+
+@keyframes notification-enter {
+    from {
+        opacity: 0;
+        transform: translateX(20px);
+    }
+    to {
+        opacity: 1;
+        transform: translateX(0px);
+    }
+}
+
+@keyframes notification-pulse {
+    0% {
+        opacity: 1;
+    }
+    50% {
+        opacity: 0.65;
+    }
+    100% {
+        opacity: 1;
+    }
+}
+
+
+/* ------------------------------------------------------------
+   THEME
+   ------------------------------------------------------------ */
+
+* {
+    box-sizing: border-box;
+}
+
+body {
+    margin: 0;
+    padding: 0;
+    width: 100%;
+    height: 100%;
+    overflow: hidden;
+
+    font-family: Roboto;
+    font-size: 12px;
+    color: #fab639;
+}
+
+#hud {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 100%;
+    height: 100%;
+
+    overflow: hidden;
+    pointer-events: none;
+
+    color: #fab639;
+
+    /* Main theme colours */
+    --pip-color: #fab639;
+    --pip-bright: #ffe0a0;
+    --pip-dim: #9b7131;
+    --pip-dark: #10150f;
+    --pip-panel: rgba(8, 13, 9, 220);
+    --pip-panel-light: rgba(250, 182, 57, 18);
+    --pip-muted: #a88a50;
+    --pip-text: #d9c69c;
+    --pip-danger: #e45b45;
+    --pip-warning: #d58b39;
+}
+
+
+/* ------------------------------------------------------------
+   SHARED COMPONENTS
+   ------------------------------------------------------------ */
+
+.panel {
+    background-color: var(--pip-panel);
+    border: 1px var(--pip-dim);
+}
+
+.panel-heading {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+
+    height: 24px;
+    padding-left: 9px;
+    padding-right: 9px;
+
+    background-color: var(--pip-panel-light);
+    border-bottom: 1px var(--pip-dim);
+
+    color: var(--pip-color);
+    font-size: 10px;
+    font-weight: bold;
+    letter-spacing: 1px;
+}
+
+.panel-footer {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+
+    padding: 5px 9px;
+
+    color: var(--pip-muted);
+    font-size: 9px;
+}
+
+
+/* ------------------------------------------------------------
+   MINIMAP
+   ------------------------------------------------------------ */
+
+#minimap-panel {
+    position: absolute;
+    left: 24px;
+    top: 24px;
+
+    width: 224px;
+    padding: 0;
+}
+
+#minimap-frame {
+    position: relative;
+
+    width: 200px;
+    height: 200px;
+
+    margin: 8px auto;
+    overflow: hidden;
+
+    background-color: #0a100b;
+    border: 1px var(--pip-dim);
+}
+
+#minimap-content {
+    position: absolute;
+    left: 0;
+    top: 0;
+
+    width: 200px;
+    height: 200px;
+}
+
+#minimap-content svg {
+    width: 200px;
+    height: 200px;
+}
+
+#minimap-coordinates {
+    color: var(--pip-muted);
+    font-size: 9px;
+}
+
+
+/* ------------------------------------------------------------
+   COMPASS
+   ------------------------------------------------------------ */
+
+#compass-panel {
+    position: absolute;
+    top: 24px;
+    left: 50%;
+
+    width: 340px;
+    height: 68px;
+
+    margin-left: -170px;
+}
+
+#compass {
+    position: relative;
+
+    width: 100%;
+    height: 43px;
+
+    overflow: hidden;
+}
+
+#compass-tape {
+    position: absolute;
+    left: 0;
+    top: 0;
+
+    display: flex;
+    flex-direction: row;
+    justify-content: space-around;
+    align-items: center;
+
+    width: 100%;
+    height: 100%;
+}
+
+.compass-mark {
+    color: var(--pip-muted);
+    font-size: 9px;
+}
+
+.compass-mark.major {
+    color: var(--pip-color);
+    font-size: 14px;
+    font-weight: bold;
+}
+
+#compass-pointer {
+    position: absolute;
+    left: 50%;
+    top: 0;
+
+    width: 2px;
+    height: 40px;
+
+    margin-left: -1px;
+
+    background-color: var(--pip-bright);
+}
+
+#compass-enemies {
+    position: absolute;
+    left: 0;
+    top: 0;
+
+    width: 100%;
+    height: 100%;
+}
+
+
+/* ------------------------------------------------------------
+   NOTIFICATIONS
+   ------------------------------------------------------------ */
+
+#notification-stack {
+    position: absolute;
+    top: 24px;
+    right: 24px;
+
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+
+    width: 320px;
+    height: auto;
+
+    gap: 8px;
+    overflow: hidden;
+}
+
+#notification-1,
+#notification-2,
+#notification-3 {
+    transition: transform 0.35s cubic-in-out, opacity 0.35s cubic-in-out;
+}
+
+.notification {
+    display: none;
+    flex-direction: row;
+    align-items: center;
+
+    width: 100%;
+    min-height: 56px;
+    padding: 7px;
+
+    background-color: var(--pip-panel);
+
+    border-left: 3px var(--pip-color);
+    border-top: 1px var(--pip-dim);
+    border-right: 1px var(--pip-dim);
+    border-bottom: 1px var(--pip-dim);
+
+    /* Do not use a CSS animation here.
+       Lua controls opacity and transform. */
+    transition: transform 0.35s cubic-in-out, opacity 0.35s cubic-in-out;
+}
+
+.notification-symbol {
+    width: 28px;
+    height: 28px;
+
+    margin-right: 9px;
+
+    text-align: center;
+    line-height: 28px;
+
+    font-size: 17px;
+    font-weight: bold;
+
+    color: var(--pip-color);
+    border: 1px var(--pip-dim);
+}
+
+.notification-copy {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+}
+
+.notification-title {
+    color: var(--pip-color);
+
+    font-size: 10px;
+    font-weight: bold;
+    letter-spacing: 1px;
+}
+
+.notification-message {
+    margin-top: 3px;
+
+    color: var(--pip-text);
+    font-size: 11px;
+}
+
+
+/* ------------------------------------------------------------
+   CROSSHAIR
+   ------------------------------------------------------------ */
+
+#crosshair {
+    position: absolute;
+    left: 50%;
+    top: 50%;
+
+    width: 64px;
+    height: 64px;
+
+    margin-left: -32px;
+    margin-top: -32px;
+}
+
+#crosshair-art {
+    width: 64px;
+    height: 64px;
+
+    animation: 1.8s linear infinite reticle-pulse;
+}
+
+#crosshair-art svg {
+    width: 64px;
+    height: 64px;
+}
+
+
+/* ------------------------------------------------------------
+   HOTBAR
+   ------------------------------------------------------------ */
+
+#hotbar {
+    position: absolute;
+    left: 50%;
+    bottom: 24px;
+
+    display: flex;
+    flex-direction: row;
+    justify-content: center;
+
+    width: 520px;
+    height: 58px;
+
+    margin-left: -260px;
+
+    gap: 3px;
+}
+
+.hotbar-slot {
+    position: relative;
+
+    width: 48px;
+    height: 54px;
+
+    background-color: rgba(8, 13, 9, 205);
+    border: 1px var(--pip-dim);
+}
+
+.hotbar-slot.selected {
+    background-color: var(--pip-panel);
+    border: 2px var(--pip-bright);
+}
+
+.slot-number {
+    position: absolute;
+    left: 4px;
+    top: 2px;
+
+    color: var(--pip-muted);
+    font-size: 9px;
+}
+
+.hotbar-slot.selected .slot-number {
+    color: var(--pip-color);
+}
+
+.slot-item {
+    position: absolute;
+    left: 5px;
+    top: 7px;
+
+    width: 36px;
+    height: 36px;
+}
+
+.slot-item svg {
+    width: 36px;
+    height: 36px;
+}
+
+.slot-count {
+    position: absolute;
+    right: 3px;
+    bottom: 2px;
+
+    color: var(--pip-bright);
+    font-size: 10px;
+}
+
+
+/* ------------------------------------------------------------
+   CHAT
+   ------------------------------------------------------------ */
+
+#chat-panel {
+    position: absolute;
+    left: 24px;
+    bottom: 24px;
+
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+
+    width: 340px;
+    height: 154px;
+}
+
+#chat-messages {
+    display: flex;
+    flex-direction: column;
+    justify-content: flex-end;
+
+    padding: 8px;
+
+    background-color: rgba(8, 13, 9, 170);
+}
+
+.chat-line {
+    display: block;
+
+    margin-top: 3px;
+
+    color: var(--pip-text);
+    font-size: 11px;
+}
+
+.chat-system {
+    margin-right: 5px;
+
+    color: var(--pip-color);
+    font-weight: bold;
+}
+
+#chat-prompt {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+
+    height: 22px;
+    margin-top: 4px;
+    padding-left: 7px;
+
+    background-color: var(--pip-panel);
+    border-left: 2px var(--pip-color);
+
+    color: var(--pip-muted);
+    font-size: 9px;
+    letter-spacing: 1px;
+}
+
+.chat-prompt-symbol {
+    margin-right: 7px;
+
+    color: var(--pip-color);
+    font-weight: bold;
+}
+
+
+/* ------------------------------------------------------------
+   STATUS PANEL
+   ------------------------------------------------------------ */
+
+#status-panel {
+    position: absolute;
+    right: 24px;
+    bottom: 24px;
+
+    width: 228px;
+    padding: 8px;
+}
+
+.status-header {
+    display: flex;
+    flex-direction: row;
+    justify-content: space-between;
+    align-items: center;
+
+    padding-bottom: 7px;
+    margin-bottom: 5px;
+
+    border-bottom: 1px var(--pip-dim);
+
+    color: var(--pip-color);
+    font-size: 10px;
+    font-weight: bold;
+    letter-spacing: 1px;
+}
+
+#status-condition {
+    color: var(--pip-text);
+}
+
+.status-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+
+    height: 20px;
+}
+
+.status-label {
+    width: 38px;
+
+    color: var(--pip-muted);
+    font-size: 9px;
+    font-weight: bold;
+}
+
+.status-track {
+    flex: 1;
+
+    height: 7px;
+
+    background-color: rgba(250, 182, 57, 30);
+    border: 1px var(--pip-dim);
+}
+
+.status-fill {
+    height: 100%;
+    width: 100%;
+
+    background-color: var(--pip-color);
+}
+
+.status-fill.warning {
+    background-color: var(--pip-warning);
+}
+
+.status-value {
+    width: 34px;
+
+    text-align: right;
+
+    color: var(--pip-text);
+    font-size: 10px;
+}
+
+.temperature-row {
+    margin-top: 4px;
+    padding-top: 5px;
+
+    border-top: 1px var(--pip-dim);
+}
+
+.status-temperature {
+    flex: 1;
+
+    text-align: right;
+
+    color: var(--pip-text);
+}
+
+
+/* ------------------------------------------------------------
+   INTERACTION PROMPT
+   ------------------------------------------------------------ */
+
+#interaction-prompt {
+    position: absolute;
+    left: 50%;
+    top: 58%;
+
+    display: none;
+    flex-direction: row;
+    align-items: center;
+
+    padding: 5px 9px;
+    margin-left: -55px;
+
+    background-color: var(--pip-panel);
+    border: 1px var(--pip-dim);
+}
+
+#interaction-key {
+    padding: 2px 5px;
+    margin-right: 7px;
+
+    color: var(--pip-dark);
+    background-color: var(--pip-color);
+
+    font-weight: bold;
+}
+
+#interaction-text {
+    color: var(--pip-text);
+
+    font-size: 10px;
+    letter-spacing: 1px;
+}
+
+
+/* ------------------------------------------------------------
+   OPTIONAL STATES
+   ------------------------------------------------------------ */
+
+.warning {
+    color: var(--pip-warning);
+}
+
+.danger {
+    color: var(--pip-danger);
+}
+
+.hidden {
+    display: none;
+}

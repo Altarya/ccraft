@@ -1,0 +1,266 @@
+<rml>
+<head>
+    <title>Game HUD</title>
+    <link type="text/rcss" href="hud.rcss"/>
+</head>
+<body>
+<div id="hud">
+
+    <!-- Top left: minimap -->
+    <div id="minimap-panel" class="panel">
+        <div class="panel-heading">
+            <span>LOCAL MAP</span>
+            <span id="minimap-coordinates">X: 0000  Z: 0000</span>
+        </div>
+
+        <div id="minimap-frame">
+            <div id="minimap-content">
+                <svg xmlns="http://www.w3.org/2000/svg"
+                     viewBox="0 0 200 200"
+                     width="200" height="200">
+                    <circle cx="100" cy="100" r="91"
+                            fill="#10150f" stroke="#fab639"
+                            stroke-width="1.5"/>
+                    <circle cx="100" cy="100" r="60"
+                            fill="none" stroke="#fab639"
+                            stroke-opacity=".25"/>
+                    <circle cx="100" cy="100" r="30"
+                            fill="none" stroke="#fab639"
+                            stroke-opacity=".25"/>
+                    <path d="M100 9 V191 M9 100 H191"
+                          stroke="#fab639" stroke-opacity=".2"/>
+                    <path d="M100 100 L100 74 L94 100 L100 126 L106 100 Z"
+                          fill="#fab639"/>
+                    <circle cx="100" cy="100" r="4" fill="#fff2c4"/>
+                    <text x="100" y="23" text-anchor="middle"
+                          fill="#fab639" font-size="10">N</text>
+                </svg>
+            </div>
+        </div>
+
+        <div class="panel-footer">
+            <span id="minimap-location">UNKNOWN LOCATION</span>
+            <span id="minimap-scale">50m</span>
+        </div>
+    </div>
+
+    <!-- Top centre: compass -->
+    <div id="compass-panel" class="panel">
+        <div class="panel-heading">
+            <span>HEADING</span>
+            <span id="heading-value">000°</span>
+        </div>
+
+        <div id="compass">
+            <div id="compass-tape">
+                <span class="compass-mark major">N</span>
+                <span class="compass-mark">30</span>
+                <span class="compass-mark">60</span>
+                <span class="compass-mark major">E</span>
+                <span class="compass-mark">120</span>
+                <span class="compass-mark">150</span>
+                <span class="compass-mark major">S</span>
+                <span class="compass-mark">210</span>
+                <span class="compass-mark">240</span>
+                <span class="compass-mark major">W</span>
+                <span class="compass-mark">300</span>
+                <span class="compass-mark">330</span>
+            </div>
+            <div id="compass-pointer"></div>
+            <div id="compass-enemies"></div>
+        </div>
+    </div>
+
+    <!-- Top right: notifications -->
+    <div id="notification-stack">
+        <div id="notification-1" class="notification">
+            <div class="notification-symbol">!</div>
+            <div class="notification-copy">
+                <div id="notification-1-title" class="notification-title">
+                    NOTIFICATION
+                </div>
+                <div id="notification-1-message" class="notification-message">
+                    Message
+                </div>
+            </div>
+        </div>
+
+        <div id="notification-2" class="notification">
+            <div class="notification-symbol">!</div>
+            <div class="notification-copy">
+                <div id="notification-2-title" class="notification-title">
+                    NOTIFICATION
+                </div>
+                <div id="notification-2-message" class="notification-message">
+                    Message
+                </div>
+            </div>
+        </div>
+
+        <div id="notification-3" class="notification">
+            <div class="notification-symbol">!</div>
+            <div class="notification-copy">
+                <div id="notification-3-title" class="notification-title">
+                    NOTIFICATION
+                </div>
+                <div id="notification-3-message" class="notification-message">
+                    Message
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- Centre: crosshair -->
+    <div id="crosshair">
+        <div id="crosshair-art">
+            <svg xmlns="http://www.w3.org/2000/svg"
+                 viewBox="0 0 64 64" width="64" height="64">
+                <g fill="none" stroke="#fab639" stroke-width="2"
+                   stroke-linecap="square">
+                   <!-- Hit marker -->
+                    <path d="M32 5 V22 M32 42 V59 M5 32 H22 M42 32 H59"/>
+
+                    <path d="M27 27 L37 37 M37 27 L27 37"
+                          stroke-width="1.5"/>
+                </g>
+                <circle cx="32" cy="32" r="2" fill="#fff2c4"/>
+            </svg>
+        </div>
+    </div>
+
+    <!-- Bottom centre: hotbar -->
+    <div id="hotbar">
+        <div class="hotbar-slot selected" id="slot-1">
+            <span class="slot-number">1</span>
+            <div class="slot-item" id="slot-1-item"></div>
+            <span class="slot-count" id="slot-1-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-2">
+            <span class="slot-number">2</span>
+            <div class="slot-item" id="slot-2-item"></div>
+            <span class="slot-count" id="slot-2-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-3">
+            <span class="slot-number">3</span>
+            <div class="slot-item" id="slot-3-item"></div>
+            <span class="slot-count" id="slot-3-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-4">
+            <span class="slot-number">4</span>
+            <div class="slot-item" id="slot-4-item"></div>
+            <span class="slot-count" id="slot-4-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-5">
+            <span class="slot-number">5</span>
+            <div class="slot-item" id="slot-5-item"></div>
+            <span class="slot-count" id="slot-5-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-6">
+            <span class="slot-number">6</span>
+            <div class="slot-item" id="slot-6-item"></div>
+            <span class="slot-count" id="slot-6-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-7">
+            <span class="slot-number">7</span>
+            <div class="slot-item" id="slot-7-item"></div>
+            <span class="slot-count" id="slot-7-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-8">
+            <span class="slot-number">8</span>
+            <div class="slot-item" id="slot-8-item"></div>
+            <span class="slot-count" id="slot-8-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-9">
+            <span class="slot-number">9</span>
+            <div class="slot-item" id="slot-9-item"></div>
+            <span class="slot-count" id="slot-9-count"></span>
+        </div>
+        <div class="hotbar-slot" id="slot-10">
+            <span class="slot-number">0</span>
+            <div class="slot-item" id="slot-10-item"></div>
+            <span class="slot-count" id="slot-10-count"></span>
+        </div>
+    </div>
+
+    <!-- Bottom left: chat -->
+    <div id="chat-panel">
+        <div id="chat-messages">
+            <div class="chat-line">
+                <span class="chat-system">SYSTEM</span>
+                <span>Welcome.</span>
+            </div>
+        </div>
+        <div id="chat-prompt">
+            <span class="chat-prompt-symbol">&gt;</span>
+            <span>LOCAL COMMUNICATIONS</span>
+        </div>
+    </div>
+
+    <!-- Bottom right: player status -->
+    <div id="status-panel" class="panel">
+        <div class="status-header">
+            <span>VITAL SIGNS</span>
+            <span id="status-condition">NOMINAL</span>
+        </div>
+
+        <div class="status-row">
+            <span class="status-label">HP</span>
+            <div class="status-track">
+                <div id="health-fill" class="status-fill" style="width:100%"></div>
+            </div>
+            <span id="health-value" class="status-value">100</span>
+        </div>
+
+        <div class="status-row">
+            <span class="status-label">RAD</span>
+            <div class="status-track">
+                <div id="radiation-fill" class="status-fill warning"
+                     style="width:0%"></div>
+            </div>
+            <span id="radiation-value" class="status-value">0</span>
+        </div>
+
+        <div class="status-row">
+            <span class="status-label">PWR</span>
+            <div class="status-track">
+                <div id="battery-fill" class="status-fill"
+                     style="width:100%"></div>
+            </div>
+            <span id="battery-value" class="status-value">100</span>
+        </div>
+
+        <div class="status-row">
+            <span class="status-label">FOOD</span>
+            <div class="status-track">
+                <div id="hunger-fill" class="status-fill"
+                     style="width:100%"></div>
+            </div>
+            <span id="hunger-value" class="status-value">100</span>
+        </div>
+
+        <div class="status-row">
+            <span class="status-label">WATER</span>
+            <div class="status-track">
+                <div id="thirst-fill" class="status-fill"
+                     style="width:100%"></div>
+            </div>
+            <span id="thirst-value" class="status-value">100</span>
+        </div>
+
+        <div class="status-row temperature-row">
+            <span class="status-label">TEMP</span>
+            <div class="status-temperature">
+                <span id="temperature-value">37.0°C</span>
+            </div>
+        </div>
+    </div>
+
+    <!-- Small interaction prompt -->
+    <div id="interaction-prompt">
+        <span id="interaction-key">E</span>
+        <span id="interaction-text">INTERACT</span>
+    </div>
+
+</div>
+</body>
+</rml>
