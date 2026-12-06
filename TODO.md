@@ -4,21 +4,72 @@
 - STC
 # 3D Model loader
 - cgltf
-# World generator
-- FastNoiseLite or stb_perlin
+- with bone support!!!
+- support Blockbench models especially
 # Networking
 - Mongoose
-# Config system
+- multiplayer (Singleplayer uses an integrated server)
+# Config system (Blocks, entities, items and props should be toml files and not be hardcoded)
 - tomlc17
 # Save system
 - sqlite
-
-# Source sounds
--hl1 and 2
-- probably p2
-
+# Physics
+- hold E to grab and move props, shift + E to drag heavy things (like VoTV)
+- Player should actually stick to assemblies instead of sliding along (same for props)
+- all physics should be moved into a separate tick thread(or maybe even a dedicated physics thread)
+- ragdolls
+# Scripting
+- E interact button
+- Blocks/entities/props/items should have the ability to have lua scripts attached
+- said lua scripts should execute callbacks(on interact, on break, on place, on collide, etc)
+- some way to automate ffi def exports from headers
+# GUI
+- Main menu options
+- inventory (Voices of the Void 0.10/Resident Evil style) using a Pipbuck
+- 1-0 hotbar
+- HUD (Fallout-y)
+- world seed input, name and such
+- a dropdown debug console (accessed with `)
+- actually make the loading screen display what the game is doing
+# Sound
+- dynamic reverb
+- ambience
+- music that plays mostly at random outside of a few specific places
+- sound dampening and filtering when swimming
+- block acoustics (like cloth dampening inside sound)
+- echo in caves
+- sounds should have more configurable parameters that can be manipulated on the fly (like pitch)
+- that funny source sound lag when the game freezes (maybe)
 # Terrain must:
 - Trees
 - Ravines
 - Clouds (made of cloud blocks)
 - Fix bottom of slabs being rendered when they sit atop full cubes
+- fix some blocks not rendering faces on world gen and causing world holes(visual bug mostly)
+- properly make it so players can't place blocks on themselves
+- Aperture style esque ruins underground(science balls, test chambers)
+- Aether style static terrain in the sky at very high levels (then asteroids at the top?)
+- Deep dark at lower cave levels(then a hell layer, then maybe a void layer thats not empty)
+- turn down amount of floating islands (and make them not all be the same shape and have trees ofc)
+- floating islands should be entities so they can prevent themselves from floating out of render distance
+- figure out how the fuck fluids should work on assemblies, if at all
+- liquids should flow but not be infinite, using the height layer system
+# Blocks/props/items/entities
+- enemies(ghouls, raiders, and such)
+- crafting system of some kind(shouldn't be super involved, this isn't Vintage Story)
+- break particles (a particle system in general)
+- place/break block effect
+- ropes
+- flags/banners
+# Aesthetic
+- Low poly stuff, very hl1
+- dark skies, heavy clouds (localised weather system)
+# Misc
+- portals (Portal gun) work like the game Portal ofc, but also generate portal structures ingame that can take you to random places with set addresses(Stargates basically)
+- block backpacks for carrying blocks
+- guns that should appear on the centre of the screen if moutheld(earth pony/pegasus and such) or be levitated by magic(unicorn/batpony)
+- linux shell terminal that's programmable (but mostly used for lore dumps in ruins)
+- player species selector on world create
+- radiation, temperature, hunger, thirst, battery charge(flashlight and such)
+- add some real (coloured) lighting
+- orphaned floating blocks must split off into assemblies
