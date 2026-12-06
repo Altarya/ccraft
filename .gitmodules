@@ -58,3 +58,9 @@
 [submodule "deps/portal2"]
 	path = deps/portal2
 	url = https://github.com/sourcesounds/portal2.git
+[submodule "deps/lunasvg"]
+	path = deps/lunasvg
+	url = https://github.com/sammycage/lunasvg.git
+[submodule "deps/rlottie"]
+	path = deps/rlottie
+	url = https://github.com/Samsung/rlottie.git

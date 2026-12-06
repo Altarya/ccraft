@@ -7,7 +7,7 @@
 #include <lauxlib.h>
 #include <lualib.h>
 #include <lj_arch.h>
-#include <compat-5.3.h>
+#include <c-api/compat-5.3.h>
 #include <luaconf.h>
 
 struct LuaEngine {

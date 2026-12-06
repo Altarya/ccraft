@@ -191,6 +191,12 @@ endforeach()
 
 target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libluajit.a")
 
+#LunaSVG
+add_subdirectory(${CMAKE_SOURCE_DIR}/deps/lunasvg)
+
+#rLottie
+add_subdirectory(${CMAKE_SOURCE_DIR}/deps/rlottie)
+
 #RmlUi
 set(RMLUI_BACKEND "native" CACHE STRING "" FORCE)
 set(RMLUI_FONT_ENGINE_ENABLED ON CACHE BOOL "" FORCE)
@@ -198,6 +204,8 @@ set(RMLUI_LUA_BINDINGS ON CACHE BOOL "" FORCE)
 set(RML_LUA_BINDINGS_LIBRARY "luajit" CACHE STRING "" FORCE)
 set(LUA_LIBRARIES "${CMAKE_BINARY_DIR}/libluajit.a" CACHE STRING "" FORCE)
 set(LUA_INCLUDE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/LuaJIT/src" CACHE STRING "" FORCE)
+set(RMLUI_LOTTIE_PLUGIN ON CACHE BOOL "" FORCE)
+set(RMLUI_SVG_PLUGIN ON CACHE BOOL "" FORCE)
 add_subdirectory(${CMAKE_SOURCE_DIR}/deps/RmlUi)
 include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Include)
 include_directories(${CMAKE_SOURCE_DIR}/deps/RmlUi/Backends)
@@ -209,7 +217,6 @@ target_link_libraries(ccraft PRIVATE rmlui rmlui_lua rmlui_sdl)
 #LuaCompat
 set(LUACOMPAT_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/lua-compat-5.3")
 include_directories("${LUACOMPAT_DIR}")
-include_directories("${LUACOMPAT_DIR}/c-api")
 file(GLOB luacompat_headers ${LUACOMPAT_DIR}/*.h)
 file(GLOB luacompat_sources ${LUACOMPAT_DIR}/*.c)
 add_library(luacompat "${LUACOMPAT_DIR}/c-api/compat-5.3.c" "${LUACOMPAT_DIR}/c-api/compat-5.3.h" ${luacompat_sources} ${luacompat_headers})
