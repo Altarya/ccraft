@@ -1,5 +1,5 @@
-
 #include "player.h"
+#include "camera.h"
 
 PlayerMovement player;
 
@@ -30,7 +30,11 @@ PlayerMovement player;
 #define PM_LEDGE_TOP_NORMAL        0.70f
 #define PM_LEDGE_HANG_OFFSET       0.08f
 #define PM_LEDGE_CLEARANCE         0.04f
-#define PM_MANTLE_DURATION         0.45f
+#define PM_MANTLE_DURATION         0.85f
+#define PM_VAULT_MIN_HEIGHT        0.5f
+#define PM_VAULT_MAX_HEIGHT        1.5f
+#define PM_VAULT_REACH             0.90f
+#define PM_VAULT_DURATION          0.68f
 
 #define PM_PI 3.14159265358979323846f
 
@@ -225,12 +229,14 @@ static void pmBeginMantle(PlayerMovement *movement)
         movement->mantle_target,
         pmAdd(
             pmScale(up, 0.15f),
-            pmScale(forward, -0.15f)
+            pmScale(forward, 0.15f)
         )
     );
 
     movement->mantle_timer = 0.0f;
     movement->mantle_duration = PM_MANTLE_DURATION;
+
+    cameraOnTraversalStart(movement->mantle_duration, false);
 
     /*
      * Always mantle using the standing capsule.
@@ -913,6 +919,244 @@ static bool pmCapsuleClearAt(
     return !overlap.blocked;
 }
 
+static bool pmTryVault(
+    PlayerMovement *movement,
+    b3Vec3 forward
+)
+{
+    const b3Vec3 up = pmVec3(0.0f, 1.0f, 0.0f);
+
+    forward = pmNormalize(pmHorizontal(forward));
+
+    if (pmLengthSquared(forward) < PM_EPSILON) {
+        return false;
+    }
+
+    /*
+     * Find a vertical obstacle at lower-body height.
+     */
+    const float wall_heights[] = {
+        0.35f,
+        0.65f,
+        0.90f
+    };
+
+    b3Vec3 wall_point = pmVec3(0.0f, 0.0f, 0.0f);
+    bool found_wall = false;
+
+    for (int i = 0; i < 3; ++i) {
+        b3Vec3 origin = pmAdd(
+            movement->position,
+            pmAdd(
+                pmScale(
+                    forward,
+                    -(movement->config.radius + 0.04f)
+                ),
+                pmVec3(0.0f, wall_heights[i], 0.0f)
+            )
+        );
+
+        b3RayResult wall = b3World_CastRayClosest(
+            movement->world,
+            origin,
+            pmScale(
+                forward,
+                PM_VAULT_REACH +
+                    movement->config.radius +
+                    0.04f
+            ),
+            movement->query_filter
+        );
+
+        if (!wall.hit || fabsf(wall.normal.y) > 0.3f) {
+            continue;
+        }
+
+        b3Vec3 normal = pmNormalize(
+            pmHorizontal(wall.normal)
+        );
+
+        if (pmDot(normal, forward) > -0.5f) {
+            continue;
+        }
+
+        wall_point = wall.point;
+        found_wall = true;
+        break;
+    }
+
+    if (!found_wall) {
+        return false;
+    }
+
+    /*
+     * Find the top surface, then follow it toward the far edge.
+     *
+     * Sampling the top is important: simply placing the player
+     * a short distance beyond the front face would put the
+     * destination inside a full one-metre block.
+     */
+    const float top_start_distance =
+        movement->config.radius + 0.10f;
+
+    const float top_sample_step = 0.15f;
+    const float max_depth = 2.0f;
+
+    b3RayResult top = {0};
+    b3RayResult last_top = {0};
+
+    bool found_top = false;
+
+    for (float distance = top_start_distance;
+         distance <= max_depth;
+         distance += top_sample_step) {
+
+        b3Vec3 top_origin = pmAdd(
+            wall_point,
+            pmAdd(
+                pmScale(forward, distance),
+                pmScale(
+                    up,
+                    PM_VAULT_MAX_HEIGHT + 0.25f
+                )
+            )
+        );
+
+        b3RayResult sample = b3World_CastRayClosest(
+            movement->world,
+            top_origin,
+            pmScale(
+                up,
+                -(PM_VAULT_MAX_HEIGHT + 0.50f)
+            ),
+            movement->query_filter
+        );
+
+        if (!sample.hit ||
+            sample.normal.y < PM_LEDGE_TOP_NORMAL) {
+
+            if (found_top) {
+                break;
+            }
+
+            continue;
+        }
+
+        if (!found_top) {
+            top = sample;
+            found_top = true;
+        }
+        else if (fabsf(sample.point.y - top.point.y) > 0.10f) {
+            break;
+        }
+
+        last_top = sample;
+    }
+
+    if (!found_top) {
+        return false;
+    }
+
+    /*
+     * Check obstacle height relative to the player's feet.
+     */
+    float player_feet =
+        movement->position.y - movement->config.radius;
+
+    float obstacle_height =
+        top.point.y - player_feet;
+
+    if (obstacle_height < PM_VAULT_MIN_HEIGHT ||
+        obstacle_height > PM_VAULT_MAX_HEIGHT) {
+        return false;
+    }
+
+    /*
+     * Land beyond the far edge, with the feet on the top.
+     */
+    const float max_vault_distance = 0.90f;
+
+    b3Vec3 target = pmAdd(
+        movement->position,
+        pmScale(forward, max_vault_distance)
+    );
+
+    /*
+    * Keep the target on top of the obstacle.
+    */
+    target.y =
+        last_top.point.y + movement->config.radius;
+
+    /*
+     * Validate the destination using the standing capsule.
+     */
+    b3Capsule standing = movement->capsule;
+
+    standing.center2.y =
+        PM_STANDING_HEIGHT -
+        movement->config.radius * 2.0f;
+
+    if (!pmCapsuleClearAt(
+        movement,
+        target,
+        &standing
+    )) {
+        return false;
+    }
+
+    /*
+     * Start the vault animation.
+     */
+    movement->traversal_state =
+        PLAYER_TRAVERSAL_MANTLING;
+
+    movement->mantle_start = movement->position;
+    movement->mantle_target = target;
+
+    movement->mantle_control1 = pmAdd(
+        movement->mantle_start,
+        pmAdd(
+            pmScale(forward, 0.25f),
+            pmScale(
+                up,
+                fmaxf(0.45f, obstacle_height * 0.70f)
+            )
+        )
+    );
+
+    movement->mantle_control2 = pmAdd(
+        movement->mantle_target,
+        pmAdd(
+            pmScale(forward, -0.20f),
+            pmScale(up, 0.15f)
+        )
+    );
+
+    movement->mantle_timer = 0.0f;
+    movement->mantle_duration = PM_VAULT_DURATION;
+
+    cameraOnTraversalStart(PM_VAULT_DURATION, true);
+
+    /*
+     * Vaulting always uses the standing capsule.
+     */
+    movement->crouching = false;
+
+    movement->capsule.center2.y =
+        PM_STANDING_HEIGHT -
+        movement->config.radius * 2.0f;
+
+    movement->velocity =
+        pmVec3(0.0f, 0.0f, 0.0f);
+
+    movement->grounded = false;
+    movement->surfing = false;
+
+    movement->jump_buffer_remaining = 0.0f;
+
+    return true;
+}
+
 static bool pmTryGrabLedge(
     PlayerMovement *movement,
     b3Vec3 forward
@@ -1319,43 +1563,6 @@ void playerMovementUpdate(
     }
 
     /*
-    * Handle traversal states before ordinary movement.
-    */
-    if (movement->traversal_state == PLAYER_TRAVERSAL_HANGING) {
-
-        /*
-        * Crouch drops the player from the ledge.
-        */
-        if (crouching) {
-            movement->traversal_state =
-                PLAYER_TRAVERSAL_NORMAL;
-
-            movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
-        }
-        /*
-        * Press jump again to mantle.
-        */
-        else if (new_jump_press) {
-            pmBeginMantle(movement);
-        }
-    }
-
-    if (movement->traversal_state == PLAYER_TRAVERSAL_MANTLING) {
-        pmUpdateMantle(movement, delta_time);
-
-        movement->jump_was_held = jump_held;
-        return;
-    }
-
-    if (movement->traversal_state == PLAYER_TRAVERSAL_HANGING) {
-        movement->position = movement->hang_position;
-        movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
-
-        movement->jump_was_held = jump_held;
-        return;
-    }
-
-    /*
      * Update capsule dimensions before collision queries.
      */
     pmUpdateCrouching(
@@ -1387,6 +1594,19 @@ void playerMovementUpdate(
     }
 
     movement->was_grounded = movement->grounded;
+
+    /*
+    * A fresh jump press against a low obstacle attempts a vault.
+    * If detection fails, normal jumping proceeds below.
+    */
+    if (movement->grounded &&
+        new_jump_press &&
+        !movement->crouching &&
+        pmTryVault(movement, camera_forward)) {
+
+        movement->jump_was_held = jump_held;
+        return;
+    }
 
     /*
     * A second jump press while airborne attempts a ledge grab.

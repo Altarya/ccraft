@@ -38,6 +38,17 @@ struct Camera {
     float velocityPitch;
     float velocityPitchResponse;
     float velocityPitchScale;
+
+    float traversalOffset;
+    float traversalPitch;
+
+    float traversalTimer;
+    float traversalDuration;
+    float traversalAmplitude;
+    float traversalRoll;
+    float traversalRollAmount;
+
+    bool traversalActive;
 };
 extern struct Camera camera;
 
@@ -47,6 +58,7 @@ void tickCamera(vec3 position, float offset);
 void setupOrthographicView(mat4 _view, mat4 _projection);
 void setupPerspectiveView(mat4 _view, mat4 _projection, int _width, int _height);
 void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool walking, bool sprinting, bool crouching);
+void cameraOnTraversalStart(float duration, bool vault);
 void cameraOnLand(float impactSpeed);
 double getCameraYaw(vec3 _dir);
 double getCameraPitch(vec3 _dir);

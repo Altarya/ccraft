@@ -1,5 +1,4 @@
 #include "camera.h"
-
 #include "window.h"
 
 struct Camera camera;
@@ -52,6 +51,7 @@ struct Camera createCamera(float fov, uint64_t frameDelta, float sensitivity) {
     self.velocityPitch = 0.0f;
     self.velocityPitchResponse = 6.0f;
     self.velocityPitchScale = 0.012f;
+    self.traversalRoll = 0.0f;
 
     updateCamera(&self, frameDelta, width, height);
     return self;
@@ -139,8 +139,10 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
 
     // Apply pitch to a separate direction vector.
     // Keep self->direction as the original camera direction.
-    float pitchC = cosf(self->velocityPitch);
-    float pitchS = sinf(self->velocityPitch);
+    float cameraPitch = self->velocityPitch + self->traversalPitch;
+
+    float pitchC = cosf(cameraPitch);
+    float pitchS = sinf(cameraPitch);
 
     vec3 pitchCross;
     vec3 viewDirection;
@@ -201,8 +203,10 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
         (targetRoll - self->roll) * rollAlpha;
 
     // Rotate the corrected up vector around the tilted direction.
-    float c = cosf(self->roll);
-    float s = sinf(self->roll);
+    float finalRoll = self->roll + self->traversalRoll;
+
+    float c = cosf(finalRoll);
+    float s = sinf(finalRoll);
 
     vec3 rolledUp;
     vec3 rollCross;
@@ -231,7 +235,7 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
     glm_vec3_copy(self->position, eye);
 
     // Head bob and landing impact.
-    eye[1] += self->bobVertical + self->landOffset;
+    eye[1] += self->bobVertical + self->landOffset + self->traversalOffset;
 
     // Horizontal head bob.
     eye[0] += self->right[0] * self->bobLateral;
@@ -296,6 +300,36 @@ void tickCamera(vec3 position, float offset) {
 void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool walking, bool sprinting, bool crouching) {
     if (dt <= 0.0f)
         return;
+
+    // ---- Mantling / vaulting camera animation ----
+
+    if (camera.traversalActive) {
+        camera.traversalTimer += dt;
+
+        float progress = glm_clamp(
+            camera.traversalTimer / camera.traversalDuration,
+            0.0f,
+            1.0f
+        );
+
+        // Smooth dip and recovery.
+        // Peaks halfway through the traversal.
+        float envelope = sinf(glm_rad(180.0f) * progress);
+
+        camera.traversalOffset = -camera.traversalAmplitude * envelope;
+
+        // Slight downward camera tilt.
+        camera.traversalPitch = glm_rad(8.0f) * envelope;
+
+        if (progress >= 1.0f) {
+            camera.traversalActive = false;
+            camera.traversalOffset = 0.0f;
+            camera.traversalPitch = 0.0f;
+        }
+
+        // Dutch angle: tilt into the climb, then level out.
+        camera.traversalRoll = camera.traversalRollAmount * envelope;
+    }
 
     // Don't allow an unusually long frame to destabilize the spring.
     if (dt > 0.1f)
@@ -370,6 +404,20 @@ void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool wa
     }
 }
 
+void cameraOnTraversalStart(float duration, bool vault) {
+    camera.traversalTimer = 0.0f;
+    camera.traversalDuration = fmaxf(duration, 0.01f);
+
+    // Vaulting is a little more pronounced than mantling.
+    camera.traversalAmplitude = vault ? 0.28f : 0.18f;
+
+    camera.traversalActive = true;
+    camera.traversalOffset = 0.0f;
+    camera.traversalPitch = 0.0f;
+
+    camera.traversalRollAmount = glm_rad(vault ? 12.0f : 9.0f);
+}
+
 void cameraOnLand(float impactSpeed) {
     if (impactSpeed <= 0.0f)
         return;
@@ -379,7 +427,7 @@ void cameraOnLand(float impactSpeed) {
     impactSpeed = fminf(impactSpeed, 20.0f);
 
     // A downward impulse. The spring will subsequently bounce back.
-    camera.landVelocity -= impactSpeed * 0.12f;
+    camera.landVelocity -= impactSpeed * 0.24f;
 }
 
 double getCameraYaw(vec3 _dir) {
