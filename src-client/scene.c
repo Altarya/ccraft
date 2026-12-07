@@ -4053,13 +4053,20 @@ static void refreshTerrainCornerNeighborPadding(
 
     bool changed = false;
 
-    int targetX = dx > 0 ? -1 : (dx < 0 ? CORNER_SIZE : 0);
-    int targetY = dy > 0 ? -1 : (dy < 0 ? CORNER_SIZE : 0);
-    int targetZ = dz > 0 ? -1 : (dz < 0 ? CORNER_SIZE : 0);
+    /*
+     * dx/dy/dz describe the source's position relative to
+     * the target corner.
+     *
+     * Negative: source is on the negative side of target.
+     * Positive: source is on the positive side of target.
+     */
+    int targetX = dx < 0 ? -1 : CORNER_SIZE;
+    int targetY = dy < 0 ? -1 : CORNER_SIZE;
+    int targetZ = dz < 0 ? -1 : CORNER_SIZE;
 
-    int sourceX = dx > 0 ? CORNER_SIZE - 1 : 0;
-    int sourceY = dy > 0 ? CORNER_SIZE - 1 : 0;
-    int sourceZ = dz > 0 ? CORNER_SIZE - 1 : 0;
+    int sourceX = dx < 0 ? CORNER_SIZE - 1 : 0;
+    int sourceY = dy < 0 ? CORNER_SIZE - 1 : 0;
+    int sourceZ = dz < 0 ? CORNER_SIZE - 1 : 0;
 
     int xCount = dx == 0 ? CORNER_SIZE : 1;
     int yCount = dy == 0 ? CORNER_SIZE : 1;
