@@ -1,15 +1,11 @@
 
 #include "voxel_geometry.h"
 
-#include <math.h>
-#include <stdlib.h>
-#include <string.h>
-#include <limits.h>
-
 typedef struct {
     Mesh mesh;
     uint32_t vertexCapacity;
     uint32_t indexCapacity;
+    float alpha;
     bool failed;
 } GeometryBuilder;
 
@@ -217,7 +213,7 @@ static void addTriangle(
             .r = r,
             .g = g,
             .b = blue,
-            .a = 1.0f
+            .a = builder->alpha
         };
     }
 
@@ -652,6 +648,11 @@ bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
 
     GeometryBuilder builder = {0};
 
+    const VoxelMaterial *material =
+        voxelGetMaterial((BlockType)block.type);
+
+    builder.alpha = material->opacity;
+
     float r, g, blue;
     getBlockColor((BlockType)block.type, &r, &g, &blue);
 
@@ -788,17 +789,17 @@ bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
 
 bool voxelBlockHasCollision(Block block)
 {
-    if (block.type <= BLOCK_AIR ||
-        block.type >= BLOCK_TYPE_COUNT)
+    if (
+        block.type <= BLOCK_AIR ||
+        block.type >= BLOCK_TYPE_COUNT
+    ) {
         return false;
-
-    if (block.type == BLOCK_WATER)
-        return false;
+    }
 
     if (block.shape == BLOCK_SHAPE_CROSS)
         return false;
 
-    return true;
+    return voxelGetMaterial((BlockType)block.type)->collidable;
 }
 
 /*
@@ -877,7 +878,7 @@ static void addIndexedQuad(
             .r = r,
             .g = g,
             .b = blue,
-            .a = 1.0f
+            .a = builder->alpha
         };
     }
 
@@ -1311,23 +1312,30 @@ bool voxelBuildMeshFromBlocks(
 
     memset(out, 0, sizeof(*out));
 
-    GeometryBuilder builder = {0};
+    GeometryBuilder opaque = {
+        .alpha = 1.0f
+    };
+
+    GeometryBuilder translucent = {
+        .alpha = 1.0f
+    };
 
     /*
-     * Fast path: greedily mesh all exposed full-cube faces.
+     * Preserve the optimized full opaque cube path.
      *
-     * This produces the same visible surfaces as the old
-     * per-block cube mesher, but combines adjacent coplanar
-     * faces into larger quads.
+     * isFullOccludingCube() deliberately excludes water and cloud,
+     * so translucent blocks cannot accidentally enter this batch.
      */
-    buildGreedyCubeFaces(&builder, blocks);
+    buildGreedyCubeFaces(&opaque, blocks);
 
-    if (builder.failed)
+    if (opaque.failed)
         goto fail;
 
     /*
-     * Slow path: retain the existing geometry builder for
-     * partial blocks and custom shapes.
+     * Process partial blocks, custom shapes, and translucent blocks.
+     *
+     * Each block is generated once and appended to the appropriate
+     * batch according to its material configuration.
      */
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
@@ -1343,13 +1351,21 @@ bool voxelBuildMeshFromBlocks(
                     continue;
                 }
 
+                const VoxelMaterial *material =
+                    voxelGetMaterial((BlockType)block.type);
+
+                GeometryBuilder *destination =
+                    material->translucent
+                        ? &translucent
+                        : &opaque;
+
                 VoxelGeometry geometry = {0};
 
                 if (!voxelBuildBlockGeometry(block, &geometry))
                     goto fail;
 
                 bool success = appendMesh(
-                    &builder,
+                    destination,
                     &geometry,
                     (float)x,
                     (float)y,
@@ -1364,13 +1380,25 @@ bool voxelBuildMeshFromBlocks(
         }
     }
 
-    if (!buildPhysicsIndices(&builder.mesh))
+    /*
+     * Collision geometry is generated only from opaque terrain.
+     * Translucent blocks can still be independently collidable
+     * through voxelBlockHasCollision() and the physics system.
+     */
+    if (!buildPhysicsIndices(&opaque.mesh))
         goto fail;
 
-    *out = builder.mesh;
+    out->opaque = opaque.mesh;
+    out->translucent = translucent.mesh;
+
+    memset(&opaque.mesh, 0, sizeof(opaque.mesh));
+    memset(&translucent.mesh, 0, sizeof(translucent.mesh));
+
     return true;
 
 fail:
-    voxelGeometryDestroy(&builder.mesh);
+    voxelGeometryDestroy(&opaque.mesh);
+    voxelGeometryDestroy(&translucent.mesh);
+
     return false;
 }

@@ -18,10 +18,7 @@ void terrainMeshResultDestroy(TerrainMeshResult *result)
     if (!result)
         return;
 
-    SDL_free(result->mesh.vertices);
-    SDL_free(result->mesh.indices);
-    SDL_free(result->mesh.physicsIndices);
-
+    voxelMeshDestroy(&result->mesh);
     SDL_memset(result, 0, sizeof(*result));
 }
 

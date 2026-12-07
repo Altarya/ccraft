@@ -302,6 +302,79 @@ void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_v
     bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
 }
 
+void rendererDrawMeshTranslucent(
+    const GPUMesh *mesh,
+    bgfx_program_handle_t program,
+    bgfx_view_id_t view,
+    const mat4 transform,
+    const GPUTexture *texture
+) {
+    if (!mesh || !transform)
+        return;
+
+    if (
+        mesh->vertexBuffer.idx == UINT16_MAX ||
+        mesh->indexBuffer.idx == UINT16_MAX ||
+        mesh->indexCount == 0
+    )
+        return;
+
+    bgfx_set_transform(transform, 1);
+
+    bgfx_set_vertex_buffer(
+        0,
+        mesh->vertexBuffer,
+        0,
+        UINT32_MAX
+    );
+
+    bgfx_set_index_buffer(
+        mesh->indexBuffer,
+        0,
+        mesh->indexCount
+    );
+
+    /*
+     * Translucent geometry:
+     *
+     * - Depth testing remains enabled.
+     * - Depth writing is disabled.
+     * - Standard source-alpha blending is enabled.
+     * - Both RGB and alpha are written.
+     */
+    bgfx_set_state(
+        BGFX_STATE_WRITE_RGB |
+        BGFX_STATE_WRITE_A |
+        BGFX_STATE_DEPTH_TEST_LESS |
+        BGFX_STATE_BLEND_ALPHA |
+        BGFX_STATE_CULL_CCW |
+        BGFX_STATE_LINEAA,
+        0x000000ff
+    );
+
+    if (
+        texture &&
+        texture->handle.idx != (uint16_t)BGFX_INVALID_HANDLE
+    ) {
+        bgfx_set_texture(
+            0,
+            textureSampler,
+            texture->handle,
+            UINT32_MAX
+        );
+    }
+    else {
+        bgfx_set_texture(
+            0,
+            textureSampler,
+            default_white_texture.handle,
+            UINT32_MAX
+        );
+    }
+
+    bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
+}
+
 bool rendererLoadTexture(GPUTexture *texture, const char *path)
 {
     if (!texture || !path)

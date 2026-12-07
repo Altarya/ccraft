@@ -527,7 +527,7 @@ typedef struct {
     TerrainCoord coord;
 
     Block *blocks;
-    Mesh mesh;
+    VoxelMesh mesh;
 
     bool hasBlocks;
     bool meshReady;
@@ -590,6 +590,46 @@ struct TerrainWorkers {
     bool initialized;
 };
 
+static bool uploadVoxelMesh(
+    const VoxelMesh *mesh,
+    GPUMesh *opaqueGPU,
+    GPUMesh *translucentGPU
+) {
+    if (!mesh || !opaqueGPU || !translucentGPU)
+        return false;
+
+    memset(opaqueGPU, 0, sizeof(*opaqueGPU));
+    memset(translucentGPU, 0, sizeof(*translucentGPU));
+
+    opaqueGPU->vertexBuffer.idx = UINT16_MAX;
+    opaqueGPU->indexBuffer.idx = UINT16_MAX;
+
+    translucentGPU->vertexBuffer.idx = UINT16_MAX;
+    translucentGPU->indexBuffer.idx = UINT16_MAX;
+
+    if (
+        mesh->opaque.indexCount > 0 &&
+        !rendererUploadMesh(opaqueGPU, &mesh->opaque)
+    ) {
+        goto fail;
+    }
+
+    if (
+        mesh->translucent.indexCount > 0 &&
+        !rendererUploadMesh(translucentGPU, &mesh->translucent)
+    ) {
+        goto fail;
+    }
+
+    return true;
+
+fail:
+    rendererDestroyMesh(opaqueGPU);
+    rendererDestroyMesh(translucentGPU);
+
+    return false;
+}
+
 static TerrainWorkers terrainWorkers;
 
 static bool terrainCoordEqual(
@@ -632,14 +672,13 @@ static void terrainRemovePending(TerrainCoord coord) {
     }
 }
 
-static void terrainFreeResult(TerrainResult *result) {
+static void terrainFreeResult(TerrainResult *result)
+{
     if (!result)
         return;
 
     SDL_free(result->blocks);
-
-    SDL_free(result->mesh.vertices);
-    SDL_free(result->mesh.indices);
+    voxelMeshDestroy(&result->mesh);
 
     SDL_memset(result, 0, sizeof(*result));
 }
@@ -2799,22 +2838,14 @@ static void processTerrainMeshResults(double budgetMilliseconds)
          * GPU uploads remain main-thread-only.
          * Upload the replacement before destroying the old mesh.
          */
-        GPUMesh generatedGPU = {0};
+        GPUMesh generatedOpaqueGPU = {0};
+        GPUMesh generatedTranslucentGPU = {0};
 
-        generatedGPU.vertexBuffer.idx = UINT16_MAX;
-        generatedGPU.indexBuffer.idx = UINT16_MAX;
-
-        bool uploaded = true;
-
-        if (result.mesh.indexCount > 0) {
-            uploaded = rendererUploadMesh(
-                &generatedGPU,
-                &result.mesh
-            );
-        }
-
-        if (!uploaded) {
-            rendererDestroyMesh(&generatedGPU);
+        if (!uploadVoxelMesh(
+            &result.mesh,
+            &generatedOpaqueGPU,
+            &generatedTranslucentGPU
+        )) {
             terrainMeshResultDestroy(&result);
 
             queueTerrainCornerMesh(
@@ -2827,21 +2858,21 @@ static void processTerrainMeshResults(double budgetMilliseconds)
             goto check_budget;
         }
 
-        rendererDestroyMesh(&corner->gpuMesh);
-        primitiveDestroy(&corner->mesh);
+        /* Both replacement batches are ready. */
+        rendererDestroyMesh(&corner->opaqueGpuMesh);
+        rendererDestroyMesh(&corner->translucentGpuMesh);
 
-        corner->gpuMesh = generatedGPU;
+        voxelMeshDestroy(&corner->mesh);
+
+        corner->opaqueGpuMesh = generatedOpaqueGPU;
+        corner->translucentGpuMesh = generatedTranslucentGPU;
+
         corner->mesh = result.mesh;
-
         SDL_memset(&result.mesh, 0, sizeof(result.mesh));
 
         corner->meshRevision = result.revision;
         corner->dirty = false;
 
-        /*
-         * Collision is now stale relative to the installed mesh.
-         * It will be rebuilt by the main-thread collision queue.
-         */
         corner->collisionDirty = true;
 
         queueTerrainCornerCollision(
@@ -3082,33 +3113,40 @@ static void applyTerrainResult(TerrainResult *result) {
     corner->collisionDirty = true;
 
     if (result->meshReady) {
-        corner->meshRevision = corner->blockRevision;
+        GPUMesh generatedOpaqueGPU = {0};
+        GPUMesh generatedTranslucentGPU = {0};
 
-        primitiveDestroy(&corner->mesh);
+        bool uploaded = uploadVoxelMesh(
+            &result->mesh,
+            &generatedOpaqueGPU,
+            &generatedTranslucentGPU
+        );
 
-        corner->mesh = result->mesh;
+        if (uploaded) {
+            rendererDestroyMesh(&corner->opaqueGpuMesh);
+            rendererDestroyMesh(&corner->translucentGpuMesh);
 
-        SDL_memset(&result->mesh, 0, sizeof(result->mesh));
+            voxelMeshDestroy(&corner->mesh);
 
-        rendererDestroyMesh(&corner->gpuMesh);
+            corner->mesh = result->mesh;
+            SDL_memset(&result->mesh, 0, sizeof(result->mesh));
 
-        bool uploaded = true;
+            corner->opaqueGpuMesh = generatedOpaqueGPU;
+            corner->translucentGpuMesh = generatedTranslucentGPU;
 
-        if (corner->mesh.indexCount > 0) {
-            uploaded = rendererUploadMesh(
-                &corner->gpuMesh,
-                &corner->mesh
-            );
-        }
+            corner->meshRevision = corner->blockRevision;
+            corner->dirty = false;
+        } else {
+            rendererDestroyMesh(&generatedOpaqueGPU);
+            rendererDestroyMesh(&generatedTranslucentGPU);
 
-        corner->dirty = !uploaded;
+            corner->dirty = true;
 
-        if (!uploaded) {
-            SDL_Log(
-                "Failed to upload terrain mesh (%lld, %lld, %lld)",
-                (long long)result->coord.x,
-                (long long)result->coord.y,
-                (long long)result->coord.z
+            queueTerrainCornerMesh(
+                corner,
+                result->coord.x,
+                result->coord.y,
+                result->coord.z
             );
         }
     }
@@ -5415,8 +5453,14 @@ static void gameRender(void) {
         for (c_each(cit, CornerMap, district->corners)) {
             Corner *corner = cit.ref->second;
 
-            if (!corner || corner->mesh.indexCount == 0)
+            if (!corner ||
+                (
+                    corner->mesh.opaque.indexCount == 0 &&
+                    corner->mesh.translucent.indexCount == 0
+                )
+            ) {
                 continue;
+            }
 
             vec3 position;
 
@@ -5437,7 +5481,15 @@ static void gameRender(void) {
             );
 
             rendererDrawMesh(
-                &corner->gpuMesh,
+                &corner->opaqueGpuMesh,
+                basicProgram,
+                0,
+                transform,
+                NULL
+            );
+
+            rendererDrawMeshTranslucent(
+                &corner->translucentGpuMesh,
                 basicProgram,
                 0,
                 transform,

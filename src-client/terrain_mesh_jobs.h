@@ -28,7 +28,7 @@ typedef struct {
     TerrainMeshCoord coord;
     uint64_t revision;
     uint64_t worldEpoch;
-    Mesh mesh;
+    VoxelMesh mesh;
     bool success;
 } TerrainMeshResult;
 

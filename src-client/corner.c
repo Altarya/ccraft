@@ -1,17 +1,19 @@
-
 #include "corner.h"
 #include "voxel_geometry.h"
 #include "window.h"
 
-
-Corner *voxelCornerInit(void) {
+Corner *voxelCornerInit(void)
+{
     Corner *corner = SDL_calloc(1, sizeof(*corner));
 
     if (!corner)
         return NULL;
 
-    corner->gpuMesh.vertexBuffer.idx = UINT16_MAX;
-    corner->gpuMesh.indexBuffer.idx = UINT16_MAX;
+    corner->opaqueGpuMesh.vertexBuffer.idx = UINT16_MAX;
+    corner->opaqueGpuMesh.indexBuffer.idx = UINT16_MAX;
+
+    corner->translucentGpuMesh.vertexBuffer.idx = UINT16_MAX;
+    corner->translucentGpuMesh.indexBuffer.idx = UINT16_MAX;
 
     corner->physicsBody = b3_nullBodyId;
     corner->physicsMesh = NULL;
@@ -29,7 +31,8 @@ Corner *voxelCornerInit(void) {
     return corner;
 }
 
-void voxelCornerDestroy(Corner *corner) {
+void voxelCornerDestroy(Corner *corner)
+{
     if (!corner)
         return;
 
@@ -38,57 +41,72 @@ void voxelCornerDestroy(Corner *corner) {
         corner->physicsMesh
     );
 
-    rendererDestroyMesh(&corner->gpuMesh);
-    primitiveDestroy(&corner->mesh);
+    rendererDestroyMesh(&corner->opaqueGpuMesh);
+    rendererDestroyMesh(&corner->translucentGpuMesh);
+
+    voxelMeshDestroy(&corner->mesh);
 
     SDL_free(corner);
 }
 
-/*
- * Rebuilds the visual geometry of this corner.
- *
- * The padded block array must already have been updated by
- * the district/world layer before this function is called.
- */
-bool voxelRebuildCorner(Corner *corner) {
+bool voxelRebuildCorner(Corner *corner)
+{
     if (!corner)
         return false;
 
-    Mesh generated = {0};
+    VoxelMesh generated = {0};
 
-    if (!voxelBuildMeshFromBlocks(corner->blocks, &generated)) {
+    if (!voxelBuildMeshFromBlocks(corner->blocks, &generated))
+        return false;
+
+    GPUMesh generatedOpaqueGPU = {0};
+    GPUMesh generatedTranslucentGPU = {0};
+
+    generatedOpaqueGPU.vertexBuffer.idx = UINT16_MAX;
+    generatedOpaqueGPU.indexBuffer.idx = UINT16_MAX;
+
+    generatedTranslucentGPU.vertexBuffer.idx = UINT16_MAX;
+    generatedTranslucentGPU.indexBuffer.idx = UINT16_MAX;
+
+    /*
+     * Upload both replacement batches before discarding the
+     * currently visible meshes.
+     */
+    bool uploaded = true;
+
+    if (generated.opaque.indexCount > 0) {
+        uploaded = rendererUploadMesh(
+            &generatedOpaqueGPU,
+            &generated.opaque
+        );
+    }
+
+    if (uploaded && generated.translucent.indexCount > 0) {
+        uploaded = rendererUploadMesh(
+            &generatedTranslucentGPU,
+            &generated.translucent
+        );
+    }
+
+    if (!uploaded) {
+        rendererDestroyMesh(&generatedOpaqueGPU);
+        rendererDestroyMesh(&generatedTranslucentGPU);
+        voxelMeshDestroy(&generated);
+
+        corner->dirty = true;
         return false;
     }
 
-    GPUMesh generatedGPU = {0};
+    rendererDestroyMesh(&corner->opaqueGpuMesh);
+    rendererDestroyMesh(&corner->translucentGpuMesh);
 
-    generatedGPU.vertexBuffer.idx = UINT16_MAX;
-    generatedGPU.indexBuffer.idx = UINT16_MAX;
+    voxelMeshDestroy(&corner->mesh);
 
-    /*
-     * Upload the replacement before destroying the previous
-     * mesh, so an upload failure doesn't discard valid geometry.
-     */
-    if (generated.indexCount > 0) {
-        if (!rendererUploadMesh(&generatedGPU, &generated)) {
-            primitiveDestroy(&generated);
-            rendererDestroyMesh(&generatedGPU);
-
-            corner->dirty = true;
-            return false;
-        }
-    }
-
-    // Replace the old GPU and CPU meshes.
-    rendererDestroyMesh(&corner->gpuMesh);
-    primitiveDestroy(&corner->mesh);
-
-    corner->gpuMesh = generatedGPU;
+    corner->opaqueGpuMesh = generatedOpaqueGPU;
+    corner->translucentGpuMesh = generatedTranslucentGPU;
     corner->mesh = generated;
 
     corner->dirty = false;
-
-    // Collision must be rebuilt from the new geometry.
     corner->collisionDirty = true;
 
     CUC++;
@@ -96,29 +114,14 @@ bool voxelRebuildCorner(Corner *corner) {
     return true;
 }
 
-/*
- * Rebuilds the static Box3D collision mesh from the current
- * visual mesh.
- *
- * The existing collision body is preserved if construction
- * of the replacement fails.
- */
 bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition)
 {
-    if (!corner)
+    if (!corner || corner->dirty)
         return false;
 
-    /*
-     * Never build collision from an outdated visual mesh.
-     */
-    if (corner->dirty)
-        return false;
+    Mesh *mesh = &corner->mesh.opaque;
 
-    // Empty corners don't need collision.
-    if (
-        corner->mesh.vertexCount == 0 ||
-        corner->mesh.indexCount == 0
-    ) {
+    if (mesh->vertexCount == 0 || mesh->indexCount == 0) {
         physicsDestroyStaticMesh(
             corner->physicsBody,
             corner->physicsMesh
@@ -132,12 +135,12 @@ bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition)
     }
 
     if (
-        !corner->mesh.vertices ||
-        !corner->mesh.indices ||
-        !corner->mesh.physicsIndices ||
-        corner->mesh.indexCount % 3 != 0 ||
-        corner->mesh.vertexCount > INT_MAX ||
-        corner->mesh.indexCount > INT_MAX
+        !mesh->vertices ||
+        !mesh->indices ||
+        !mesh->physicsIndices ||
+        mesh->indexCount % 3 != 0 ||
+        mesh->vertexCount > INT_MAX ||
+        mesh->indexCount > INT_MAX
     ) {
         return false;
     }
@@ -146,23 +149,11 @@ bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition)
 
     b3BodyId generatedPhysicsBody = physicsCreateStaticMesh(
         worldPosition,
-
-        /*
-         * Directly reference the visual vertex buffer.
-         * Box3D reads only the first three floats of each vertex.
-         */
-        corner->mesh.vertices,
+        mesh->vertices,
         sizeof(Vertex3D),
-
-        /*
-         * Already converted and winding-corrected by the
-         * asynchronous CPU mesh builder.
-         */
-        corner->mesh.physicsIndices,
-
-        (int)corner->mesh.vertexCount,
-        (int)(corner->mesh.indexCount / 3),
-
+        mesh->physicsIndices,
+        (int)mesh->vertexCount,
+        (int)(mesh->indexCount / 3),
         &generatedPhysicsMesh
     );
 
@@ -171,10 +162,6 @@ bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition)
         return false;
     }
 
-    /*
-     * Preserve the previous collision until the replacement
-     * has been successfully created.
-     */
     physicsDestroyStaticMesh(
         corner->physicsBody,
         corner->physicsMesh

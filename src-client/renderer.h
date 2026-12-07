@@ -31,6 +31,7 @@ void rendererInit();
 void transformMesh(mat4 out, vec3 position, vec3 rotation, vec3 scale);
 bool rendererUploadMesh(GPUMesh* gpu, const Mesh* mesh);
 void rendererDestroyMesh(GPUMesh* gpu);
+void rendererDrawMeshTranslucent(const GPUMesh *mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture);
 void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture);
 bool rendererLoadTexture(GPUTexture *texture, const char *path);
 void rendererDestroyTexture(GPUTexture *texture);
