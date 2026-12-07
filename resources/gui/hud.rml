@@ -9,7 +9,6 @@
     <!-- Top left: minimap -->
     <div id="minimap-panel" class="panel">
         <div class="panel-heading">
-            <span>LOCAL MAP</span>
             <span id="minimap-coordinates">X: 0000  Z: 0000</span>
         </div>
 
@@ -46,10 +45,6 @@
 
     <!-- Top centre: compass -->
     <div id="compass-panel" class="panel">
-        <div class="panel-heading">
-            <span>HEADING</span>
-            <span id="heading-value">000°</span>
-        </div>
 
         <div id="compass">
             <div id="compass-tape">
@@ -198,10 +193,6 @@
 
     <!-- Bottom right: player status -->
     <div id="status-panel" class="panel">
-        <div class="status-header">
-            <span>VITAL SIGNS</span>
-            <span id="status-condition">NOMINAL</span>
-        </div>
 
         <div class="status-row">
             <span class="status-label">HP</span>
@@ -212,12 +203,11 @@
         </div>
 
         <div class="status-row">
-            <span class="status-label">RAD</span>
+            <span class="status-label">STMNA</span>
             <div class="status-track">
-                <div id="radiation-fill" class="status-fill warning"
-                     style="width:0%"></div>
+                <div id="stamina-fill" class="status-fill" style="width:100%"></div>
             </div>
-            <span id="radiation-value" class="status-value">0</span>
+            <span id="stamina-value" class="status-value">100</span>
         </div>
 
         <div class="status-row">
@@ -245,6 +235,24 @@
                      style="width:100%"></div>
             </div>
             <span id="thirst-value" class="status-value">100</span>
+        </div>
+
+        <div class="status-row">
+            <span class="status-label">FATIGUE</span>
+            <div class="status-track">
+                <div id="fatique-fill" class="status-fill"
+                     style="width:100%"></div>
+            </div>
+            <span id="fatique-value" class="status-value">100</span>
+        </div>
+
+        <div class="status-row">
+            <span class="status-label">RAD</span>
+            <div class="status-track">
+                <div id="radiation-fill" class="status-fill warning"
+                     style="width:0%"></div>
+            </div>
+            <span id="radiation-value" class="status-value">0</span>
         </div>
 
         <div class="status-row temperature-row">

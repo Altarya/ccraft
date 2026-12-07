@@ -177,6 +177,28 @@ function HUD.setHealth(current, maximum)
     end
 end
 
+function HUD.setStamina(current, maximum)
+    maximum = maximum or 100
+    setMeter("stamina", current, maximum)
+
+    if current <= maximum * 0.25 then
+        setProperty("stamina-fill", "background-color", theme.danger)
+    else
+        setProperty("stamina-fill", "background-color", theme.color)
+    end
+end
+
+function HUD.setFatigue(current, maximum)
+    maximum = maximum or 100
+    setMeter("fatique", current, maximum)
+
+    if current <= maximum * 0.25 then
+        setProperty("fatique-fill", "background-color", theme.danger)
+    else
+        setProperty("fatique-fill", "background-color", theme.color)
+    end
+end
+
 function HUD.setRadiation(current, maximum)
     maximum = maximum or 100
     setMeter("radiation", current, maximum)
@@ -327,8 +349,6 @@ end
 
 function HUD.setHeading(degrees)
     degrees = normalizeHeading(degrees)
-
-    setText("heading-value", string.format("%03d°", math.floor(degrees + 0.5)))
 
     -- Draw a moving compass tape instead of rotating the entire
     -- flex container. The centre of the tape represents the
@@ -782,6 +802,9 @@ HUD.setTheme(theme.color, theme.bright, theme.dim)
 
 HUD.setSelectedSlot(1)
 HUD.setHealth(100, 100)
+HUD.setRadiation(0, 100)
+HUD.setStamina(100, 100)
+HUD.setFatigue(0, 100)
 HUD.setRadiation(0, 100)
 HUD.setBattery(100, 100)
 HUD.setHunger(100)
