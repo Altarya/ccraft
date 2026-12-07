@@ -802,23 +802,52 @@ bool voxelBlockHasCollision(Block block)
     return voxelGetMaterial((BlockType)block.type)->collidable;
 }
 
-/*
- * A full cube can completely occlude one face of an adjacent cube.
- *
- * Partial blocks and non-cube shapes are deliberately excluded:
- * they cannot guarantee that the entire neighbouring face is hidden.
- */
-static bool isFullOccludingCube(Block block)
+static bool isFullCube(Block block)
 {
     return
         block.type > BLOCK_AIR &&
         block.type < BLOCK_TYPE_COUNT &&
-        block.type != BLOCK_WATER &&
-        block.type != BLOCK_CLOUD &&
         block.shape == BLOCK_SHAPE_CUBE &&
         block.width == BLOCK_MAX_DIMENSION &&
         block.height == BLOCK_MAX_DIMENSION &&
         block.depth == BLOCK_MAX_DIMENSION;
+}
+
+static bool isFullOccludingCube(Block block)
+{
+    return isFullCube(block) &&
+        voxelGetMaterial((BlockType)block.type)->occludesOpaque;
+}
+
+/*
+ * Decide whether the face belonging to currentBlock is visible
+ * when it borders neighborBlock.
+ */
+static bool shouldRenderCubeFace(Block currentBlock, Block neighborBlock)
+{
+    if (!isFullCube(neighborBlock))
+        return true;
+
+    const VoxelMaterial *current =
+        voxelGetMaterial((BlockType)currentBlock.type);
+
+    const VoxelMaterial *neighbor =
+        voxelGetMaterial((BlockType)neighborBlock.type);
+
+    /* Opaque neighbours hide faces behind them. */
+    if (neighbor->occludesOpaque)
+        return false;
+
+    /*
+     * Identical translucent cubes share an internal boundary.
+     * Different translucent materials retain their interface.
+     */
+    if (current->translucent &&
+        neighbor->translucent &&
+        currentBlock.type == neighborBlock.type)
+        return false;
+
+    return true;
 }
 
 /*
@@ -1022,6 +1051,8 @@ static void emitGreedyCubeFace(
         }
     }
 
+    builder->alpha = voxelGetMaterial((BlockType)blockType)->opacity;
+
     addIndexedQuad(
         builder,
         a, b, c, d,
@@ -1034,7 +1065,8 @@ static void emitGreedyCubeFace(
 
 static void buildGreedyCubeFaces(
     GeometryBuilder *builder,
-    const Block blocks[CORNER_PADDED_VOLUME]
+    const Block blocks[CORNER_PADDED_VOLUME],
+    bool translucentBatch
 ) {
     uint8_t mask[CORNER_SIZE * CORNER_SIZE];
 
@@ -1079,7 +1111,13 @@ static void buildGreedyCubeFaces(
                             CORNER_BLOCK_INDEX(x, y, z)
                         ];
 
-                        if (!isFullOccludingCube(block))
+                        if (!isFullCube(block))
+                            continue;
+
+                        const VoxelMaterial *material =
+                            voxelGetMaterial((BlockType)block.type);
+
+                        if (material->translucent != translucentBatch)
                             continue;
 
                         int nx = x;
@@ -1097,11 +1135,10 @@ static void buildGreedyCubeFaces(
                             CORNER_BLOCK_INDEX(nx, ny, nz)
                         ];
 
-                        if (isFullOccludingCube(neighbor))
+                        if (!shouldRenderCubeFace(block, neighbor))
                             continue;
 
-                        mask[v * CORNER_SIZE + u] =
-                            block.type;
+                        mask[v * CORNER_SIZE + u] = block.type;
                     }
                 }
 
@@ -1326,7 +1363,11 @@ bool voxelBuildMeshFromBlocks(
      * isFullOccludingCube() deliberately excludes water and cloud,
      * so translucent blocks cannot accidentally enter this batch.
      */
-    buildGreedyCubeFaces(&opaque, blocks);
+    buildGreedyCubeFaces(&opaque, blocks, false);
+    buildGreedyCubeFaces(&translucent, blocks, true);
+
+    if (opaque.failed || translucent.failed)
+        goto fail;
 
     if (opaque.failed)
         goto fail;
@@ -1346,7 +1387,7 @@ bool voxelBuildMeshFromBlocks(
 
                 if (
                     block.type == BLOCK_AIR ||
-                    isFullOccludingCube(block)
+                    isFullCube(block)
                 ) {
                     continue;
                 }
