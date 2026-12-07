@@ -5,5 +5,6 @@
 
 void debugSetup();
 void debugLoop();
+void debugWireframe();
 
 #endif

@@ -821,6 +821,8 @@ static void addIndexedQuad(
     GeometryPoint c,
     GeometryPoint d,
     GeometryPoint normal,
+    float uvWidth,
+    float uvHeight,
     float r,
     float g,
     float blue
@@ -834,7 +836,16 @@ static void addIndexedQuad(
 
     uint32_t base = builder->mesh.vertexCount;
 
-    GeometryPoint points[4] = { a, b, c, d };
+    GeometryPoint points[4] = {
+        a, b, c, d
+    };
+
+    const float uv[4][2] = {
+        { 0.0f,    0.0f },
+        { uvWidth, 0.0f },
+        { uvWidth, uvHeight },
+        { 0.0f,    uvHeight }
+    };
 
     for (int i = 0; i < 4; ++i) {
         Vertex3D *v = &builder->mesh.vertices[base + i];
@@ -848,8 +859,8 @@ static void addIndexedQuad(
             .ny = normal.y,
             .nz = normal.z,
 
-            .u = points[i].x,
-            .v = points[i].z,
+            .u = uv[i][0],
+            .v = uv[i][1],
 
             .r = r,
             .g = g,
@@ -859,12 +870,12 @@ static void addIndexedQuad(
     }
 
     /*
-     * Reverse winding to match BGFX_STATE_CULL_CCW.
+     * Preserve the winding convention used by the existing
+     * full-cube geometry.
      */
     uint32_t *indices =
         &builder->mesh.indices[builder->mesh.indexCount];
 
-    // addIndexedQuad
     indices[0] = base;
     indices[1] = base + 2;
     indices[2] = base + 1;
@@ -883,94 +894,298 @@ static void addIndexedQuad(
  * The padded block array means that neighbouring cells are available
  * even when the current block lies on a corner boundary.
  */
-static void addVisibleCubeFaces(
+static void emitGreedyCubeFace(
     GeometryBuilder *builder,
-    const Block blocks[CORNER_PADDED_VOLUME],
-    int x,
-    int y,
-    int z,
-    Block block
+    int axis,
+    int side,
+    int slice,
+    int u,
+    int v,
+    int width,
+    int height,
+    uint8_t blockType
 ) {
     float r, g, blue;
 
     getBlockColor(
-        (BlockType)block.type,
+        (BlockType)blockType,
         &r,
         &g,
         &blue
     );
 
-    GeometryPoint p000 = point(x,     y,     z);
-    GeometryPoint p001 = point(x,     y,     z + 1);
-    GeometryPoint p010 = point(x,     y + 1, z);
-    GeometryPoint p011 = point(x,     y + 1, z + 1);
+    GeometryPoint a, b, c, d, normal;
 
-    GeometryPoint p100 = point(x + 1, y,     z);
-    GeometryPoint p101 = point(x + 1, y,     z + 1);
-    GeometryPoint p110 = point(x + 1, y + 1, z);
-    GeometryPoint p111 = point(x + 1, y + 1, z + 1);
+    /*
+     * Axis 0: X-facing surfaces.
+     * U = Z, V = Y.
+     */
+    if (axis == 0) {
+        float x = (float)(side < 0 ? slice : slice + 1);
 
-    Block left = blocks[CORNER_BLOCK_INDEX(x - 1, y, z)];
-    Block right = blocks[CORNER_BLOCK_INDEX(x + 1, y, z)];
+        float z0 = (float)u;
+        float z1 = (float)(u + width);
 
-    Block below = blocks[CORNER_BLOCK_INDEX(x, y - 1, z)];
-    Block above = blocks[CORNER_BLOCK_INDEX(x, y + 1, z)];
+        float y0 = (float)v;
+        float y1 = (float)(v + height);
 
-    Block back = blocks[CORNER_BLOCK_INDEX(x, y, z - 1)];
-    Block front = blocks[CORNER_BLOCK_INDEX(x, y, z + 1)];
+        if (side < 0) {
+            a = point(x, y0, z0);
+            b = point(x, y0, z1);
+            c = point(x, y1, z1);
+            d = point(x, y1, z0);
 
-    if (!isFullOccludingCube(below)) {
-        addIndexedQuad(
-            builder,
-            p000, p100, p101, p001,
-            point(0, -1, 0),
-            r, g, blue
-        );
+            normal = point(-1.0f, 0.0f, 0.0f);
+        }
+        else {
+            a = point(x, y0, z0);
+            b = point(x, y1, z0);
+            c = point(x, y1, z1);
+            d = point(x, y0, z1);
+
+            normal = point(1.0f, 0.0f, 0.0f);
+        }
     }
 
-    if (!isFullOccludingCube(above)) {
-        addIndexedQuad(
-            builder,
-            p010, p011, p111, p110,
-            point(0, 1, 0),
-            r, g, blue
-        );
+    /*
+     * Axis 1: Y-facing surfaces.
+     * U = X, V = Z.
+     */
+    else if (axis == 1) {
+        float y = (float)(side < 0 ? slice : slice + 1);
+
+        float x0 = (float)u;
+        float x1 = (float)(u + width);
+
+        float z0 = (float)v;
+        float z1 = (float)(v + height);
+
+        if (side < 0) {
+            a = point(x0, y, z0);
+            b = point(x1, y, z0);
+            c = point(x1, y, z1);
+            d = point(x0, y, z1);
+
+            normal = point(0.0f, -1.0f, 0.0f);
+        }
+        else {
+            a = point(x0, y, z0);
+            b = point(x0, y, z1);
+            c = point(x1, y, z1);
+            d = point(x1, y, z0);
+
+            normal = point(0.0f, 1.0f, 0.0f);
+        }
     }
 
-    if (!isFullOccludingCube(left)) {
-        addIndexedQuad(
-            builder,
-            p000, p001, p011, p010,
-            point(-1, 0, 0),
-            r, g, blue
-        );
+    /*
+     * Axis 2: Z-facing surfaces.
+     * U = X, V = Y.
+     */
+    else {
+        float z = (float)(side < 0 ? slice : slice + 1);
+
+        float x0 = (float)u;
+        float x1 = (float)(u + width);
+
+        float y0 = (float)v;
+        float y1 = (float)(v + height);
+
+        if (side < 0) {
+            a = point(x0, y0, z);
+            b = point(x0, y1, z);
+            c = point(x1, y1, z);
+            d = point(x1, y0, z);
+
+            normal = point(0.0f, 0.0f, -1.0f);
+        }
+        else {
+            a = point(x0, y0, z);
+            b = point(x1, y0, z);
+            c = point(x1, y1, z);
+            d = point(x0, y1, z);
+
+            normal = point(0.0f, 0.0f, 1.0f);
+        }
     }
 
-    if (!isFullOccludingCube(right)) {
-        addIndexedQuad(
-            builder,
-            p100, p110, p111, p101,
-            point(1, 0, 0),
-            r, g, blue
-        );
-    }
+    addIndexedQuad(
+        builder,
+        a, b, c, d,
+        normal,
+        (float)width,
+        (float)height,
+        r, g, blue
+    );
+}
 
-    if (!isFullOccludingCube(back)) {
-        addIndexedQuad(
-            builder,
-            p000, p010, p110, p100,
-            point(0, 0, -1),
-            r, g, blue
-        );
-    }
+static void buildGreedyCubeFaces(
+    GeometryBuilder *builder,
+    const Block blocks[CORNER_PADDED_VOLUME]
+) {
+    uint8_t mask[CORNER_SIZE * CORNER_SIZE];
 
-    if (!isFullOccludingCube(front)) {
-        addIndexedQuad(
-            builder,
-            p001, p101, p111, p011,
-            point(0, 0, 1),
-            r, g, blue
-        );
+    /*
+     * Process all three axes, both directions, and every
+     * slice along the selected axis.
+     */
+    for (int axis = 0; axis < 3; ++axis) {
+        for (int side = -1; side <= 1; side += 2) {
+            for (int slice = 0; slice < CORNER_SIZE; ++slice) {
+
+                memset(mask, 0, sizeof(mask));
+
+                /*
+                 * Construct a 2D visibility mask for this slice.
+                 *
+                 * A nonzero entry represents an exposed face.
+                 * Its value is the block type, so different
+                 * materials cannot be merged together.
+                 */
+                for (int v = 0; v < CORNER_SIZE; ++v) {
+                    for (int u = 0; u < CORNER_SIZE; ++u) {
+                        int x, y, z;
+
+                        if (axis == 0) {
+                            x = slice;
+                            y = v;
+                            z = u;
+                        }
+                        else if (axis == 1) {
+                            x = u;
+                            y = slice;
+                            z = v;
+                        }
+                        else {
+                            x = u;
+                            y = v;
+                            z = slice;
+                        }
+
+                        Block block = blocks[
+                            CORNER_BLOCK_INDEX(x, y, z)
+                        ];
+
+                        if (!isFullOccludingCube(block))
+                            continue;
+
+                        int nx = x;
+                        int ny = y;
+                        int nz = z;
+
+                        if (axis == 0)
+                            nx += side;
+                        else if (axis == 1)
+                            ny += side;
+                        else
+                            nz += side;
+
+                        Block neighbor = blocks[
+                            CORNER_BLOCK_INDEX(nx, ny, nz)
+                        ];
+
+                        if (isFullOccludingCube(neighbor))
+                            continue;
+
+                        mask[v * CORNER_SIZE + u] =
+                            block.type;
+                    }
+                }
+
+                /*
+                 * Greedily combine adjacent faces with the
+                 * same block type into rectangles.
+                 */
+                for (int v = 0; v < CORNER_SIZE; ++v) {
+                    for (int u = 0; u < CORNER_SIZE;) {
+                        uint8_t blockType =
+                            mask[v * CORNER_SIZE + u];
+
+                        if (blockType == BLOCK_AIR) {
+                            ++u;
+                            continue;
+                        }
+
+                        /*
+                         * Find the maximum horizontal width.
+                         */
+                        int width = 1;
+
+                        while (
+                            u + width < CORNER_SIZE &&
+                            mask[
+                                v * CORNER_SIZE +
+                                u + width
+                            ] == blockType
+                        ) {
+                            ++width;
+                        }
+
+                        /*
+                         * Extend the rectangle vertically
+                         * while every cell in the next row
+                         * matches the same material.
+                         */
+                        int height = 1;
+
+                        for (;;) {
+                            if (v + height >= CORNER_SIZE)
+                                break;
+
+                            bool matches = true;
+
+                            for (int dx = 0; dx < width; ++dx) {
+                                if (
+                                    mask[
+                                        (v + height) *
+                                        CORNER_SIZE +
+                                        u + dx
+                                    ] != blockType
+                                ) {
+                                    matches = false;
+                                    break;
+                                }
+                            }
+
+                            if (!matches)
+                                break;
+
+                            ++height;
+                        }
+
+                        /*
+                         * Consume the rectangle.
+                         */
+                        for (int dy = 0; dy < height; ++dy) {
+                            for (int dx = 0; dx < width; ++dx) {
+                                mask[
+                                    (v + dy) *
+                                    CORNER_SIZE +
+                                    u + dx
+                                ] = BLOCK_AIR;
+                            }
+                        }
+
+                        emitGreedyCubeFace(
+                            builder,
+                            axis,
+                            side,
+                            slice,
+                            u,
+                            v,
+                            width,
+                            height,
+                            blockType
+                        );
+
+                        if (builder->failed)
+                            return;
+
+                        u += width;
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -1035,6 +1250,22 @@ bool voxelBuildMeshFromBlocks(
 
     GeometryBuilder builder = {0};
 
+    /*
+     * Fast path: greedily mesh all exposed full-cube faces.
+     *
+     * This produces the same visible surfaces as the old
+     * per-block cube mesher, but combines adjacent coplanar
+     * faces into larger quads.
+     */
+    buildGreedyCubeFaces(&builder, blocks);
+
+    if (builder.failed)
+        goto fail;
+
+    /*
+     * Slow path: retain the existing geometry builder for
+     * partial blocks and custom shapes.
+     */
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
@@ -1042,35 +1273,13 @@ bool voxelBuildMeshFromBlocks(
                     CORNER_BLOCK_INDEX(x, y, z)
                 ];
 
-                if (block.type == BLOCK_AIR)
-                    continue;
-
-                /*
-                 * Fast path: full cubes.
-                 *
-                 * No temporary geometry allocation, and internal
-                 * faces between solid cubes are never generated.
-                 */
-                if (isFullOccludingCube(block)) {
-                    addVisibleCubeFaces(
-                        &builder,
-                        blocks,
-                        x,
-                        y,
-                        z,
-                        block
-                    );
-
-                    if (builder.failed)
-                        goto fail;
-
+                if (
+                    block.type == BLOCK_AIR ||
+                    isFullOccludingCube(block)
+                ) {
                     continue;
                 }
 
-                /*
-                 * Slow path: slabs, ramps, crossed blocks,
-                 * partial cubes and other custom geometry.
-                 */
                 VoxelGeometry geometry = {0};
 
                 if (!voxelBuildBlockGeometry(block, &geometry))

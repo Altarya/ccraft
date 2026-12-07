@@ -117,3 +117,17 @@ void debugLoop() {
     SDL_snprintf(dbgPrint, 64,"PHYSTEP: %f, PHYSSOLVE: %f, PHYSTRANS: %f", physProf.step, physProf.solve, physProf.transforms);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 }
+
+static bool wireframe = false;
+
+void debugWireframe() {
+    wireframe = !wireframe;
+    uint32_t debug;
+    if (wireframe) {
+        debug  = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER | BGFX_DEBUG_WIREFRAME;
+        bgfx_set_debug(debug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
+    } else {
+        debug  = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER;
+        bgfx_set_debug(debug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
+    }
+}

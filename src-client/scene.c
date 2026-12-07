@@ -1,5 +1,6 @@
 #include "scene.h"
 
+#include "debug.h"
 #include "gui.h"
 #include "luaengine.h"
 #include "renderer.h"
@@ -3725,11 +3726,8 @@ static void ensureTerrainAroundCamera(void) {
             centerZ
         );
 
-        /*
-         * Floating island generation remains on the main thread.
-         * Only generate islands sufficiently far above terrain.
-         */
-        const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
+        //Debug floating islands, dunno if they will ever return
+        /*const int64_t minX = centerX - TERRAIN_RENDER_DISTANCE;
         const int64_t maxX = centerX + TERRAIN_RENDER_DISTANCE;
 
         const int64_t minY =
@@ -3760,12 +3758,6 @@ static void ensureTerrainAroundCamera(void) {
                     if ((hash & UINT64_C(127)) != 0)
                         continue;
 
-                    /*
-                     * Islands are centered around local Y=16
-                     * with a vertical radius of approximately 5.
-                     * Keep their bottom at least 32 blocks
-                     * above the sampled terrain.
-                     */
                     int64_t islandBottom =
                         y * CORNER_SIZE + 11;
 
@@ -3794,7 +3786,7 @@ static void ensureTerrainAroundCamera(void) {
                     }
                 }
             }
-        }
+        }*/
 
         if (!voxelWorldRebuildDirtyAssemblies(&theWorld)) {
             SDL_Log("One or more voxel assemblies failed to rebuild.");
@@ -5516,6 +5508,7 @@ static void inputGame(void *_event) {
     if (keys[SDL_SCANCODE_F1]) camera.isAttached = !camera.isAttached; //Noclip
     if (keys[SDL_SCANCODE_F2]) terrainGenEnabled = !terrainGenEnabled; //Toggle terrain gen
     if (keys[SDL_SCANCODE_F3]) player.config.auto_bhop = !player.config.auto_bhop; //Toggle autobhop
+    if (keys[SDL_SCANCODE_F4]) debugWireframe(); //Toggle wireframe rendering
 
     if (!camera.isAttached) {
         vec3 camPos = { 0 };
