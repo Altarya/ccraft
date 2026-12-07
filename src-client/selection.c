@@ -13,7 +13,7 @@ vec3 blockPalette[BLOCK_TYPE_COUNT] = {
 
 #define OUTLINE_THICKNESS 0.025f
 #define OUTLINE_EXPANSION 0.002f
-#define FACE_OFFSET       0.003f
+#define FACE_OFFSET       0.006f
 #define FLASH_INTERVAL    0.5f
 
 static void appendQuad(

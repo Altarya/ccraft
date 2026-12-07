@@ -28,7 +28,7 @@ extern uint64_t lastSecond;
 extern uint64_t FPS;
 extern uint64_t TPS;
 extern uint64_t CUC;
-extern uint64_t PHY;
+extern uint64_t AUC;
 extern uint64_t nanosecondsPerTick;
 extern uint64_t tickTime;
 extern uint64_t tickRemainder;

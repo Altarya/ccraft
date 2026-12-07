@@ -1,5 +1,6 @@
 #include "voxelWorld.h"
 #include "district.h"
+#include "window.h"
 
 VoxelWorld theWorld;
 uint64_t worldSeed = 0;
@@ -181,6 +182,8 @@ VoxelAssembly *voxelWorldCreateAssembly(VoxelWorld *world) {
     else
         world->nextAssemblyId++;
 
+    AUC++;
+    
     return assembly;
 }
 
@@ -204,6 +207,8 @@ bool voxelWorldRemoveAssembly(VoxelWorld *world, uint64_t id) {
         &world->assemblies,
         it
     );
+
+    AUC++;
 
     return true;
 }
@@ -248,6 +253,8 @@ bool voxelWorldProcessDirtyAssemblies(
 
             if (!rebuildOneAssembly(world, assembly))
                 success = false;
+
+            AUC++;
         }
 
         if (!remaining && success)

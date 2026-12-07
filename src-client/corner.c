@@ -1,6 +1,7 @@
 
 #include "corner.h"
 #include "voxel_geometry.h"
+#include "window.h"
 
 
 Corner *voxelCornerInit(void) {
@@ -18,6 +19,8 @@ Corner *voxelCornerInit(void) {
     corner->dirty = true;
     corner->collisionDirty = true;
     corner->hasBlocks = false;
+
+    CUC++;
 
     return corner;
 }
@@ -83,6 +86,8 @@ bool voxelRebuildCorner(Corner *corner) {
 
     // Collision must be rebuilt from the new geometry.
     corner->collisionDirty = true;
+
+    CUC++;
 
     return true;
 }

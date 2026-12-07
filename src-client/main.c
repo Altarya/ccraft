@@ -157,7 +157,7 @@ int main(int32_t _argc, char** _argv) {
                 ticks = 0;
                 frames = 0;
                 lastSecond = now;
-                //PHY = level.physicsWorld->physicsObjects.length;
+                AUC = 0;
                 CUC = 0;
             }
             tickTime = frameDelta + tickRemainder;

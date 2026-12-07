@@ -1,4 +1,5 @@
 #include "debug.h"
+#include "physics.h"
 #include "scene.h"
 #include "window.h"
 #include "corner.h"
@@ -21,16 +22,16 @@ void debugLoop() {
     double GframeTime = 1000000.0/(double)(frameStats->gpuTimeEnd-frameStats->gpuTimeBegin);
     uint GFPScount = (uint)(1000.0/GframeTime);
     int dbgLine = 0;
+    char dbgPrint[64];
 
-    char framePrint[64];
-    SDL_snprintf(framePrint, 64, "FPS: %lu, FT: %f", FPS, ((double)frameDelta)/1000000.0);
-    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, framePrint);
-    char GframePrint[64];
-    SDL_snprintf(GframePrint, 64, "GFPS: %d, GFT: %f", GFPScount, GframeTime);
-    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, GframePrint);
-    char tickPrint[64];
-    SDL_snprintf(tickPrint, 64, "TPS: %lu, TT: %f", TPS, ((double)tickTime)/1000000.0);
-    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, tickPrint);
+    SDL_snprintf(dbgPrint, 64, "FPS: %lu, FT: %f", FPS, ((double)frameDelta)/1000000.0);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
+
+    SDL_snprintf(dbgPrint, 64, "GFPS: %d, GFT: %f", GFPScount, GframeTime);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
+
+    SDL_snprintf(dbgPrint, 64, "TPS: %lu, TT: %f", TPS, ((double)tickTime)/1000000.0);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
     char block[32];
     switch (selectedBlockType) {
@@ -59,78 +60,60 @@ void debugLoop() {
             SDL_snprintf(block, 32, "INVALID");
             break;
     }
-    char blockSel[64];
-    SDL_snprintf(blockSel, 64, "BLOCK SELECTED: %s", block);
-    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, blockSel);
 
-    char shape[32];
+    SDL_snprintf(dbgPrint, 64, "BLOCK SELECTED: %s", block);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
+
     switch (selectedBlockShape) {
         case BLOCK_SHAPE_CUBE:
-            SDL_snprintf(shape, sizeof(shape), "CUBE");
+            SDL_snprintf(block, 32, "CUBE");
             break;
 
         case BLOCK_SHAPE_SLAB:
-            SDL_snprintf(shape, sizeof(shape), "SLAB");
+            SDL_snprintf(block, 32, "SLAB");
             break;
 
         case BLOCK_SHAPE_RAMP:
-            SDL_snprintf(shape, sizeof(shape), "RAMP");
+            SDL_snprintf(block, 32, "RAMP");
             break;
 
         case BLOCK_SHAPE_CROSS:
-            SDL_snprintf(shape, sizeof(shape), "CROSS");
+            SDL_snprintf(block, 32, "CROSS");
             break;
 
         case BLOCK_SHAPE_CORNER_SLOPE:
-            SDL_snprintf(shape, sizeof(shape), "CORNER SLOPE");
+            SDL_snprintf(block, 32, "CORNER SLOPE");
             break;
 
         case BLOCK_SHAPE_PYRAMID_SLOPE:
-            SDL_snprintf(shape, sizeof(shape), "PYRAMID");
+            SDL_snprintf(block, 32, "PYRAMID");
             break;
 
         default:
-            SDL_snprintf(shape, sizeof(shape), "INVALID");
+            SDL_snprintf(block, 32, "INVALID");
             break;
     }
 
-    char shapeSel[64];
-    SDL_snprintf(
-        shapeSel,
-        sizeof(shapeSel),
-        "BLOCK SHAPE: %s",
-        shape
-    );
 
-    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, shapeSel);
+    SDL_snprintf(dbgPrint, 64, "BLOCK SHAPE: %s", block);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
-    char heightSel[64];
-    SDL_snprintf(
-        heightSel,
-        sizeof(heightSel),
-        "BLOCK HEIGHT: %d/10",
-        selectedBlockHeight
-    );
 
-    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, heightSel);
+    SDL_snprintf(dbgPrint, 64, "BLOCK HEIGHT: %d/10", selectedBlockHeight);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
-    char playerPos[64];
-    SDL_snprintf(
-        playerPos,
-        sizeof(playerPos),
-        "PLAYER POS: %f %f %f",
-        player.position.x, player.position.y, player.position.z
-    );
 
-    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, playerPos);
+    SDL_snprintf(dbgPrint, 64, "PLAYER POS: %f %f %f", player.position.x, player.position.y, player.position.z);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
-    char playerVel[64];
-    SDL_snprintf(
-        playerVel,
-        sizeof(playerVel),
-        "PLAYER VEL: %f %f %f",
-        player.velocity.x, player.velocity.y, player.velocity.z
-    );
 
-    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, playerVel);
+    SDL_snprintf(dbgPrint, 64,"PLAYER VEL: %f %f %f", player.velocity.x, player.velocity.y, player.velocity.z);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
+
+
+    SDL_snprintf(dbgPrint, 64,"CUC: %lu, AUC: %lu, PHYSBC: %d, PHYSAC: %d, PHYSCAP: %d", CUC, AUC, physCounter.bodyCount, physCounter.awakeContactCount, physCounter.arenaCapacity);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
+
+    SDL_snprintf(dbgPrint, 64,"PHYSTEP: %f, PHYSSOLVE: %f, PHYSTRANS: %f", physProf.step, physProf.solve, physProf.transforms);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 }

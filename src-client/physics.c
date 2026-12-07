@@ -4,13 +4,290 @@
 
 #define PHYSICS_TIMESTEP (1.0f / 60.0f)
 #define PHYSICS_SUBSTEPS 4
-#define PHYSICS_MAX_STEPS 8
+#define PHYSICS_MAX_STEPS 6
 
 #define PHYSICS_PLANE_THICKNESS 0.2f
 
 b3WorldId physicsWorld = {0};
+b3Counters physCounter = {0};
+b3Profile physProf = {0};
 static bool physicsInitialized = false;
 static float physicsAccumulator = 0.0f;
+
+typedef void b3TaskCallback(void* taskContext);
+
+typedef void* b3EnqueueTaskCallback(
+    b3TaskCallback* task,
+    void* taskContext,
+    void* userContext,
+    b3TaskType taskType
+);
+
+typedef void b3FinishTaskCallback(
+    void* userTask,
+    void* userContext
+);
+
+typedef struct PhysicsTask PhysicsTask;
+
+typedef struct PhysicsScheduler
+{
+    SDL_Mutex* mutex;
+    SDL_Condition* condition;
+
+    SDL_Thread** threads;
+    int threadCount;
+    int workerCount;
+
+    bool stopping;
+
+    PhysicsTask* first;
+    PhysicsTask* last;
+
+} PhysicsScheduler;
+
+static PhysicsScheduler PhysicsSchedulerManager;
+
+struct PhysicsTask
+{
+    b3TaskCallback* callback;
+    void* context;
+
+    b3TaskType type;
+
+    bool complete;
+
+    PhysicsTask* next;
+};
+
+static PhysicsTask* popTask(PhysicsScheduler* scheduler)
+{
+    PhysicsTask* task = scheduler->first;
+
+    if (!task)
+        return NULL;
+
+    scheduler->first = task->next;
+
+    if (!scheduler->first)
+        scheduler->last = NULL;
+
+    task->next = NULL;
+
+    return task;
+}
+
+static void executeTask(
+    PhysicsScheduler* scheduler,
+    PhysicsTask* task
+)
+{
+    task->callback(task->context);
+
+    SDL_LockMutex(scheduler->mutex);
+
+    task->complete = true;
+
+    SDL_BroadcastCondition(scheduler->condition);
+
+    SDL_UnlockMutex(scheduler->mutex);
+}
+
+static int SDLCALL physicsWorkerMain(void* userdata) {
+    PhysicsScheduler* scheduler = userdata;
+
+    for (;;)
+    {
+        SDL_LockMutex(scheduler->mutex);
+
+        while (!scheduler->first && !scheduler->stopping)
+            SDL_WaitCondition(scheduler->condition, scheduler->mutex);
+
+        if (scheduler->stopping && !scheduler->first)
+        {
+            SDL_UnlockMutex(scheduler->mutex);
+            return 0;
+        }
+
+        PhysicsTask* task = popTask(scheduler);
+
+        SDL_UnlockMutex(scheduler->mutex);
+
+        if (task)
+            executeTask(scheduler, task);
+    }
+}
+
+static void* physicsEnqueueTask(b3TaskCallback* callback, void* taskContext, void* userContext, b3TaskType taskType) {
+    PhysicsScheduler* scheduler = userContext;
+
+    PhysicsTask* task = calloc(1, sizeof(PhysicsTask));
+
+    if (!task)
+    {
+        // Execute synchronously if allocation fails.
+        callback(taskContext);
+        return NULL;
+    }
+
+    task->callback = callback;
+    task->context = taskContext;
+    task->type = taskType;
+
+    SDL_LockMutex(scheduler->mutex);
+
+    if (scheduler->last)
+        scheduler->last->next = task;
+    else
+        scheduler->first = task;
+
+    scheduler->last = task;
+
+    SDL_SignalCondition(scheduler->condition);
+
+    SDL_UnlockMutex(scheduler->mutex);
+
+    return task;
+}
+
+static void physicsFinishTask(void* userTask, void* userContext) {
+    PhysicsScheduler* scheduler = userContext;
+    PhysicsTask* target = userTask;
+
+    for (;;)
+    {
+        SDL_LockMutex(scheduler->mutex);
+
+        if (target->complete)
+        {
+            SDL_UnlockMutex(scheduler->mutex);
+
+            free(target);
+            return;
+        }
+
+        // Help other workers by executing queued tasks.
+        PhysicsTask* task = popTask(scheduler);
+
+        if (task)
+        {
+            SDL_UnlockMutex(scheduler->mutex);
+
+            executeTask(scheduler, task);
+        }
+        else
+        {
+            // Nothing available: wait for a worker to finish.
+            SDL_WaitCondition(
+                scheduler->condition,
+                scheduler->mutex
+            );
+
+            SDL_UnlockMutex(scheduler->mutex);
+        }
+    }
+}
+
+static void physicsSchedulerShutdown(PhysicsScheduler* scheduler) {
+    if (scheduler->mutex)
+    {
+        SDL_LockMutex(scheduler->mutex);
+
+        scheduler->stopping = true;
+
+        SDL_BroadcastCondition(scheduler->condition);
+
+        SDL_UnlockMutex(scheduler->mutex);
+    }
+
+    for (int i = 0; i < scheduler->threadCount; ++i)
+    {
+        if (scheduler->threads[i])
+            SDL_WaitThread(scheduler->threads[i], NULL);
+    }
+
+    free(scheduler->threads);
+
+    PhysicsTask* task = scheduler->first;
+
+    while (task)
+    {
+        PhysicsTask* next = task->next;
+        free(task);
+        task = next;
+    }
+
+    if (scheduler->condition)
+        SDL_DestroyCondition(scheduler->condition);
+
+    if (scheduler->mutex)
+        SDL_DestroyMutex(scheduler->mutex);
+
+    *scheduler = (PhysicsScheduler){0};
+}
+
+static bool physicsSchedulerInit(PhysicsScheduler* scheduler, int workerCount) {
+    *scheduler = (PhysicsScheduler){0};
+
+    int cores = SDL_GetNumLogicalCPUCores();
+
+    if (cores < 1)
+        cores = 1;
+
+    if (workerCount <= 0)
+        workerCount = cores;
+
+    if (workerCount > B3_MAX_WORKERS)
+        workerCount = B3_MAX_WORKERS;
+
+    if (workerCount < 1)
+        workerCount = 1;
+
+    scheduler->workerCount = workerCount;
+
+    scheduler->mutex = SDL_CreateMutex();
+    scheduler->condition = SDL_CreateCondition();
+
+    if (!scheduler->mutex || !scheduler->condition)
+        goto fail;
+
+    // The calling thread participates in task execution.
+    // Only create the remaining background workers here.
+    scheduler->threadCount = workerCount;
+
+    if (scheduler->threadCount > 0)
+    {
+        scheduler->threads = calloc(
+            scheduler->threadCount,
+            sizeof(SDL_Thread*)
+        );
+
+        if (!scheduler->threads)
+            goto fail;
+
+        for (int i = 0; i < scheduler->threadCount; ++i)
+        {
+            scheduler->threads[i] = SDL_CreateThread(
+                physicsWorkerMain,
+                "Box3D worker",
+                scheduler
+            );
+
+            if (!scheduler->threads[i])
+            {
+                scheduler->threadCount = i;
+                goto fail;
+            }
+        }
+    }
+
+    return true;
+
+fail:
+    physicsSchedulerShutdown(scheduler);
+    return false;
+}
+
 
 bool physicsInit() {
     if (physicsInitialized)
@@ -18,8 +295,17 @@ bool physicsInit() {
 
     b3WorldDef worldDef = b3DefaultWorldDef();
 
-    // Engine coordinate system is Y-up.
     worldDef.gravity = (b3Vec3){ 0.0f, -9.81f, 0.0f };
+
+    if (!physicsSchedulerInit(&PhysicsSchedulerManager, 4))
+        return false;
+
+    worldDef.workerCount = PhysicsSchedulerManager.workerCount;
+
+    worldDef.enqueueTask = physicsEnqueueTask;
+    worldDef.finishTask = physicsFinishTask;
+
+    worldDef.userTaskContext = &PhysicsSchedulerManager;
 
     physicsWorld = b3CreateWorld(&worldDef);
 
@@ -61,6 +347,8 @@ void physicsUpdate(float deltaTime) {
         physicsAccumulator -= PHYSICS_TIMESTEP;
         steps++;
     }
+    physCounter = b3World_GetCounters(physicsWorld);
+    physProf = b3World_GetProfile(physicsWorld);
 }
 
 void physicsDestroy() {
@@ -72,6 +360,8 @@ void physicsDestroy() {
     physicsWorld = b3_nullWorldId;
     physicsAccumulator = 0.0f;
     physicsInitialized = false;
+
+    physicsSchedulerShutdown(&PhysicsSchedulerManager);
 }
 
 static b3BodyId createDynamicBody(b3Pos position, float density) {

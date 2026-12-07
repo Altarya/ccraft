@@ -18,6 +18,8 @@ typedef struct {
 } PhysicsConvexHull;
 
 extern b3WorldId physicsWorld;
+extern b3Counters physCounter;
+extern b3Profile physProf;
 
 bool physicsInit();
 void physicsUpdate(float deltaTime);

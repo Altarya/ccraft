@@ -2,6 +2,7 @@
 #include "assembly.h"
 #include "voxel_geometry.h"
 #include "voxelWorld.h"
+#include "window.h"
 
 // --------------------------------------------------
 // Internal structures
@@ -835,6 +836,8 @@ VoxelAssembly *voxelAssemblyInit(uint64_t id)
     assembly->gpuDirty = true;
     assembly->collisionDirty = true;
 
+    AUC++;
+
     return assembly;
 }
 
@@ -851,6 +854,8 @@ void voxelAssemblyDestroy(VoxelAssembly *assembly)
     AssemblyBlockMap_drop(&assembly->blocks);
 
     SDL_free(assembly);
+
+    AUC++;
 }
 
 // --------------------------------------------------
@@ -1289,6 +1294,8 @@ bool voxelAssemblyRebuild(VoxelAssembly *assembly)
         if (!voxelAssemblyRebuildGPU(assembly))
             return false;
     }
+
+    AUC++;
 
     return true;
 }
