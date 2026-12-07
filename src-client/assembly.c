@@ -51,7 +51,7 @@ static const BlockPhysicsProperties blockPhysicsProperties[BLOCK_TYPE_COUNT] = {
         .cancelsGravity = false
     },
     [BLOCK_WATER] = {
-        .density = 0.0f,
+        .density = 1.0f,
         .collidable = false,
         .cancelsGravity = false
     },

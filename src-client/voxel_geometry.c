@@ -801,6 +801,7 @@ static bool isFullOccludingCube(Block block)
         block.type > BLOCK_AIR &&
         block.type < BLOCK_TYPE_COUNT &&
         block.type != BLOCK_WATER &&
+        block.type != BLOCK_CLOUD &&
         block.shape == BLOCK_SHAPE_CUBE &&
         block.width == BLOCK_MAX_DIMENSION &&
         block.height == BLOCK_MAX_DIMENSION &&
