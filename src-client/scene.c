@@ -4821,11 +4821,6 @@ static void inputGame(void *_event) {
                     direction +
                     BLOCK_SHAPE_COUNT
                 ) % BLOCK_SHAPE_COUNT;
-
-                SDL_Log(
-                    "Selected block shape: %d",
-                    selectedBlockShape
-                );
             }
 
             else if (shiftHeld) {
@@ -4836,11 +4831,6 @@ static void inputGame(void *_event) {
 
                 if (selectedBlockHeight > BLOCK_MAX_DIMENSION)
                     selectedBlockHeight = BLOCK_MAX_DIMENSION;
-
-                SDL_Log(
-                    "Selected block height: %d/10",
-                    selectedBlockHeight
-                );
             }
 
             else {
@@ -4853,11 +4843,6 @@ static void inputGame(void *_event) {
                 ) % blockCount;
 
                 selectedBlockType = selected + 1;
-
-                SDL_Log(
-                    "Selected block material: %d",
-                    selectedBlockType
-                );
             }
 
             break;
