@@ -20,6 +20,10 @@ Corner *voxelCornerInit(void) {
     corner->collisionDirty = true;
     corner->hasBlocks = false;
 
+    corner->blockRevision = 1;
+    corner->meshRevision = 0;
+    corner->meshInFlight = false;
+
     CUC++;
 
     return corner;
@@ -103,10 +107,8 @@ bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition) {
     if (!corner)
         return false;
 
-    if (corner->dirty) {
-        if (!voxelRebuildCorner(corner))
-            return false;
-    }
+    if (corner->dirty)
+        return false;
 
     // Empty corners don't need collision.
     if (corner->mesh.vertexCount == 0 ||

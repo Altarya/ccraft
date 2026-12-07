@@ -137,14 +137,19 @@ typedef struct {
     Mesh mesh;
     GPUMesh gpuMesh;
 
-    // Static terrain collision body.
     b3BodyId physicsBody;
     b3MeshData *physicsMesh;
 
+    uint64_t blockRevision;
+    uint64_t meshRevision;
+
     bool dirty;
     bool meshQueued;
+    bool meshInFlight;
+
     bool collisionDirty;
     bool collisionQueued;
+
     bool hasBlocks;
 } Corner;
 

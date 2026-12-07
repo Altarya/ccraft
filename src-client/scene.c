@@ -11,6 +11,7 @@
 #include "window.h"
 #include "selection.h"
 #include "voxel_geometry.h"
+#include "terrain_mesh_jobs.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -26,6 +27,8 @@ static void *loadingScreenDoc = NULL;
 static void *HUDDoc = NULL;
 
 static void *terrainPerlinNode = NULL;
+static TerrainMeshJobs terrainMeshJobs;
+static uint64_t terrainWorldEpoch = 1;
 static bool terrainNoiseInitialized = false;
 static bool loadingFailed = false;
 
@@ -498,7 +501,7 @@ static void throwCubeFromCamera(void) {
 #define TERRAIN_DETAIL_FREQUENCY      0.035f
 #define TERRAIN_LAKES_FREQUENCY       0.008f
 
-#define TERRAIN_WORKER_COUNT             4
+#define TERRAIN_WORKER_COUNT             2
 #define TERRAIN_JOB_QUEUE_CAPACITY       2048
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
 #define TERRAIN_PENDING_CAPACITY         8192
@@ -2287,21 +2290,16 @@ static void rebuildAllDirtyTerrainMeshes(void) {
     terrainMeshQueueFallback = failed;
 }
 
-static void processTerrainMeshQueue(size_t maxRebuilds) {
-    if (!theWorldInitialized)
+static void processTerrainMeshQueue(size_t maxSubmissions)
+{
+    if (!theWorldInitialized || !terrainMeshJobs.initialized)
         return;
 
-    if (terrainMeshQueueFallback) {
-        rebuildAllDirtyTerrainMeshes();
-        return;
-    }
-
-    const size_t queueEnd = terrainMeshQueueCount;
-    size_t rebuilt = 0;
+    size_t submitted = 0;
 
     while (
-        terrainMeshQueueRead < queueEnd &&
-        rebuilt < maxRebuilds
+        terrainMeshQueueRead < terrainMeshQueueCount &&
+        submitted < maxSubmissions
     ) {
         TerrainCoord coord =
             terrainMeshQueue[terrainMeshQueueRead++];
@@ -2316,12 +2314,168 @@ static void processTerrainMeshQueue(size_t maxRebuilds) {
         if (!corner->dirty)
             continue;
 
-        ++rebuilt;
+        /*
+         * A previous snapshot is still being processed.
+         * Its completion will detect whether it is stale.
+         */
+        if (corner->meshInFlight)
+            continue;
 
-        if (!voxelRebuildCorner(corner)) {
-            terrainMeshQueueFallback = true;
+        bool success = terrainMeshJobsSubmit(
+            &terrainMeshJobs,
+            (TerrainMeshCoord) {
+                .x = coord.x,
+                .y = coord.y,
+                .z = coord.z
+            },
+            corner->blockRevision,
+            terrainWorldEpoch,
+            corner->blocks
+        );
+
+        if (!success) {
+            /*
+             * Queue pressure is not an error. Leave the corner dirty
+             * and try again on a later frame.
+             */
+            queueTerrainCornerMesh(
+                corner,
+                coord.x,
+                coord.y,
+                coord.z
+            );
+
             break;
         }
+
+        corner->meshInFlight = true;
+        ++submitted;
+    }
+
+    if (terrainMeshQueueRead == terrainMeshQueueCount) {
+        terrainMeshQueueRead = 0;
+        terrainMeshQueueCount = 0;
+    }
+}
+
+static void processTerrainMeshResults(double budgetMilliseconds)
+{
+    if (!terrainMeshJobs.initialized)
+        return;
+
+    const uint64_t start = SDL_GetPerformanceCounter();
+    const double frequency =
+        (double)SDL_GetPerformanceFrequency();
+
+    TerrainMeshResult result;
+
+    while (terrainMeshJobsPoll(&terrainMeshJobs, &result)) {
+        /*
+         * A result from a previous world must never be applied.
+         */
+        if (result.worldEpoch != terrainWorldEpoch) {
+            terrainMeshResultDestroy(&result);
+            goto check_budget;
+        }
+
+        TerrainCoord coord = {
+            .x = result.coord.x,
+            .y = result.coord.y,
+            .z = result.coord.z
+        };
+
+        Corner *corner = findTerrainCorner(coord);
+
+        if (!corner) {
+            terrainMeshResultDestroy(&result);
+            goto check_budget;
+        }
+
+        corner->meshInFlight = false;
+
+        /*
+         * The corner may have been edited or had its neighbor
+         * padding refreshed while this job was running.
+         */
+        if (
+            result.revision != corner->blockRevision ||
+            !corner->dirty
+        ) {
+            terrainMeshResultDestroy(&result);
+
+            if (corner->dirty) {
+                queueTerrainCornerMesh(
+                    corner,
+                    coord.x,
+                    coord.y,
+                    coord.z
+                );
+            }
+
+            goto check_budget;
+        }
+
+        if (!result.success) {
+            terrainMeshResultDestroy(&result);
+
+            queueTerrainCornerMesh(
+                corner,
+                coord.x,
+                coord.y,
+                coord.z
+            );
+
+            goto check_budget;
+        }
+
+        /*
+         * GPU uploads remain main-thread-only.
+         * Upload the replacement before destroying the old mesh.
+         */
+        GPUMesh generatedGPU = {0};
+
+        generatedGPU.vertexBuffer.idx = UINT16_MAX;
+        generatedGPU.indexBuffer.idx = UINT16_MAX;
+
+        bool uploaded = true;
+
+        if (result.mesh.indexCount > 0) {
+            uploaded = rendererUploadMesh(
+                &generatedGPU,
+                &result.mesh
+            );
+        }
+
+        if (!uploaded) {
+            rendererDestroyMesh(&generatedGPU);
+            terrainMeshResultDestroy(&result);
+
+            queueTerrainCornerMesh(
+                corner,
+                coord.x,
+                coord.y,
+                coord.z
+            );
+
+            goto check_budget;
+        }
+
+        rendererDestroyMesh(&corner->gpuMesh);
+        primitiveDestroy(&corner->mesh);
+
+        corner->gpuMesh = generatedGPU;
+        corner->mesh = result.mesh;
+
+        SDL_memset(&result.mesh, 0, sizeof(result.mesh));
+
+        corner->meshRevision = result.revision;
+        corner->dirty = false;
+
+        /*
+         * Collision is now stale relative to the installed mesh.
+         * It will be rebuilt by the main-thread collision queue.
+         */
+        corner->collisionDirty = true;
 
         queueTerrainCornerCollision(
             corner,
@@ -2329,11 +2483,16 @@ static void processTerrainMeshQueue(size_t maxRebuilds) {
             coord.y,
             coord.z
         );
-    }
 
-    if (terrainMeshQueueRead == terrainMeshQueueCount) {
-        terrainMeshQueueRead = 0;
-        terrainMeshQueueCount = 0;
+        terrainMeshResultDestroy(&result);
+
+check_budget:
+        if (
+            ((double)(SDL_GetPerformanceCounter() - start) *
+             1000.0 / frequency) >= budgetMilliseconds
+        ) {
+            break;
+        }
     }
 }
 
@@ -2548,9 +2707,16 @@ static void applyTerrainResult(TerrainResult *result) {
     );
 
     corner->hasBlocks = result->hasBlocks;
+
+    ++corner->blockRevision;
+    corner->collisionDirty = true;
+
+    corner->hasBlocks = result->hasBlocks;
     corner->collisionDirty = true;
 
     if (result->meshReady) {
+        corner->meshRevision = corner->blockRevision;
+
         primitiveDestroy(&corner->mesh);
 
         corner->mesh = result->mesh;
@@ -3304,14 +3470,14 @@ static void ensureTerrainAroundCamera(void) {
 
     processTerrainResults(centerX, centerY, centerZ);
 
+    processTerrainMeshQueue(4);
+
+    processTerrainMeshResults(1.5);
+
     queueTerrainAroundCamera(
         centerX,
         centerY,
         centerZ
-    );
-
-    processTerrainMeshQueue(
-        TERRAIN_MESH_REBUILDS_PER_FRAME
     );
 
     processTerrainCollisionQueue(
@@ -4031,6 +4197,7 @@ static void refreshTerrainCornerPadding(
     if (changed) {
         corner->dirty = true;
         corner->collisionDirty = true;
+        ++corner->blockRevision;
     }
 }
 
@@ -4112,6 +4279,7 @@ static void refreshTerrainCornerNeighborPadding(
     if (changed) {
         targetCorner->dirty = true;
         targetCorner->collisionDirty = true;
+        ++targetCorner->blockRevision;
     }
 }
 
@@ -4291,8 +4459,10 @@ static bool setTerrainBlock(
     }
 
     target->blocks[index] = block;
+
     target->dirty = true;
     target->collisionDirty = true;
+    ++target->blockRevision;
 
     refreshTerrainCornerNeighborhood(
         targetCornerX,
@@ -4667,6 +4837,10 @@ static void gameUnload(void) {
      * They never hold Corner pointers, but their results
      * still need to be released before world teardown.
      */
+    terrainMeshJobsShutdown(&terrainMeshJobs);
+
+    ++terrainWorldEpoch;
+
     terrainWorkersShutdown();
     terrainMeshQueueShutdown();
     terrainCollisionQueueShutdown();
@@ -4730,7 +4904,12 @@ static void setupLoad(void) {
     }
 
     if (!terrainWorkersInit()) {
-        SDL_Log("Failed to initialize terrain worker pool.");
+        loadingFailed = true;
+        return;
+    }
+
+    if (!terrainMeshJobsInit(&terrainMeshJobs, 2)) {
+        terrainWorkersShutdown();
         loadingFailed = true;
         return;
     }
@@ -4791,9 +4970,8 @@ static void gameRender(void) {
     if (terrainGenEnabled) {
         ensureTerrainAroundCamera();
     } else {
-        processTerrainMeshQueue(
-            TERRAIN_MESH_REBUILDS_PER_FRAME
-        );
+        processTerrainMeshQueue(4);
+        processTerrainMeshResults(1.5);
 
         processTerrainCollisionQueue(
             TERRAIN_COLLISION_REBUILDS_PER_FRAME
