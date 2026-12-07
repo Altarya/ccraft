@@ -26,10 +26,11 @@ static bool theWorldInitialized = false;
 static void *loadingScreenDoc = NULL;
 static void *HUDDoc = NULL;
 
-static void *terrainPerlinNode = NULL;
+static int terrainPerlinMetadataId = -1;
+static bool terrainNoiseInitialized = false;
+static void *terrainMainPerlinNode = NULL;
 static TerrainMeshJobs terrainMeshJobs;
 static uint64_t terrainWorldEpoch = 1;
-static bool terrainNoiseInitialized = false;
 static bool loadingFailed = false;
 
 static int64_t lastTerrainCenterX = INT64_MIN;
@@ -531,8 +532,18 @@ typedef struct {
     bool meshReady;
 } TerrainResult;
 
+typedef struct TerrainWorkers TerrainWorkers;
+
 typedef struct {
+    TerrainWorkers *workers;
+    void *perlinNode;
+    int index;
+} TerrainWorkerContext;
+
+struct TerrainWorkers {
     SDL_Thread *threads[TERRAIN_WORKER_COUNT];
+    TerrainWorkerContext contexts[TERRAIN_WORKER_COUNT];
+
     int threadCount;
 
     SDL_Mutex *mutex;
@@ -554,7 +565,7 @@ typedef struct {
 
     bool running;
     bool initialized;
-} TerrainWorkers;
+};
 
 static TerrainWorkers terrainWorkers;
 
@@ -726,48 +737,61 @@ static bool terrainNoiseInit(void) {
     if (terrainNoiseInitialized)
         return true;
 
-    int perlinMetadataId = -1;
+    terrainPerlinMetadataId = -1;
+
     const int metadataCount = fnGetMetadataCount();
 
     for (int i = 0; i < metadataCount; ++i) {
         const char *name = fnGetMetadataName(i);
+
         if (name && strcmp(name, "Perlin") == 0) {
-            perlinMetadataId = i;
+            terrainPerlinMetadataId = i;
             break;
         }
     }
 
-    if (perlinMetadataId < 0) {
-        SDL_Log("FastNoise2 metadata does not contain the Perlin generator.");
+    if (terrainPerlinMetadataId < 0) {
+        SDL_Log(
+            "FastNoise2 metadata does not contain the Perlin generator."
+        );
         return false;
     }
 
-    terrainPerlinNode = fnNewFromMetadata(
-        perlinMetadataId,
+    terrainNoiseInitialized = true;
+
+    SDL_Log(
+        "FastNoise2 Perlin metadata initialized."
+    );
+
+    return true;
+}
+
+static void *terrainNoiseCreateWorkerNode(void) {
+    if (!terrainNoiseInitialized || terrainPerlinMetadataId < 0)
+        return NULL;
+
+    void *node = fnNewFromMetadata(
+        terrainPerlinMetadataId,
         UINT_MAX
     );
 
-    if (!terrainPerlinNode) {
-        SDL_Log("FastNoise2 failed to create the Perlin generator.");
-        return false;
+    if (!node) {
+        SDL_Log("Failed to create worker Perlin node.");
+        return NULL;
     }
 
-    /*
-     * FastNoise2's Perlin node inherits ScalableGenerator.
-     * Set its feature scale to 1 so the old terrain frequencies
-     * can be supplied directly as grid step sizes.
-     */
     bool scaleSet = false;
+
     const int variableCount =
-        fnGetMetadataVariableCount(perlinMetadataId);
+        fnGetMetadataVariableCount(terrainPerlinMetadataId);
 
     for (int i = 0; i < variableCount; ++i) {
         const char *name =
-            fnGetMetadataVariableName(perlinMetadataId, i);
+            fnGetMetadataVariableName(terrainPerlinMetadataId, i);
 
         if (name && strcmp(name, "Feature Scale") == 0) {
             scaleSet = fnSetVariableFloat(
-                terrainPerlinNode,
+                node,
                 i,
                 1.0f
             );
@@ -776,28 +800,20 @@ static bool terrainNoiseInit(void) {
     }
 
     if (!scaleSet) {
-        fnDeleteNodeRef(terrainPerlinNode);
-        terrainPerlinNode = NULL;
-        SDL_Log("FastNoise2 Perlin node did not expose its Scale variable.");
-        return false;
+        fnDeleteNodeRef(node);
+
+        SDL_Log(
+            "Worker Perlin node did not expose its Feature Scale variable."
+        );
+
+        return NULL;
     }
 
-    terrainNoiseInitialized = true;
-
-    SDL_Log(
-        "FastNoise2 Perlin initialized (SIMD feature set %u).",
-        fnGetActiveFeatureSet(terrainPerlinNode)
-    );
-
-    return true;
+    return node;
 }
 
 static void terrainNoiseShutdown(void) {
-    if (terrainPerlinNode) {
-        fnDeleteNodeRef(terrainPerlinNode);
-        terrainPerlinNode = NULL;
-    }
-
+    terrainPerlinMetadataId = -1;
     terrainNoiseInitialized = false;
 }
 
@@ -826,12 +842,13 @@ static float terrainSmoothstep(
  * Value, Cellular, or other noise model is used.
  */
 static float terrainNoise2D(
+    void *generator,
     int64_t worldX,
     int64_t worldZ,
     float frequency,
     uint64_t layer
 ) {
-    if (!terrainPerlinNode)
+    if (!generator)
         return 0.0f;
 
     float value = 0.0f;
@@ -840,7 +857,7 @@ static float terrainNoise2D(
 
     for (int octave = 0; octave < 4; ++octave) {
         value += fnGenSingle2D(
-            terrainPerlinNode,
+            generator,
             (float)worldX * octaveFrequency +
                 terrainNoiseOffset(layer, 0),
             (float)worldZ * octaveFrequency +
@@ -856,6 +873,7 @@ static float terrainNoise2D(
 }
 
 static float terrainNoise3D(
+    void *generator,
     int64_t worldX,
     int64_t worldY,
     int64_t worldZ,
@@ -863,7 +881,7 @@ static float terrainNoise3D(
     uint64_t layer,
     int octaves
 ) {
-    if (!terrainPerlinNode)
+    if (!generator)
         return 0.0f;
 
     float value = 0.0f;
@@ -872,7 +890,7 @@ static float terrainNoise3D(
 
     for (int octave = 0; octave < octaves; ++octave) {
         value += fnGenSingle3D(
-            terrainPerlinNode,
+            generator,
             (float)worldX * octaveFrequency +
                 terrainNoiseOffset(layer, 0),
             (float)worldY * octaveFrequency +
@@ -899,6 +917,8 @@ static float terrainNoise3D(
     (TERRAIN_NOISE_GRID_PLANE * TERRAIN_NOISE_GRID_SIZE)
 
 typedef struct {
+    void *generator;
+
     int64_t baseX;
     int64_t baseY;
     int64_t baseZ;
@@ -911,14 +931,17 @@ typedef struct {
 
 static bool terrainNoiseBatchInit(
     TerrainNoiseBatch *batch,
+    void *generator,
     int64_t baseX,
     int64_t baseY,
     int64_t baseZ
 ) {
-    if (!batch || !terrainPerlinNode)
+    if (!batch || !generator)
         return false;
 
     SDL_memset(batch, 0, sizeof(*batch));
+
+    batch->generator = generator;
 
     const size_t twoDCount =
         5u * (size_t)TERRAIN_NOISE_GRID_PLANE;
@@ -965,6 +988,7 @@ static void terrainNoiseBatchDestroy(TerrainNoiseBatch *batch) {
 }
 
 static void terrainGenerateFractalGrid2D(
+    void *generator,
     float *output,
     float *scratch,
     int64_t originX,
@@ -982,7 +1006,7 @@ static void terrainGenerateFractalGrid2D(
 
     for (int octave = 0; octave < octaves; ++octave) {
         fnGenUniformGrid2D(
-            terrainPerlinNode,
+            generator,
             scratch,
             (float)originX * octaveFrequency +
                 terrainNoiseOffset(layer, 0),
@@ -1005,6 +1029,7 @@ static void terrainGenerateFractalGrid2D(
 }
 
 static void terrainGenerateFractalGrid3D(
+    void *generator,
     float *output,
     float *scratch,
     int64_t originX,
@@ -1023,7 +1048,7 @@ static void terrainGenerateFractalGrid3D(
 
     for (int octave = 0; octave < octaves; ++octave) {
         fnGenUniformGrid3D(
-            terrainPerlinNode,
+            generator,
             scratch,
             (float)originX * octaveFrequency +
                 terrainNoiseOffset(layer, 0),
@@ -1050,7 +1075,7 @@ static void terrainGenerateFractalGrid3D(
 }
 
 static bool terrainNoiseBatchGenerate(TerrainNoiseBatch *batch) {
-    if (!batch || !batch->storage)
+    if (!batch || !batch->storage || !batch->generator)
         return false;
 
     const int64_t originX = batch->baseX - CORNER_PAD;
@@ -1058,36 +1083,42 @@ static bool terrainNoiseBatchGenerate(TerrainNoiseBatch *batch) {
     const int64_t originZ = batch->baseZ - CORNER_PAD;
 
     terrainGenerateFractalGrid2D(
+        batch->generator,
         batch->noise2D[0], batch->scratch,
         originX, originZ, TERRAIN_CONTINENTAL_FREQUENCY,
         TERRAIN_NOISE_CONTINENTAL, 4
     );
 
     terrainGenerateFractalGrid2D(
+        batch->generator,
         batch->noise2D[1], batch->scratch,
         originX, originZ, TERRAIN_HILLS_FREQUENCY,
         TERRAIN_NOISE_HILLS, 4
     );
 
     terrainGenerateFractalGrid2D(
+        batch->generator,
         batch->noise2D[2], batch->scratch,
         originX, originZ, TERRAIN_MOUNTAINS_FREQUENCY,
         TERRAIN_NOISE_MOUNTAINS, 4
     );
 
     terrainGenerateFractalGrid2D(
+        batch->generator,
         batch->noise2D[3], batch->scratch,
         originX, originZ, TERRAIN_DETAIL_FREQUENCY,
         TERRAIN_NOISE_DETAIL, 4
     );
 
     terrainGenerateFractalGrid2D(
+        batch->generator,
         batch->noise2D[4], batch->scratch,
         originX, originZ, TERRAIN_LAKES_FREQUENCY,
         TERRAIN_NOISE_LAKES, 4
     );
 
     terrainGenerateFractalGrid3D(
+        batch->generator,
         batch->noise3D[0], batch->scratch,
         originX, originY, originZ,
         CAVE_TUNNEL_FREQUENCY,
@@ -1095,6 +1126,7 @@ static bool terrainNoiseBatchGenerate(TerrainNoiseBatch *batch) {
     );
 
     terrainGenerateFractalGrid3D(
+        batch->generator,
         batch->noise3D[1], batch->scratch,
         originX, originY, originZ,
         CAVE_TUNNEL_FREQUENCY,
@@ -1102,6 +1134,7 @@ static bool terrainNoiseBatchGenerate(TerrainNoiseBatch *batch) {
     );
 
     terrainGenerateFractalGrid3D(
+        batch->generator,
         batch->noise3D[2], batch->scratch,
         originX, originY, originZ,
         CAVE_CAVERN_FREQUENCY,
@@ -1109,6 +1142,7 @@ static bool terrainNoiseBatchGenerate(TerrainNoiseBatch *batch) {
     );
 
     terrainGenerateFractalGrid3D(
+        batch->generator,
         batch->noise3D[3], batch->scratch,
         originX, originY, originZ,
         CAVE_DETAIL_FREQUENCY,
@@ -1169,7 +1203,7 @@ static float terrainNoiseBatch3D(
 // Cave generation
 // --------------------------------------------------
 
-static bool isCave(int64_t worldX, int64_t worldY, int64_t worldZ, const TerrainNoiseBatch *batch, bool _isTopSoil) {
+static bool isCave(void *generator, int64_t worldX, int64_t worldY, int64_t worldZ, const TerrainNoiseBatch *batch, bool _isTopSoil) {
     float tunnelA = 0.0f;
     float tunnelB = 0.0f;
     float cavern = 0.0f;
@@ -1200,12 +1234,14 @@ static bool isCave(int64_t worldX, int64_t worldY, int64_t worldZ, const Terrain
     }
     else {
         tunnelA = terrainNoise3D(
+            generator,
             worldX, worldY, worldZ,
             CAVE_TUNNEL_FREQUENCY,
             CAVE_NOISE_TUNNEL_A, 3
         );
 
         tunnelB = terrainNoise3D(
+            generator,
             worldX, worldY, worldZ,
             CAVE_TUNNEL_FREQUENCY,
             CAVE_NOISE_TUNNEL_B, 3
@@ -1213,12 +1249,14 @@ static bool isCave(int64_t worldX, int64_t worldY, int64_t worldZ, const Terrain
 
         if (!_isTopSoil) {
             cavern = terrainNoise3D(
+                generator,
                 worldX, worldY, worldZ,
                 CAVE_CAVERN_FREQUENCY,
                 CAVE_NOISE_CAVERN, 4
             );
 
             detail = terrainNoise3D(
+                generator,
                 worldX, worldY, worldZ,
                 CAVE_DETAIL_FREQUENCY,
                 CAVE_NOISE_CAVERN_DETAIL, 2
@@ -1244,21 +1282,21 @@ static bool isCave(int64_t worldX, int64_t worldY, int64_t worldZ, const Terrain
 // Terrain heightmap
 // --------------------------------------------------
 
-static int64_t getTerrainHeight(
-    int64_t worldX,
-    int64_t worldZ
-) {
+static int64_t getTerrainHeight(void *generator, int64_t worldX, int64_t worldZ) {
     float continental = terrainNoise2D(
+        generator,
         worldX, worldZ, 0.0012f,
         TERRAIN_NOISE_CONTINENTAL
     );
 
     float hills = terrainNoise2D(
+        generator,
         worldX, worldZ, 0.008f,
         TERRAIN_NOISE_HILLS
     );
 
     float mountainNoise = terrainNoise2D(
+        generator,
         worldX, worldZ, 0.0028f,
         TERRAIN_NOISE_MOUNTAINS
     );
@@ -1270,11 +1308,13 @@ static int64_t getTerrainHeight(
     );
 
     float detail = terrainNoise2D(
+        generator,
         worldX, worldZ, 0.035f,
         TERRAIN_NOISE_DETAIL
     );
 
     float lakeNoise = terrainNoise2D(
+        generator,
         worldX, worldZ, 0.004f,
         TERRAIN_NOISE_LAKES
     );
@@ -1290,6 +1330,7 @@ static int64_t getTerrainHeight(
         float lakeMask = terrainSmoothstep(
             0.35f, 0.7f, lakeNoise
         );
+
         height -= lakeMask * 18.0f;
     }
 
@@ -1349,6 +1390,7 @@ static int64_t getTerrainHeightBatch(
 // --------------------------------------------------
 
 static uint8_t getGeneratedTerrainBlock(
+    void *generator,
     int64_t worldX,
     int64_t worldY,
     int64_t worldZ,
@@ -1388,7 +1430,7 @@ static uint8_t getGeneratedTerrainBlock(
 
     if (blockType == BLOCK_STONE || isTopSoil) {
         if (depth >= CAVE_MINIMUM_DEPTH
-            && isCave(worldX, worldY, worldZ, noiseBatch, isTopSoil)) {
+            && isCave(generator, worldX, worldY, worldZ, noiseBatch, isTopSoil)) {
             return BLOCK_AIR;
         }
     }
@@ -1483,12 +1525,13 @@ static void terrainShapeExposedBlock(
 // --------------------------------------------------
 
 static bool generateTerrainBlocks(
+    void *generator,
     Block *blocks,
     int64_t globalCornerX,
     int64_t globalCornerY,
     int64_t globalCornerZ
 ) {
-    if (!blocks || !terrainPerlinNode)
+    if (!blocks || !generator)
         return false;
 
     bool hasBlocks = false;
@@ -1506,6 +1549,7 @@ static bool generateTerrainBlocks(
 
     if (!terrainNoiseBatchInit(
         &noiseBatch,
+        generator,
         baseWorldX,
         baseWorldY,
         baseWorldZ
@@ -1563,6 +1607,7 @@ static bool generateTerrainBlocks(
                     heights[z + CORNER_PAD][x + CORNER_PAD];
 
                 uint8_t blockType = getGeneratedTerrainBlock(
+                    generator,
                     worldX,
                     worldY,
                     worldZ,
@@ -1629,7 +1674,8 @@ static bool generateTerrainBlocks(
 // --------------------------------------------------
 
 static int SDLCALL terrainWorkerThread(void *userdata) {
-    TerrainWorkers *workers = userdata;
+    TerrainWorkerContext *context = userdata;
+    TerrainWorkers *workers = context->workers;
 
     for (;;) {
         TerrainJob job;
@@ -1671,6 +1717,7 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
 
         if (result.blocks) {
             result.hasBlocks = generateTerrainBlocks(
+                context->perlinNode,
                 result.blocks,
                 job.coord.x,
                 job.coord.y,
@@ -1725,6 +1772,11 @@ static bool terrainWorkersInit(void) {
     if (terrainWorkers.initialized)
         return true;
 
+    if (!terrainNoiseInitialized) {
+        SDL_Log("Cannot start terrain workers without noise metadata.");
+        return false;
+    }
+
     SDL_memset(&terrainWorkers, 0, sizeof(terrainWorkers));
 
     terrainWorkers.mutex = SDL_CreateMutex();
@@ -1746,16 +1798,51 @@ static bool terrainWorkersInit(void) {
 
     terrainWorkers.running = true;
 
+    /*
+     * Create one independent Perlin node per worker.
+     * Each node is configured identically, but never shared.
+     */
     for (int i = 0; i < TERRAIN_WORKER_COUNT; ++i) {
+        TerrainWorkerContext *context =
+            &terrainWorkers.contexts[i];
+
+        context->workers = &terrainWorkers;
+        context->index = i;
+        context->perlinNode = terrainNoiseCreateWorkerNode();
+
+        if (!context->perlinNode) {
+            SDL_Log(
+                "Failed to create Perlin node for terrain worker %d.",
+                i
+            );
+
+            goto fail;
+        }
+
+        SDL_Log(
+            "Created Perlin generator for terrain worker %d (SIMD feature set %u).",
+            i,
+            fnGetActiveFeatureSet(context->perlinNode)
+        );
+    }
+
+    /*
+     * All worker-owned resources are ready. Start the threads.
+     */
+    for (int i = 0; i < TERRAIN_WORKER_COUNT; ++i) {
+        TerrainWorkerContext *context =
+            &terrainWorkers.contexts[i];
+
         terrainWorkers.threads[i] = SDL_CreateThread(
             terrainWorkerThread,
             "Terrain Worker",
-            &terrainWorkers
+            context
         );
 
         if (!terrainWorkers.threads[i]) {
             SDL_Log(
-                "Failed to create terrain worker: %s",
+                "Failed to create terrain worker %d: %s",
+                i,
                 SDL_GetError()
             );
 
@@ -1768,7 +1855,7 @@ static bool terrainWorkersInit(void) {
     terrainWorkers.initialized = true;
 
     SDL_Log(
-        "Terrain worker pool started with %d threads.",
+        "Terrain worker pool started with %d threads, each with its own Perlin generator.",
         terrainWorkers.threadCount
     );
 
@@ -1784,8 +1871,20 @@ fail:
         SDL_BroadcastCondition(terrainWorkers.resultCondition);
 
     for (int i = 0; i < terrainWorkers.threadCount; ++i) {
-        SDL_WaitThread(terrainWorkers.threads[i], NULL);
-        terrainWorkers.threads[i] = NULL;
+        if (terrainWorkers.threads[i]) {
+            SDL_WaitThread(terrainWorkers.threads[i], NULL);
+            terrainWorkers.threads[i] = NULL;
+        }
+    }
+
+    for (int i = 0; i < TERRAIN_WORKER_COUNT; ++i) {
+        if (terrainWorkers.contexts[i].perlinNode) {
+            fnDeleteNodeRef(
+                terrainWorkers.contexts[i].perlinNode
+            );
+
+            terrainWorkers.contexts[i].perlinNode = NULL;
+        }
     }
 
     if (terrainWorkers.workCondition)
@@ -1803,17 +1902,26 @@ fail:
 }
 
 static void terrainWorkersShutdown(void) {
-    if (!terrainWorkers.initialized)
+    if (
+        !terrainWorkers.initialized &&
+        terrainWorkers.threadCount == 0
+    ) {
         return;
+    }
 
-    SDL_LockMutex(terrainWorkers.mutex);
+    if (terrainWorkers.mutex) {
+        SDL_LockMutex(terrainWorkers.mutex);
 
-    terrainWorkers.running = false;
+        terrainWorkers.running = false;
 
-    SDL_BroadcastCondition(terrainWorkers.workCondition);
-    SDL_BroadcastCondition(terrainWorkers.resultCondition);
+        if (terrainWorkers.workCondition)
+            SDL_BroadcastCondition(terrainWorkers.workCondition);
 
-    SDL_UnlockMutex(terrainWorkers.mutex);
+        if (terrainWorkers.resultCondition)
+            SDL_BroadcastCondition(terrainWorkers.resultCondition);
+
+        SDL_UnlockMutex(terrainWorkers.mutex);
+    }
 
     for (int i = 0; i < terrainWorkers.threadCount; ++i) {
         if (terrainWorkers.threads[i]) {
@@ -1834,12 +1942,30 @@ static void terrainWorkersShutdown(void) {
         terrainFreeResult(&terrainWorkers.results[index]);
     }
 
-    SDL_DestroyCondition(terrainWorkers.workCondition);
-    SDL_DestroyCondition(terrainWorkers.resultCondition);
-    SDL_DestroyMutex(terrainWorkers.mutex);
+    /*
+     * The workers are no longer running, so their generator
+     * instances can now safely be released.
+     */
+    for (int i = 0; i < TERRAIN_WORKER_COUNT; ++i) {
+        if (terrainWorkers.contexts[i].perlinNode) {
+            fnDeleteNodeRef(
+                terrainWorkers.contexts[i].perlinNode
+            );
+
+            terrainWorkers.contexts[i].perlinNode = NULL;
+        }
+    }
+
+    if (terrainWorkers.workCondition)
+        SDL_DestroyCondition(terrainWorkers.workCondition);
+
+    if (terrainWorkers.resultCondition)
+        SDL_DestroyCondition(terrainWorkers.resultCondition);
+
+    if (terrainWorkers.mutex)
+        SDL_DestroyMutex(terrainWorkers.mutex);
 
     SDL_memset(&terrainWorkers, 0, sizeof(terrainWorkers));
-
 }
 
 // --------------------------------------------------
@@ -3376,10 +3502,6 @@ static void ensureTerrainAroundCamera(void) {
 
         for (int64_t x = minX; x <= maxX; ++x) {
             for (int64_t z = minZ; z <= maxZ; ++z) {
-                /*
-                 * Sample the terrain at the center of this
-                 * horizontal corner.
-                 */
                 int64_t sampleX =
                     x * CORNER_SIZE + CORNER_SIZE / 2;
 
@@ -3387,8 +3509,9 @@ static void ensureTerrainAroundCamera(void) {
                     z * CORNER_SIZE + CORNER_SIZE / 2;
 
                 int64_t groundHeight = (int64_t)getTerrainHeight(
-                    (float)sampleX,
-                    (float)sampleZ
+                    terrainMainPerlinNode,
+                    sampleX,
+                    sampleZ
                 );
 
                 for (int64_t y = minY; y <= maxY; ++y) {
