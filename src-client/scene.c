@@ -504,8 +504,9 @@ static void throwCubeFromCamera(void) {
 #define TERRAIN_PENDING_CAPACITY         8192
 
 #define TERRAIN_QUEUE_PER_FRAME          32
-#define TERRAIN_RESULTS_PER_FRAME        8
-#define TERRAIN_COLLISION_REBUILDS_PER_FRAME 4
+#define TERRAIN_RESULTS_PER_FRAME        4
+#define TERRAIN_MESH_REBUILDS_PER_FRAME  4
+#define TERRAIN_COLLISION_REBUILDS_PER_FRAME 2
 
 typedef struct {
     int64_t x;
@@ -604,6 +605,87 @@ static void terrainFreeResult(TerrainResult *result) {
     SDL_free(result->mesh.indices);
 
     SDL_memset(result, 0, sizeof(*result));
+}
+
+static Corner *findTerrainCorner(TerrainCoord coord);
+
+static TerrainCoord *terrainMeshQueue = NULL;
+static size_t terrainMeshQueueRead = 0;
+static size_t terrainMeshQueueCount = 0;
+static size_t terrainMeshQueueCapacity = 0;
+static bool terrainMeshQueueFallback = false;
+
+static bool queueTerrainCornerMesh(
+    Corner *corner,
+    int64_t x,
+    int64_t y,
+    int64_t z
+) {
+    if (!corner || !corner->dirty)
+        return true;
+
+    if (corner->meshQueued || terrainMeshQueueFallback)
+        return true;
+
+    if (terrainMeshQueueRead == terrainMeshQueueCount) {
+        terrainMeshQueueRead = 0;
+        terrainMeshQueueCount = 0;
+    }
+
+    if (
+        terrainMeshQueueCount >= terrainMeshQueueCapacity &&
+        terrainMeshQueueRead > 0
+    ) {
+        size_t remaining =
+            terrainMeshQueueCount - terrainMeshQueueRead;
+
+        SDL_memmove(
+            terrainMeshQueue,
+            terrainMeshQueue + terrainMeshQueueRead,
+            remaining * sizeof(TerrainCoord)
+        );
+
+        terrainMeshQueueCount = remaining;
+        terrainMeshQueueRead = 0;
+    }
+
+    if (terrainMeshQueueCount >= terrainMeshQueueCapacity) {
+        size_t newCapacity =
+            terrainMeshQueueCapacity == 0
+                ? 128
+                : terrainMeshQueueCapacity * 2;
+
+        if (
+            newCapacity < terrainMeshQueueCapacity ||
+            newCapacity > SIZE_MAX / sizeof(TerrainCoord)
+        ) {
+            terrainMeshQueueFallback = true;
+            return true;
+        }
+
+        TerrainCoord *newQueue = SDL_realloc(
+            terrainMeshQueue,
+            newCapacity * sizeof(TerrainCoord)
+        );
+
+        if (!newQueue) {
+            terrainMeshQueueFallback = true;
+            return true;
+        }
+
+        terrainMeshQueue = newQueue;
+        terrainMeshQueueCapacity = newCapacity;
+    }
+
+    terrainMeshQueue[terrainMeshQueueCount++] = (TerrainCoord) {
+        .x = x,
+        .y = y,
+        .z = z
+    };
+
+    corner->meshQueued = true;
+
+    return true;
 }
 
 // --------------------------------------------------
@@ -2161,6 +2243,110 @@ static Corner *findTerrainCorner(TerrainCoord coord) {
     );
 }
 
+static void rebuildAllDirtyTerrainMeshes(void) {
+    bool failed = false;
+
+    for (c_each(dit, DistrictMap, theWorld.districts)) {
+        District *district = dit.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            corner->meshQueued = false;
+
+            if (!corner->dirty)
+                continue;
+
+            if (!voxelRebuildCorner(corner)) {
+                failed = true;
+                continue;
+            }
+
+            corner->collisionDirty = true;
+
+            int64_t globalX =
+                district->x * DISTRICT_CORNER_COUNT + corner->x;
+
+            int64_t globalY =
+                district->y * DISTRICT_CORNER_COUNT + corner->y;
+
+            int64_t globalZ =
+                district->z * DISTRICT_CORNER_COUNT + corner->z;
+
+            queueTerrainCornerCollision(
+                corner,
+                globalX,
+                globalY,
+                globalZ
+            );
+        }
+    }
+
+    terrainMeshQueueRead = 0;
+    terrainMeshQueueCount = 0;
+    terrainMeshQueueFallback = failed;
+}
+
+static void processTerrainMeshQueue(size_t maxRebuilds) {
+    if (!theWorldInitialized)
+        return;
+
+    if (terrainMeshQueueFallback) {
+        rebuildAllDirtyTerrainMeshes();
+        return;
+    }
+
+    const size_t queueEnd = terrainMeshQueueCount;
+    size_t rebuilt = 0;
+
+    while (
+        terrainMeshQueueRead < queueEnd &&
+        rebuilt < maxRebuilds
+    ) {
+        TerrainCoord coord =
+            terrainMeshQueue[terrainMeshQueueRead++];
+
+        Corner *corner = findTerrainCorner(coord);
+
+        if (!corner)
+            continue;
+
+        corner->meshQueued = false;
+
+        if (!corner->dirty)
+            continue;
+
+        ++rebuilt;
+
+        if (!voxelRebuildCorner(corner)) {
+            terrainMeshQueueFallback = true;
+            break;
+        }
+
+        queueTerrainCornerCollision(
+            corner,
+            coord.x,
+            coord.y,
+            coord.z
+        );
+    }
+
+    if (terrainMeshQueueRead == terrainMeshQueueCount) {
+        terrainMeshQueueRead = 0;
+        terrainMeshQueueCount = 0;
+    }
+}
+
+static void terrainMeshQueueShutdown(void) {
+    SDL_free(terrainMeshQueue);
+
+    terrainMeshQueue = NULL;
+    terrainMeshQueueRead = 0;
+    terrainMeshQueueCount = 0;
+    terrainMeshQueueCapacity = 0;
+    terrainMeshQueueFallback = false;
+}
+
 
 /*
  * Emergency path used only if queue allocation fails.
@@ -2182,6 +2368,26 @@ static void rebuildAllDirtyTerrainCollisions(void) {
 
             if (!corner->collisionDirty)
                 continue;
+
+            if (corner->dirty) {
+                int64_t globalX =
+                    district->x * DISTRICT_CORNER_COUNT + corner->x;
+
+                int64_t globalY =
+                    district->y * DISTRICT_CORNER_COUNT + corner->y;
+
+                int64_t globalZ =
+                    district->z * DISTRICT_CORNER_COUNT + corner->z;
+
+                queueTerrainCornerMesh(
+                    corner,
+                    globalX,
+                    globalY,
+                    globalZ
+                );
+
+                continue;
+            }
 
             int64_t globalX =
                 district->x * DISTRICT_CORNER_COUNT + corner->x;
@@ -2223,12 +2429,7 @@ static void processTerrainCollisionQueue(size_t maxRebuilds) {
         return;
     }
 
-    /*
-     * Snapshot the end of the queue. Anything added after
-     * this point is processed on the next frame.
-     */
     const size_t queueEnd = terrainCollisionQueueCount;
-
     size_t rebuilt = 0;
 
     while (
@@ -2240,9 +2441,6 @@ static void processTerrainCollisionQueue(size_t maxRebuilds) {
 
         Corner *corner = findTerrainCorner(coord);
 
-        /*
-         * The corner may have been unloaded since it was queued.
-         */
         if (!corner)
             continue;
 
@@ -2250,6 +2448,17 @@ static void processTerrainCollisionQueue(size_t maxRebuilds) {
 
         if (!corner->collisionDirty)
             continue;
+
+        if (corner->dirty) {
+            queueTerrainCornerMesh(
+                corner,
+                coord.x,
+                coord.y,
+                coord.z
+            );
+
+            continue;
+        }
 
         ++rebuilt;
 
@@ -2259,10 +2468,6 @@ static void processTerrainCollisionQueue(size_t maxRebuilds) {
             coord.y,
             coord.z
         )) {
-            /*
-             * Don't retry immediately. Switch to the fallback
-             * path on the next frame instead.
-             */
             terrainCollisionQueueFallback = true;
             break;
         }
@@ -2273,7 +2478,6 @@ static void processTerrainCollisionQueue(size_t maxRebuilds) {
         terrainCollisionQueueCount = 0;
     }
 }
-
 
 static void terrainCollisionQueueShutdown(void) {
     SDL_free(terrainCollisionQueue);
@@ -2334,11 +2538,6 @@ static void applyTerrainResult(TerrainResult *result) {
         return;
     }
 
-    /*
-     * A corner may have been created by another operation
-     * while this job was running. Do not overwrite existing
-     * terrain or player edits.
-     */
     if (!created && corner->hasBlocks)
         return;
 
@@ -2381,27 +2580,16 @@ static void applyTerrainResult(TerrainResult *result) {
         }
     }
     else {
-        /*
-         * Allocation or worker mesh-generation failure.
-         * Rebuild the mesh on the main thread instead.
-         */
         corner->dirty = true;
 
-        if (!voxelRebuildCorner(corner)) {
-            SDL_Log(
-                "Failed to build terrain mesh (%lld, %lld, %lld)",
-                (long long)result->coord.x,
-                (long long)result->coord.y,
-                (long long)result->coord.z
-            );
-        }
+        queueTerrainCornerMesh(
+            corner,
+            result->coord.x,
+            result->coord.y,
+            result->coord.z
+        );
     }
 
-    /*
-     * The worker's padding was generated procedurally.
-     * Replace it with the actual loaded world data and
-     * update every neighbouring corner affected by this load.
-     */
     refreshTerrainCornerNeighborhood(
         result->coord.x,
         result->coord.y,
@@ -3122,6 +3310,10 @@ static void ensureTerrainAroundCamera(void) {
         centerZ
     );
 
+    processTerrainMeshQueue(
+        TERRAIN_MESH_REBUILDS_PER_FRAME
+    );
+
     processTerrainCollisionQueue(
         TERRAIN_COLLISION_REBUILDS_PER_FRAME
     );
@@ -3801,10 +3993,9 @@ static void refreshTerrainCornerPadding(
 
     bool changed = false;
 
-    for (int z = -CORNER_PAD; z < CORNER_SIZE + CORNER_PAD; ++z) {
-        for (int y = -CORNER_PAD; y < CORNER_SIZE + CORNER_PAD; ++y) {
-            for (int x = -CORNER_PAD; x < CORNER_SIZE + CORNER_PAD; ++x) {
-
+    for (int z = -1; z <= CORNER_SIZE; ++z) {
+        for (int y = -1; y <= CORNER_SIZE; ++y) {
+            for (int x = -1; x <= CORNER_SIZE; ++x) {
                 if (
                     x >= 0 && x < CORNER_SIZE &&
                     y >= 0 && y < CORNER_SIZE &&
@@ -3813,19 +4004,10 @@ static void refreshTerrainCornerPadding(
                     continue;
                 }
 
-                int64_t worldX =
-                    globalCornerX * CORNER_SIZE + x;
-
-                int64_t worldY =
-                    globalCornerY * CORNER_SIZE + y;
-
-                int64_t worldZ =
-                    globalCornerZ * CORNER_SIZE + z;
-
                 Block block = getTerrainBlock(
-                    worldX,
-                    worldY,
-                    worldZ
+                    globalCornerX * CORNER_SIZE + x,
+                    globalCornerY * CORNER_SIZE + y,
+                    globalCornerZ * CORNER_SIZE + z
                 );
 
                 size_t index = CORNER_INDEX(
@@ -3852,71 +4034,165 @@ static void refreshTerrainCornerPadding(
     }
 }
 
+/*
+ * Copies the portion of sourceCorner that touches targetCorner
+ * into targetCorner's one-block padding.
+ *
+ * A missing sourceCorner represents unloaded space and therefore
+ * contributes AIR.
+ */
+static void refreshTerrainCornerNeighborPadding(
+    Corner *targetCorner,
+    Corner *sourceCorner,
+    int dx,
+    int dy,
+    int dz
+) {
+    if (!targetCorner)
+        return;
+
+    bool changed = false;
+
+    int targetX = dx > 0 ? -1 : (dx < 0 ? CORNER_SIZE : 0);
+    int targetY = dy > 0 ? -1 : (dy < 0 ? CORNER_SIZE : 0);
+    int targetZ = dz > 0 ? -1 : (dz < 0 ? CORNER_SIZE : 0);
+
+    int sourceX = dx > 0 ? CORNER_SIZE - 1 : 0;
+    int sourceY = dy > 0 ? CORNER_SIZE - 1 : 0;
+    int sourceZ = dz > 0 ? CORNER_SIZE - 1 : 0;
+
+    int xCount = dx == 0 ? CORNER_SIZE : 1;
+    int yCount = dy == 0 ? CORNER_SIZE : 1;
+    int zCount = dz == 0 ? CORNER_SIZE : 1;
+
+    for (int iz = 0; iz < zCount; ++iz) {
+        for (int iy = 0; iy < yCount; ++iy) {
+            for (int ix = 0; ix < xCount; ++ix) {
+                int tx = dx == 0 ? ix : targetX;
+                int ty = dy == 0 ? iy : targetY;
+                int tz = dz == 0 ? iz : targetZ;
+
+                int sx = dx == 0 ? ix : sourceX;
+                int sy = dy == 0 ? iy : sourceY;
+                int sz = dz == 0 ? iz : sourceZ;
+
+                Block block = voxelBlockCreate(BLOCK_AIR);
+
+                if (sourceCorner && sourceCorner->hasBlocks) {
+                    block = sourceCorner->blocks[
+                        CORNER_BLOCK_INDEX(sx, sy, sz)
+                    ];
+                }
+
+                size_t targetIndex = CORNER_INDEX(
+                    tx + CORNER_PAD,
+                    ty + CORNER_PAD,
+                    tz + CORNER_PAD
+                );
+
+                if (SDL_memcmp(
+                    &targetCorner->blocks[targetIndex],
+                    &block,
+                    sizeof(Block)
+                ) != 0) {
+                    targetCorner->blocks[targetIndex] = block;
+                    changed = true;
+                }
+            }
+        }
+    }
+
+    if (changed) {
+        targetCorner->dirty = true;
+        targetCorner->collisionDirty = true;
+    }
+}
+
 static void refreshTerrainCornerNeighborhood(
     int64_t globalCornerX,
     int64_t globalCornerY,
     int64_t globalCornerZ
 ) {
+    Corner *sourceCorner = findTerrainCorner((TerrainCoord) {
+        .x = globalCornerX,
+        .y = globalCornerY,
+        .z = globalCornerZ
+    });
+
     /*
-     * A one-block padding border can be affected by any of
-     * the 26 surrounding corners, including diagonal ones.
-     *
-     * Include the center as well, since its own padding must
-     * be synchronized when it is first loaded.
+     * The source corner's own padding may contain stale procedural
+     * data. Refresh it once against the currently loaded world.
+     */
+    if (sourceCorner) {
+        refreshTerrainCornerPadding(
+            sourceCorner,
+            globalCornerX,
+            globalCornerY,
+            globalCornerZ
+        );
+
+        if (sourceCorner->dirty) {
+            queueTerrainCornerMesh(
+                sourceCorner,
+                globalCornerX,
+                globalCornerY,
+                globalCornerZ
+            );
+        }
+
+        if (sourceCorner->collisionDirty && !sourceCorner->dirty) {
+            queueTerrainCornerCollision(
+                sourceCorner,
+                globalCornerX,
+                globalCornerY,
+                globalCornerZ
+            );
+        }
+    }
+
+    /*
+     * Update only the face, edge, or corner of each neighbor
+     * that actually touches the source corner.
      */
     for (int dz = -1; dz <= 1; ++dz) {
         for (int dy = -1; dy <= 1; ++dy) {
             for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0 && dz == 0)
+                    continue;
+
                 int64_t cx = globalCornerX + dx;
                 int64_t cy = globalCornerY + dy;
                 int64_t cz = globalCornerZ + dz;
 
-                Corner *corner = findTerrainCorner(
-                    (TerrainCoord) {
-                        .x = cx,
-                        .y = cy,
-                        .z = cz
-                    }
-                );
+                Corner *neighbor = findTerrainCorner((TerrainCoord) {
+                    .x = cx,
+                    .y = cy,
+                    .z = cz
+                });
 
-                if (!corner)
+                if (!neighbor)
                     continue;
 
-                /*
-                 * Copy the actual neighbouring block data
-                 * into this corner's padded border.
-                 */
-                refreshTerrainCornerPadding(
-                    corner,
-                    cx,
-                    cy,
-                    cz
+                refreshTerrainCornerNeighborPadding(
+                    neighbor,
+                    sourceCorner,
+                    -dx,
+                    -dy,
+                    -dz
                 );
 
-                /*
-                 * Only rebuild geometry when the padding
-                 * actually changed or the mesh was already dirty.
-                 */
-                if (corner->dirty) {
-                    if (!voxelRebuildCorner(corner)) {
-                        SDL_Log(
-                            "Failed to rebuild terrain mesh after "
-                            "neighbour update (%lld, %lld, %lld)",
-                            (long long)cx,
-                            (long long)cy,
-                            (long long)cz
-                        );
-                    }
+                if (neighbor->dirty) {
+                    queueTerrainCornerMesh(
+                        neighbor,
+                        cx,
+                        cy,
+                        cz
+                    );
                 }
 
-                /*
-                 * Rebuilding visual geometry also invalidates
-                 * the collision mesh. Keep collision rebuilding
-                 * on the existing main-thread queue.
-                 */
-                if (corner->collisionDirty) {
+                if (neighbor->collisionDirty && !neighbor->dirty) {
                     queueTerrainCornerCollision(
-                        corner,
+                        neighbor,
                         cx,
                         cy,
                         cz
@@ -3999,7 +4275,8 @@ static bool setTerrainBlock(
     );
 
     if (block.type == BLOCK_AIR) {
-        if (target->blocks[index].type == BLOCK_AIR) return false;
+        if (target->blocks[index].type == BLOCK_AIR)
+            return false;
     }
     else {
         if (target->blocks[index].type != BLOCK_AIR)
@@ -4010,129 +4287,11 @@ static bool setTerrainBlock(
     target->dirty = true;
     target->collisionDirty = true;
 
-    for (int dz = -1; dz <= 1; ++dz) {
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                int64_t cx = targetCornerX + dx;
-                int64_t cy = targetCornerY + dy;
-                int64_t cz = targetCornerZ + dz;
-
-                int64_t districtX = floorDivInt64(
-                    cx,
-                    DISTRICT_CORNER_COUNT
-                );
-
-                int64_t districtY = floorDivInt64(
-                    cy,
-                    DISTRICT_CORNER_COUNT
-                );
-
-                int64_t districtZ = floorDivInt64(
-                    cz,
-                    DISTRICT_CORNER_COUNT
-                );
-
-                District *district = voxelWorldFindDistrict(
-                    &theWorld,
-                    districtX,
-                    districtY,
-                    districtZ
-                );
-
-                if (!district)
-                    continue;
-
-                Corner *corner = voxelDistrictFindCorner(
-                    district,
-                    positiveMod32(cx),
-                    positiveMod32(cy),
-                    positiveMod32(cz)
-                );
-
-                if (!corner)
-                    continue;
-
-                refreshTerrainCornerPadding(
-                    corner,
-                    cx,
-                    cy,
-                    cz
-                );
-            }
-        }
-    }
-
-    for (int dz = -1; dz <= 1; ++dz) {
-        for (int dy = -1; dy <= 1; ++dy) {
-            for (int dx = -1; dx <= 1; ++dx) {
-                int64_t cx = targetCornerX + dx;
-                int64_t cy = targetCornerY + dy;
-                int64_t cz = targetCornerZ + dz;
-
-                int64_t districtX = floorDivInt64(
-                    cx,
-                    DISTRICT_CORNER_COUNT
-                );
-
-                int64_t districtY = floorDivInt64(
-                    cy,
-                    DISTRICT_CORNER_COUNT
-                );
-
-                int64_t districtZ = floorDivInt64(
-                    cz,
-                    DISTRICT_CORNER_COUNT
-                );
-
-                District *district = voxelWorldFindDistrict(
-                    &theWorld,
-                    districtX,
-                    districtY,
-                    districtZ
-                );
-
-                if (!district)
-                    continue;
-
-                Corner *corner = voxelDistrictFindCorner(
-                    district,
-                    positiveMod32(cx),
-                    positiveMod32(cy),
-                    positiveMod32(cz)
-                );
-
-                                if (!corner)
-                    continue;
-
-                /*
-                 * Mesh rebuilding remains synchronous for now.
-                 * Collision rebuilding is deferred to the queue.
-                 */
-                if (corner->dirty) {
-                    if (!voxelRebuildCorner(corner)) {
-                        SDL_Log(
-                            "Failed to rebuild edited terrain corner "
-                            "(%lld, %lld, %lld)",
-                            (long long)cx,
-                            (long long)cy,
-                            (long long)cz
-                        );
-
-                        return false;
-                    }
-                }
-
-                if (corner->collisionDirty) {
-                    queueTerrainCornerCollision(
-                        corner,
-                        cx,
-                        cy,
-                        cz
-                    );
-                }
-            }
-        }
-    }
+    refreshTerrainCornerNeighborhood(
+        targetCornerX,
+        targetCornerY,
+        targetCornerZ
+    );
 
     target->hasBlocks = terrainCornerHasBlocks(target);
 
@@ -4502,6 +4661,7 @@ static void gameUnload(void) {
      * still need to be released before world teardown.
      */
     terrainWorkersShutdown();
+    terrainMeshQueueShutdown();
     terrainCollisionQueueShutdown();
     terrainNoiseShutdown();
 
@@ -4624,7 +4784,13 @@ static void gameRender(void) {
     if (terrainGenEnabled) {
         ensureTerrainAroundCamera();
     } else {
-        processTerrainCollisionQueue(TERRAIN_COLLISION_REBUILDS_PER_FRAME);
+        processTerrainMeshQueue(
+            TERRAIN_MESH_REBUILDS_PER_FRAME
+        );
+
+        processTerrainCollisionQueue(
+            TERRAIN_COLLISION_REBUILDS_PER_FRAME
+        );
     }
 
     if (physicsTestSceneInitialized) {

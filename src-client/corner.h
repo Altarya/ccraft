@@ -142,6 +142,7 @@ typedef struct {
     b3MeshData *physicsMesh;
 
     bool dirty;
+    bool meshQueued;
     bool collisionDirty;
     bool collisionQueued;
     bool hasBlocks;
