@@ -103,17 +103,22 @@ bool voxelRebuildCorner(Corner *corner) {
  * The existing collision body is preserved if construction
  * of the replacement fails.
  */
-bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition) {
+bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition)
+{
     if (!corner)
         return false;
 
+    /*
+     * Never build collision from an outdated visual mesh.
+     */
     if (corner->dirty)
         return false;
 
     // Empty corners don't need collision.
-    if (corner->mesh.vertexCount == 0 ||
-        corner->mesh.indexCount == 0) {
-
+    if (
+        corner->mesh.vertexCount == 0 ||
+        corner->mesh.indexCount == 0
+    ) {
         physicsDestroyStaticMesh(
             corner->physicsBody,
             corner->physicsMesh
@@ -126,75 +131,40 @@ bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition) {
         return true;
     }
 
-    if (corner->mesh.indexCount % 3 != 0 ||
+    if (
+        !corner->mesh.vertices ||
+        !corner->mesh.indices ||
+        !corner->mesh.physicsIndices ||
+        corner->mesh.indexCount % 3 != 0 ||
         corner->mesh.vertexCount > INT_MAX ||
-        corner->mesh.indexCount > INT_MAX) {
+        corner->mesh.indexCount > INT_MAX
+    ) {
         return false;
-    }
-
-    // Box3D requires position-only vertices.
-    b3Vec3 *vertices = SDL_malloc(
-        (size_t)corner->mesh.vertexCount * sizeof(b3Vec3)
-    );
-
-    int32_t *indices = SDL_malloc(
-        (size_t)corner->mesh.indexCount * sizeof(int32_t)
-    );
-
-    if (!vertices || !indices) {
-        SDL_free(vertices);
-        SDL_free(indices);
-        return false;
-    }
-
-    // Extract positions from the visual mesh.
-    for (uint32_t i = 0; i < corner->mesh.vertexCount; ++i) {
-        const Vertex3D *source = &corner->mesh.vertices[i];
-
-        vertices[i] = (b3Vec3) {
-            source->x,
-            source->y,
-            source->z
-        };
-    }
-
-    // Convert indices to Box3D's signed index type.
-    for (uint32_t i = 0; i < corner->mesh.indexCount; ++i) {
-        uint32_t index = corner->mesh.indices[i];
-
-        if (index >= corner->mesh.vertexCount ||
-            index > INT32_MAX) {
-            SDL_free(vertices);
-            SDL_free(indices);
-            return false;
-        }
-
-        indices[i] = (int32_t)index;
-    }
-
-    /*
-     * Reverse triangle winding to match the winding convention
-     * expected by the existing Box3D static mesh implementation.
-     */
-    for (uint32_t i = 0; i < corner->mesh.indexCount; i += 3) {
-        int32_t temp = indices[i + 1];
-        indices[i + 1] = indices[i + 2];
-        indices[i + 2] = temp;
     }
 
     b3MeshData *generatedPhysicsMesh = NULL;
 
     b3BodyId generatedPhysicsBody = physicsCreateStaticMesh(
         worldPosition,
-        vertices,
+
+        /*
+         * Directly reference the visual vertex buffer.
+         * Box3D reads only the first three floats of each vertex.
+         */
+        corner->mesh.vertices,
+        sizeof(Vertex3D),
+
+        /*
+         * Already converted and winding-corrected by the
+         * asynchronous CPU mesh builder.
+         */
+        corner->mesh.physicsIndices,
+
         (int)corner->mesh.vertexCount,
-        indices,
         (int)(corner->mesh.indexCount / 3),
+
         &generatedPhysicsMesh
     );
-
-    SDL_free(vertices);
-    SDL_free(indices);
 
     if (!b3Body_IsValid(generatedPhysicsBody)) {
         corner->collisionDirty = true;
@@ -202,7 +172,7 @@ bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition) {
     }
 
     /*
-     * Only replace the existing collision after the new one
+     * Preserve the previous collision until the replacement
      * has been successfully created.
      */
     physicsDestroyStaticMesh(

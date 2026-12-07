@@ -469,8 +469,8 @@ static void throwCubeFromCamera(void) {
     thrownCubes[thrownCubeCount++] = cube;
 }
 
-#define TERRAIN_RENDER_DISTANCE          8
-#define TERRAIN_VERTICAL_RENDER_DISTANCE 8
+#define TERRAIN_RENDER_DISTANCE          16
+#define TERRAIN_VERTICAL_RENDER_DISTANCE 16
 
 #define TERRAIN_SEA_LEVEL                (-8)
 #define TERRAIN_DIRT_DEPTH               3
@@ -509,7 +509,7 @@ static void throwCubeFromCamera(void) {
 #define TERRAIN_PENDING_CAPACITY         8192
 
 #define TERRAIN_QUEUE_PER_FRAME          32
-#define TERRAIN_RESULTS_PER_FRAME        4
+#define TERRAIN_RESULTS_PER_FRAME        16
 #define TERRAIN_MESH_REBUILDS_PER_FRAME  4
 #define TERRAIN_COLLISION_REBUILDS_PER_FRAME 2
 

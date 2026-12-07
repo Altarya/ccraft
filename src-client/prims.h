@@ -18,6 +18,8 @@ typedef struct
     Vertex3D* vertices;
     uint32_t* indices;
 
+    int32_t* physicsIndices;
+
     uint32_t vertexCount;
     uint32_t indexCount;
 } Mesh;

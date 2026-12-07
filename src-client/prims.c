@@ -375,6 +375,8 @@ void primitiveDestroy(Mesh* mesh) {
 
     SDL_free(mesh->vertices);
     SDL_free(mesh->indices);
+    SDL_free(mesh->physicsIndices);
+
     *mesh = (Mesh){0};
 }
 

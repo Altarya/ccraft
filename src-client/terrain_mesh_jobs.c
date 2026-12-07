@@ -20,6 +20,7 @@ void terrainMeshResultDestroy(TerrainMeshResult *result)
 
     SDL_free(result->mesh.vertices);
     SDL_free(result->mesh.indices);
+    SDL_free(result->mesh.physicsIndices);
 
     SDL_memset(result, 0, sizeof(*result));
 }

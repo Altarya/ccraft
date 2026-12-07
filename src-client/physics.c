@@ -621,7 +621,15 @@ b3BodyId physicsThrowCube(b3Pos origin, b3Vec3 direction) {
     return cube;
 }
 
-b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCount, int32_t *indices, int triangleCount, b3MeshData **meshDataOut) {
+b3BodyId physicsCreateStaticMesh(
+    b3Pos position,
+    const void *vertices,
+    size_t vertexStride,
+    const int32_t *indices,
+    int vertexCount,
+    int triangleCount,
+    b3MeshData **meshDataOut
+) {
     if (meshDataOut)
         *meshDataOut = NULL;
 
@@ -630,19 +638,19 @@ b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCou
         !indices ||
         !meshDataOut ||
         vertexCount < 3 ||
-        triangleCount < 1)
+        triangleCount < 1 ||
+        vertexStride < sizeof(b3Vec3) ||
+        vertexStride > INT_MAX)
         return b3_nullBodyId;
 
-    // Construct the collision mesh.
     b3MeshDef meshDef = {0};
 
-    meshDef.vertices = vertices;
-    meshDef.stride = sizeof(b3Vec3);
-    meshDef.indices = indices;
+    meshDef.vertices = (b3Vec3 *)vertices;
+    meshDef.stride = (int)vertexStride;
+    meshDef.indices = (int32_t *)indices;
     meshDef.vertexCount = vertexCount;
     meshDef.triangleCount = triangleCount;
 
-    // Weld shared vertices and identify adjacent triangle edges.
     meshDef.weldVertices = true;
     meshDef.identifyEdges = true;
 
@@ -655,7 +663,6 @@ b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCou
     if (!meshData)
         return b3_nullBodyId;
 
-    // Create the static body.
     b3BodyDef bodyDef = b3DefaultBodyDef();
 
     bodyDef.type = b3_staticBody;
@@ -671,7 +678,6 @@ b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCou
         return b3_nullBodyId;
     }
 
-    // Attach the triangle mesh.
     b3ShapeDef shapeDef = b3DefaultShapeDef();
 
     b3ShapeId shapeId = b3CreateMeshShape(
@@ -687,7 +693,6 @@ b3BodyId physicsCreateStaticMesh(b3Pos position, b3Vec3 *vertices, int vertexCou
         return b3_nullBodyId;
     }
 
-    // The caller now owns meshData.
     *meshDataOut = meshData;
 
     return bodyId;

@@ -610,8 +610,9 @@ void voxelGeometryDestroy(VoxelGeometry *geometry)
     if (!geometry)
         return;
 
-    free(geometry->vertices);
-    free(geometry->indices);
+    SDL_free(geometry->vertices);
+    SDL_free(geometry->indices);
+    SDL_free(geometry->physicsIndices);
 
     memset(geometry, 0, sizeof(*geometry));
 }
@@ -1239,6 +1240,57 @@ static bool appendMesh(
     return true;
 }
 
+static bool buildPhysicsIndices(Mesh *mesh)
+{
+    if (!mesh)
+        return false;
+
+    if (mesh->indexCount == 0)
+        return true;
+
+    if (mesh->indexCount % 3 != 0)
+        return false;
+
+    if (mesh->indexCount > INT32_MAX)
+        return false;
+
+    int32_t *indices = SDL_malloc(
+        (size_t)mesh->indexCount * sizeof(int32_t)
+    );
+
+    if (!indices)
+        return false;
+
+    for (uint32_t i = 0; i < mesh->indexCount; i += 3) {
+        uint32_t a = mesh->indices[i];
+        uint32_t b = mesh->indices[i + 1];
+        uint32_t c = mesh->indices[i + 2];
+
+        if (
+            a >= mesh->vertexCount ||
+            b >= mesh->vertexCount ||
+            c >= mesh->vertexCount ||
+            a > INT32_MAX ||
+            b > INT32_MAX ||
+            c > INT32_MAX
+        ) {
+            SDL_free(indices);
+            return false;
+        }
+
+        /*
+         * Reverse winding to match Box3D's collision convention.
+         */
+        indices[i]     = (int32_t)a;
+        indices[i + 1] = (int32_t)c;
+        indices[i + 2] = (int32_t)b;
+    }
+
+    mesh->physicsIndices = indices;
+
+    return true;
+}
+
 bool voxelBuildMeshFromBlocks(
     const Block blocks[CORNER_PADDED_VOLUME],
     Mesh *out
@@ -1300,6 +1352,9 @@ bool voxelBuildMeshFromBlocks(
             }
         }
     }
+
+    if (!buildPhysicsIndices(&builder.mesh))
+        goto fail;
 
     *out = builder.mesh;
     return true;
