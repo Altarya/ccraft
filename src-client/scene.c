@@ -2304,6 +2304,12 @@ static bool terrainCoordInsideStreamingRange(
         coord.z <= centerZ + TERRAIN_RENDER_DISTANCE;
 }
 
+static void refreshTerrainCornerNeighborhood(
+    int64_t globalCornerX,
+    int64_t globalCornerY,
+    int64_t globalCornerZ
+);
+
 static void applyTerrainResult(TerrainResult *result) {
     if (!result || !result->blocks)
         return;
@@ -2376,8 +2382,8 @@ static void applyTerrainResult(TerrainResult *result) {
     }
     else {
         /*
-         * This is an allocation or mesh-generation failure.
-         * Fall back to the regular main-thread rebuild.
+         * Allocation or worker mesh-generation failure.
+         * Rebuild the mesh on the main thread instead.
          */
         corner->dirty = true;
 
@@ -2391,8 +2397,12 @@ static void applyTerrainResult(TerrainResult *result) {
         }
     }
 
-    queueTerrainCornerCollision(
-        corner,
+    /*
+     * The worker's padding was generated procedurally.
+     * Replace it with the actual loaded world data and
+     * update every neighbouring corner affected by this load.
+     */
+    refreshTerrainCornerNeighborhood(
         result->coord.x,
         result->coord.y,
         result->coord.z
@@ -2896,12 +2906,26 @@ static void unloadDistantTerrainCorners(
             CornerMap_next(&next);
 
             if (outside) {
-                voxelDistrictRemoveCorner(
+                uint8_t localX = corner->x;
+                uint8_t localY = corner->y;
+                uint8_t localZ = corner->z;
+
+                if (voxelDistrictRemoveCorner(
                     district,
-                    corner->x,
-                    corner->y,
-                    corner->z
-                );
+                    localX,
+                    localY,
+                    localZ
+                )) {
+                    /*
+                     * The removed corner must now be treated
+                     * as air by the padding of its neighbours.
+                     */
+                    refreshTerrainCornerNeighborhood(
+                        globalX,
+                        globalY,
+                        globalZ
+                    );
+                }
             }
 
             cit = next;
@@ -3825,6 +3849,81 @@ static void refreshTerrainCornerPadding(
     if (changed) {
         corner->dirty = true;
         corner->collisionDirty = true;
+    }
+}
+
+static void refreshTerrainCornerNeighborhood(
+    int64_t globalCornerX,
+    int64_t globalCornerY,
+    int64_t globalCornerZ
+) {
+    /*
+     * A one-block padding border can be affected by any of
+     * the 26 surrounding corners, including diagonal ones.
+     *
+     * Include the center as well, since its own padding must
+     * be synchronized when it is first loaded.
+     */
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                int64_t cx = globalCornerX + dx;
+                int64_t cy = globalCornerY + dy;
+                int64_t cz = globalCornerZ + dz;
+
+                Corner *corner = findTerrainCorner(
+                    (TerrainCoord) {
+                        .x = cx,
+                        .y = cy,
+                        .z = cz
+                    }
+                );
+
+                if (!corner)
+                    continue;
+
+                /*
+                 * Copy the actual neighbouring block data
+                 * into this corner's padded border.
+                 */
+                refreshTerrainCornerPadding(
+                    corner,
+                    cx,
+                    cy,
+                    cz
+                );
+
+                /*
+                 * Only rebuild geometry when the padding
+                 * actually changed or the mesh was already dirty.
+                 */
+                if (corner->dirty) {
+                    if (!voxelRebuildCorner(corner)) {
+                        SDL_Log(
+                            "Failed to rebuild terrain mesh after "
+                            "neighbour update (%lld, %lld, %lld)",
+                            (long long)cx,
+                            (long long)cy,
+                            (long long)cz
+                        );
+                    }
+                }
+
+                /*
+                 * Rebuilding visual geometry also invalidates
+                 * the collision mesh. Keep collision rebuilding
+                 * on the existing main-thread queue.
+                 */
+                if (corner->collisionDirty) {
+                    queueTerrainCornerCollision(
+                        corner,
+                        cx,
+                        cy,
+                        cz
+                    );
+                }
+            }
+        }
     }
 }
 
