@@ -525,3 +525,22 @@ void updateRmlUiInput(void *_context, SDL_Event _event) {
         }
     }
 }
+
+void rmlSetElementClass(void* _doc, const char* _id, const char* _className, int _enabled) {
+    auto* doc = static_cast<Rml::ElementDocument*>(_doc);
+
+    if (!doc || !_id || !_className) {
+        SDL_Log("rmlSetElementClass: Invalid arguments");
+        return;
+    }
+
+    Rml::Element* element = doc->GetElementById(_id);
+
+    if (!element) {
+        SDL_Log("Element '%s' not found in document '%s'",
+            _id, doc->GetTitle().c_str());
+        return;
+    }
+
+    element->SetClass(_className, _enabled != 0);
+}

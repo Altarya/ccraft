@@ -108,6 +108,7 @@ void *loadRmlDoc(char *_docName);
 void setRmlDocDisplay(void *_doc, bool _state);
 void setRmlDocElementProperty(void *_doc, const char *_class, const char *_property, const char *_value);
 void setRmlDocElementDisplay(void *_doc, const char *_class, bool _value);
+void rmlSetElementClass(void* _doc, const char* _id, const char* _className, int _enabled);
 void unloadRmlDoc(void *_doc);
 void closeMainMenu();
 void showMainMenu();

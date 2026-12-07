@@ -58,6 +58,17 @@ local function setProperty(id, property, value)
     )
 end
 
+local function setClass(id, className, enabled)
+    requireDocument()
+
+    C.rmlSetElementClass(
+        document,
+        id,
+        className,
+        enabled and 1 or 0
+    )
+end
+
 local function setMarkup(id, markup)
     requireDocument()
 
@@ -557,78 +568,75 @@ local function notificationId(index)
     return "notification-" .. index
 end
 
+local function hideNotificationElement(index)
+    local id = notificationId(index)
+
+    setClass(id, "visible", false)
+    setClass(id, "shift-from-below", false)
+    setVisible(id, false)
+end
+
 local function renderNotification(index, entry, animation)
     local id = notificationId(index)
 
     if not entry then
-        setVisible(id, false)
+        hideNotificationElement(index)
         return
     end
 
-    setText(id .. "-title", entry.title)
+    setText(id .. "-title", entry.sender)
     setText(id .. "-message", entry.message)
 
+    -- Reset the element before making it visible. For a new notification,
+    -- add the "visible" class on the next HUD update so RmlUi can calculate
+    -- the initial RCSS state first.
+    setClass(id, "visible", false)
+    setClass(id, "shift-from-below", false)
     setVisible(id, true)
 
-    if animation == "enter" then
-        setProperty(id, "transform", "translate(28px, 0px)")
-        setProperty(id, "opacity", "0")
-
-    elseif animation == "shift" then
-        setProperty(
-            id,
-            "transform",
-            "translate(0px, " .. notificationShiftDistance .. "px)"
-        )
-        setProperty(id, "opacity", "1")
-
-    elseif animation == "exit" then
-        setProperty(id, "transform", "translate(36px, 0px)")
-        setProperty(id, "opacity", "0")
-
+    if animation == "shift" then
+        -- Keep the element in its hidden starting state, but offset it below
+        -- its destination. The next HUD update reveals it and removes the
+        -- offset class, giving RmlUi a clear transition from below to rest.
+        setClass(id, "shift-from-below", true)
+        entry.pendingAnimation = "show-shift"
     else
-        setProperty(id, "transform", "translate(0px, 0px)")
-        setProperty(id, "opacity", "1")
+        entry.pendingAnimation = "show"
     end
 end
-
-
-local function syncNotifications()
-    for i = 1, maxNotifications do
-        local entry = notificationSlots[i]
-
-        if entry then
-            renderNotification(i, entry, entry.animation)
-        else
-            renderNotification(i, nil)
-        end
-    end
-end
-
 
 local function compactNotifications()
     local oldSlots = notificationSlots
     local newSlots = {}
 
+    -- Build a dense list. Do not use #notificationSlots because the old
+    -- list may contain holes after notifications have exited.
     for i = 1, maxNotifications do
         local entry = oldSlots[i]
 
         if entry and not entry.exiting then
             local newIndex = #newSlots + 1
-
             newSlots[newIndex] = entry
-
-            if newIndex ~= i then
-                entry.animation = "shift"
-                entry.animationRemaining = 0.05
-            end
+            entry.wasShifted = (newIndex ~= i)
         end
     end
 
-    notificationSlots = newSlots
-    syncNotifications()
-end
+    -- Clear all visual slots first, avoiding stale classes from old occupants.
+    for i = 1, maxNotifications do
+        hideNotificationElement(i)
+    end
 
+    notificationSlots = newSlots
+
+    for i = 1, maxNotifications do
+        local entry = notificationSlots[i]
+
+        if entry then
+            renderNotification(i, entry, entry.wasShifted and "shift" or nil)
+            entry.wasShifted = nil
+        end
+    end
+end
 
 local function fillNotificationSlots()
     while #notificationQueue > 0 do
@@ -648,16 +656,27 @@ local function fillNotificationSlots()
         local entry = table.remove(notificationQueue, 1)
 
         entry.remaining = entry.duration
+        entry.exitRemaining = 0
         entry.exiting = false
-        entry.animation = "enter"
-        entry.animationRemaining = 0.05
+        entry.pendingAnimation = nil
 
         notificationSlots[freeSlot] = entry
-
-        renderNotification(freeSlot, entry, "enter")
+        renderNotification(freeSlot, entry)
     end
 end
 
+local function beginNotificationExit(index, entry)
+    if entry.exiting then
+        return
+    end
+
+    entry.exiting = true
+    entry.pendingAnimation = nil
+    entry.exitRemaining = notificationExitDuration
+
+    -- Removing this class triggers the RCSS exit transition.
+    setClass(notificationId(index), "visible", false)
+end
 
 -- Add a notification to the first available slot.
 --
@@ -675,19 +694,17 @@ function HUD.showNotification(sender, message, duration)
         remaining = 0,
         exitRemaining = 0,
         exiting = false,
-        animation = nil
+        pendingAnimation = nil
     }
 
     notificationQueue[#notificationQueue + 1] = entry
-
     fillNotificationSlots()
 
     return true
 end
 
-
 -- Manually dismiss a notification by its current slot.
--- It still performs the exit animation.
+-- It still performs the RCSS exit transition.
 
 function HUD.hideNotification(index)
     index = math.floor(tonumber(index) or 0)
@@ -702,25 +719,22 @@ function HUD.hideNotification(index)
         return false
     end
 
-    entry.exiting = true
-    entry.exitRemaining = notificationExitDuration
-    entry.animation = "exit"
-
-    renderNotification(index, entry, "exit")
-
+    beginNotificationExit(index, entry)
     return true
 end
-
 
 function HUD.hideAllNotifications()
     notificationSlots = {}
     notificationQueue = {}
 
-    syncNotifications()
+    for i = 1, maxNotifications do
+        hideNotificationElement(i)
+    end
 end
 
-
 -- Call once per frame with delta time in seconds.
+-- RmlUi advances the transitions; Lua only manages lifetimes and class changes.
+
 function HUD.update(dt)
     dt = math.max(0, tonumber(dt) or 0)
 
@@ -730,44 +744,30 @@ function HUD.update(dt)
         local entry = notificationSlots[i]
 
         if entry then
-            -- Allow the initial transform/opacity to be rendered
-            -- before transitioning to the resting position.
-            if entry.animation then
-                entry.animationRemaining =
-                    (entry.animationRemaining or 0) - dt
-
-                if entry.animationRemaining <= 0 then
-                    local animation = entry.animation
-                    entry.animation = nil
-                    entry.animationRemaining = nil
-
-                    if animation == "enter" or animation == "shift" then
-                        local id = notificationId(i)
-
-                        setProperty(id, "transform", "translate(0px, 0px)")
-                        setProperty(id, "opacity", "1")
-                    end
-                end
+            -- Defer this class change until a later frame so RmlUi can observe
+            -- the initial class state and animate from it.
+            if entry.pendingAnimation == "show" then
+                setClass(notificationId(i), "visible", true)
+                entry.pendingAnimation = nil
+            elseif entry.pendingAnimation == "show-shift" then
+                setClass(notificationId(i), "visible", true)
+                setClass(notificationId(i), "shift-from-below", false)
+                entry.pendingAnimation = nil
             end
 
             if entry.exiting then
                 entry.exitRemaining = entry.exitRemaining - dt
 
                 if entry.exitRemaining <= 0 then
+                    hideNotificationElement(i)
                     notificationSlots[i] = nil
                     needsCompaction = true
                 end
-            elseif not entry.exiting then
+            else
                 entry.remaining = entry.remaining - dt
 
                 if entry.remaining <= 0 then
-                    entry.exiting = true
-                    entry.exitRemaining = notificationExitDuration
-
-                    entry.animation = "exit"
-                    entry.animationRemaining = nil
-
-                    renderNotification(i, entry, "exit")
+                    beginNotificationExit(i, entry)
                 end
             end
         end
@@ -816,7 +816,9 @@ HUD.setCrosshairCombat(false)
 HUD.setCrosshairPulse(0)
 
 HUD.hideAllNotifications()
-HUD.showNotification("SYSTEM", "Game Loaded", 10.0)
+HUD.showNotification("SYSTEM", "Game Loaded 1", 5.0)
+HUD.showNotification("SYSTEM", "Game Loaded 2", 10.0)
+HUD.showNotification("SYSTEM", "Game Loaded 3", 15.0)
 
 HUD.setChatMessages({})
 

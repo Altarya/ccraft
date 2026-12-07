@@ -272,12 +272,6 @@ body {
     overflow: hidden;
 }
 
-#notification-1,
-#notification-2,
-#notification-3 {
-    transition: transform 0.35s cubic-in-out, opacity 0.35s cubic-in-out;
-}
-
 .notification {
     display: none;
     flex-direction: row;
@@ -294,9 +288,19 @@ body {
     border-right: 1px var(--pip-dim);
     border-bottom: 1px var(--pip-dim);
 
-    /* Do not use a CSS animation here.
-       Lua controls opacity and transform. */
-    transition: transform 0.35s cubic-in-out, opacity 0.35s cubic-in-out;
+    transform: translate(28px, 0px);
+    opacity: 0;
+
+    transition: transform opacity 0.35s cubic-in-out;
+}
+
+.notification.visible {
+    opacity: 1;
+    transform: translate(0px, 0px);
+}
+
+.notification.shift-from-below {
+    transform: translate(0px, 64px);
 }
 
 .notification-symbol {
