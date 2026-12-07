@@ -1227,15 +1227,6 @@ static bool pmTryGrabLedge(
             movement->query_filter
         );
 
-        SDL_Log(
-            "[LEDGE WALL %d] origin=(%.2f, %.2f, %.2f) "
-            "translation=(%.2f, %.2f, %.2f) hit=%d",
-            i,
-            wall_origin.x, wall_origin.y, wall_origin.z,
-            wall_translation.x, wall_translation.y, wall_translation.z,
-            result.hit
-        );
-
         if (!result.hit) {
             continue;
         }
@@ -1249,12 +1240,10 @@ static bool pmTryGrabLedge(
         * aren't facing the player.
         */
         if (fabsf(result.normal.y) > 0.3f) {
-            SDL_Log("[LEDGE] Rejected: surface isn't vertical");
             continue;
         }
 
         if (pmDot(pmNormalize(pmHorizontal(result.normal)), forward) > -0.5f) {
-            SDL_Log("[LEDGE] Rejected: wall faces the wrong direction");
             continue;
         }
 
