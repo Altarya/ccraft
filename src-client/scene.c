@@ -534,10 +534,32 @@ typedef struct {
 
 typedef struct TerrainWorkers TerrainWorkers;
 
+#define TERRAIN_HEIGHT_CACHE_ENTRIES 8
+#define TERRAIN_HEIGHT_CACHE_GRID_SIZE (CORNER_SIZE + CORNER_PAD * 2)
+#define TERRAIN_HEIGHT_CACHE_GRID_PLANE (TERRAIN_HEIGHT_CACHE_GRID_SIZE * TERRAIN_HEIGHT_CACHE_GRID_SIZE)
+
+typedef struct {
+    bool valid;
+
+    int64_t cornerX;
+    int64_t cornerZ;
+
+    uint64_t lastUse;
+
+    int64_t heights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+} TerrainHeightCacheEntry;
+
+typedef struct {
+    TerrainHeightCacheEntry entries[TERRAIN_HEIGHT_CACHE_ENTRIES];
+    uint64_t clock;
+} TerrainHeightCache;
+
 typedef struct {
     TerrainWorkers *workers;
     void *perlinNode;
     int index;
+
+    TerrainHeightCache heightCache;
 } TerrainWorkerContext;
 
 struct TerrainWorkers {
@@ -923,6 +945,11 @@ typedef struct {
     int64_t baseY;
     int64_t baseZ;
 
+    int64_t caveMinY;
+    int caveHeight;
+
+    bool caveNoiseReady;
+
     float *storage;
     float *noise2D[5];
     float *noise3D[4];
@@ -1037,9 +1064,14 @@ static void terrainGenerateFractalGrid3D(
     int64_t originZ,
     float frequency,
     uint64_t layer,
-    int octaves
+    int octaves,
+    int height
 ) {
-    const size_t count = TERRAIN_NOISE_GRID_VOLUME;
+    const int width = TERRAIN_NOISE_GRID_SIZE;
+    const int depth = TERRAIN_NOISE_GRID_SIZE;
+
+    const size_t count =
+        (size_t)width * (size_t)height * (size_t)depth;
 
     SDL_memset(output, 0, count * sizeof(float));
 
@@ -1050,18 +1082,24 @@ static void terrainGenerateFractalGrid3D(
         fnGenUniformGrid3D(
             generator,
             scratch,
+
             (float)originX * octaveFrequency +
                 terrainNoiseOffset(layer, 0),
+
             (float)originY * octaveFrequency +
                 terrainNoiseOffset(layer, 1),
+
             (float)originZ * octaveFrequency +
                 terrainNoiseOffset(layer, 2),
-            TERRAIN_NOISE_GRID_SIZE,
-            TERRAIN_NOISE_GRID_SIZE,
-            TERRAIN_NOISE_GRID_SIZE,
+
+            width,
+            height,
+            depth,
+
             octaveFrequency,
             octaveFrequency,
             octaveFrequency,
+
             terrainNoiseSeed(layer, octave),
             NULL
         );
@@ -1074,82 +1112,138 @@ static void terrainGenerateFractalGrid3D(
     }
 }
 
-static bool terrainNoiseBatchGenerate(TerrainNoiseBatch *batch) {
+static bool terrainNoiseBatchGenerateHeight(
+    TerrainNoiseBatch *batch
+) {
     if (!batch || !batch->storage || !batch->generator)
         return false;
 
     const int64_t originX = batch->baseX - CORNER_PAD;
-    const int64_t originY = batch->baseY - CORNER_PAD;
     const int64_t originZ = batch->baseZ - CORNER_PAD;
 
     terrainGenerateFractalGrid2D(
         batch->generator,
         batch->noise2D[0], batch->scratch,
-        originX, originZ, TERRAIN_CONTINENTAL_FREQUENCY,
+        originX, originZ,
+        TERRAIN_CONTINENTAL_FREQUENCY,
         TERRAIN_NOISE_CONTINENTAL, 4
     );
 
     terrainGenerateFractalGrid2D(
         batch->generator,
         batch->noise2D[1], batch->scratch,
-        originX, originZ, TERRAIN_HILLS_FREQUENCY,
+        originX, originZ,
+        TERRAIN_HILLS_FREQUENCY,
         TERRAIN_NOISE_HILLS, 4
     );
 
     terrainGenerateFractalGrid2D(
         batch->generator,
         batch->noise2D[2], batch->scratch,
-        originX, originZ, TERRAIN_MOUNTAINS_FREQUENCY,
+        originX, originZ,
+        TERRAIN_MOUNTAINS_FREQUENCY,
         TERRAIN_NOISE_MOUNTAINS, 4
     );
 
     terrainGenerateFractalGrid2D(
         batch->generator,
         batch->noise2D[3], batch->scratch,
-        originX, originZ, TERRAIN_DETAIL_FREQUENCY,
+        originX, originZ,
+        TERRAIN_DETAIL_FREQUENCY,
         TERRAIN_NOISE_DETAIL, 4
     );
 
     terrainGenerateFractalGrid2D(
         batch->generator,
         batch->noise2D[4], batch->scratch,
-        originX, originZ, TERRAIN_LAKES_FREQUENCY,
+        originX, originZ,
+        TERRAIN_LAKES_FREQUENCY,
         TERRAIN_NOISE_LAKES, 4
     );
 
-    terrainGenerateFractalGrid3D(
-        batch->generator,
-        batch->noise3D[0], batch->scratch,
-        originX, originY, originZ,
-        CAVE_TUNNEL_FREQUENCY,
-        CAVE_NOISE_TUNNEL_A, 3
-    );
-
-    terrainGenerateFractalGrid3D(
-        batch->generator,
-        batch->noise3D[1], batch->scratch,
-        originX, originY, originZ,
-        CAVE_TUNNEL_FREQUENCY,
-        CAVE_NOISE_TUNNEL_B, 3
-    );
-
-    terrainGenerateFractalGrid3D(
-        batch->generator,
-        batch->noise3D[2], batch->scratch,
-        originX, originY, originZ,
-        CAVE_CAVERN_FREQUENCY,
-        CAVE_NOISE_CAVERN, 4
-    );
-
-    terrainGenerateFractalGrid3D(
-        batch->generator,
-        batch->noise3D[3], batch->scratch,
-        originX, originY, originZ,
-        CAVE_DETAIL_FREQUENCY,
-        CAVE_NOISE_CAVERN_DETAIL, 2
-    );
-
     return true;
+}
+
+static bool terrainNoiseBatchGenerateCaves(
+    TerrainNoiseBatch *batch,
+    int64_t minY,
+    int64_t maxY
+) {
+    if (!batch || !batch->storage || !batch->generator)
+        return false;
+
+    const int64_t gridMinY =
+        batch->baseY - CORNER_PAD;
+
+    const int64_t gridMaxY =
+        batch->baseY + CORNER_SIZE + CORNER_PAD - 1;
+
+    if (minY < gridMinY)
+        minY = gridMinY;
+
+    if (maxY > gridMaxY)
+        maxY = gridMaxY;
+
+    if (maxY < minY)
+        return false;
+
+    batch->caveMinY = minY;
+    batch->caveHeight = (int)(maxY - minY + 1);
+
+    const int64_t originX =
+        batch->baseX - CORNER_PAD;
+
+    const int64_t originZ =
+        batch->baseZ - CORNER_PAD;
+
+    const size_t count =
+        (size_t)TERRAIN_NOISE_GRID_SIZE *
+        (size_t)batch->caveHeight *
+        (size_t)TERRAIN_NOISE_GRID_SIZE;
+
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        batch->noise3D[0],
+        batch->scratch,
+        originX, minY, originZ,
+        CAVE_TUNNEL_FREQUENCY,
+        CAVE_NOISE_TUNNEL_A, 3,
+        batch->caveHeight
+    );
+
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        batch->noise3D[1],
+        batch->scratch,
+        originX, minY, originZ,
+        CAVE_TUNNEL_FREQUENCY,
+        CAVE_NOISE_TUNNEL_B, 3,
+        batch->caveHeight
+    );
+
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        batch->noise3D[2],
+        batch->scratch,
+        originX, minY, originZ,
+        CAVE_CAVERN_FREQUENCY,
+        CAVE_NOISE_CAVERN, 4,
+        batch->caveHeight
+    );
+
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        batch->noise3D[3],
+        batch->scratch,
+        originX, minY, originZ,
+        CAVE_DETAIL_FREQUENCY,
+        CAVE_NOISE_CAVERN_DETAIL, 2,
+        batch->caveHeight
+    );
+
+    batch->caveNoiseReady = count > 0;
+
+    return batch->caveNoiseReady;
 }
 
 static size_t terrainNoiseIndex2D(
@@ -1168,12 +1262,18 @@ static size_t terrainNoiseIndex3D(
     int64_t worldY,
     int64_t worldZ
 ) {
-    size_t x = (size_t)(worldX - batch->baseX + CORNER_PAD);
-    size_t y = (size_t)(worldY - batch->baseY + CORNER_PAD);
-    size_t z = (size_t)(worldZ - batch->baseZ + CORNER_PAD);
+    size_t x =
+        (size_t)(worldX - batch->baseX + CORNER_PAD);
 
-    return (z * TERRAIN_NOISE_GRID_SIZE + y) *
-        TERRAIN_NOISE_GRID_SIZE + x;
+    size_t y =
+        (size_t)(worldY - batch->caveMinY);
+
+    size_t z =
+        (size_t)(worldZ - batch->baseZ + CORNER_PAD);
+
+    return (
+        z * (size_t)batch->caveHeight + y
+    ) * TERRAIN_NOISE_GRID_SIZE + x;
 }
 
 static float terrainNoiseBatch2D(
@@ -1385,6 +1485,71 @@ static int64_t getTerrainHeightBatch(
     return (int64_t)floorf(height);
 }
 
+static TerrainHeightCacheEntry *terrainHeightCacheAcquire(
+    TerrainWorkerContext *context,
+    int64_t cornerX,
+    int64_t cornerZ,
+    bool *cacheHit
+) {
+    if (!context || !cacheHit)
+        return NULL;
+
+    TerrainHeightCache *cache = &context->heightCache;
+
+    *cacheHit = false;
+
+    /*
+     * Look for an existing horizontal corner.
+     */
+    for (int i = 0; i < TERRAIN_HEIGHT_CACHE_ENTRIES; ++i) {
+        TerrainHeightCacheEntry *entry =
+            &cache->entries[i];
+
+        if (
+            entry->valid &&
+            entry->cornerX == cornerX &&
+            entry->cornerZ == cornerZ
+        ) {
+            entry->lastUse = ++cache->clock;
+            *cacheHit = true;
+            return entry;
+        }
+    }
+
+    /*
+     * Select an unused entry first, otherwise evict
+     * the least recently used entry.
+     */
+    TerrainHeightCacheEntry *selected = NULL;
+
+    for (int i = 0; i < TERRAIN_HEIGHT_CACHE_ENTRIES; ++i) {
+        TerrainHeightCacheEntry *entry =
+            &cache->entries[i];
+
+        if (!entry->valid) {
+            selected = entry;
+            break;
+        }
+
+        if (
+            !selected ||
+            entry->lastUse < selected->lastUse
+        ) {
+            selected = entry;
+        }
+    }
+
+    if (!selected)
+        return NULL;
+
+    selected->valid = false;
+    selected->cornerX = cornerX;
+    selected->cornerZ = cornerZ;
+    selected->lastUse = ++cache->clock;
+
+    return selected;
+}
+
 // --------------------------------------------------
 // Procedural terrain block lookup
 // --------------------------------------------------
@@ -1525,14 +1690,16 @@ static void terrainShapeExposedBlock(
 // --------------------------------------------------
 
 static bool generateTerrainBlocks(
-    void *generator,
+    TerrainWorkerContext *context,
     Block *blocks,
     int64_t globalCornerX,
     int64_t globalCornerY,
     int64_t globalCornerZ
 ) {
-    if (!blocks || !generator)
+    if (!context || !context->perlinNode || !blocks)
         return false;
+
+    void *generator = context->perlinNode;
 
     bool hasBlocks = false;
 
@@ -1557,37 +1724,106 @@ static bool generateTerrainBlocks(
         return false;
     }
 
-    if (!terrainNoiseBatchGenerate(&noiseBatch)) {
+    /*
+     * Reuse the heightmap for every vertical corner
+     * sharing this horizontal coordinate.
+     */
+    bool heightCacheHit = false;
+
+    TerrainHeightCacheEntry *heightEntry =
+        terrainHeightCacheAcquire(
+            context,
+            globalCornerX,
+            globalCornerZ,
+            &heightCacheHit
+        );
+
+    if (!heightEntry) {
         terrainNoiseBatchDestroy(&noiseBatch);
         return false;
     }
 
-    int64_t heights[
-        TERRAIN_NOISE_GRID_SIZE
-    ][
-        TERRAIN_NOISE_GRID_SIZE
-    ];
+    if (!heightCacheHit) {
+        if (!terrainNoiseBatchGenerateHeight(&noiseBatch)) {
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
+        }
 
-    for (int z = -CORNER_PAD;
-         z < CORNER_SIZE + CORNER_PAD;
-         ++z) {
-        for (int x = -CORNER_PAD;
-             x < CORNER_SIZE + CORNER_PAD;
-             ++x) {
-            heights[z + CORNER_PAD][x + CORNER_PAD] =
-                getTerrainHeightBatch(
-                    &noiseBatch,
-                    baseWorldX + x,
-                    baseWorldZ + z
-                );
+        for (int z = -CORNER_PAD;
+             z < CORNER_SIZE + CORNER_PAD;
+             ++z) {
+            for (int x = -CORNER_PAD;
+                 x < CORNER_SIZE + CORNER_PAD;
+                 ++x) {
+
+                const size_t index =
+                    (size_t)(z + CORNER_PAD) *
+                    TERRAIN_NOISE_GRID_SIZE +
+                    (size_t)(x + CORNER_PAD);
+
+                heightEntry->heights[index] =
+                    getTerrainHeightBatch(
+                        &noiseBatch,
+                        baseWorldX + x,
+                        baseWorldZ + z
+                    );
+            }
+        }
+
+        heightEntry->valid = true;
+    }
+
+    const int64_t *heights = heightEntry->heights;
+
+    /*
+     * Find the highest surface in the padded heightmap.
+     *
+     * This is deliberately the maximum across the entire
+     * heightmap, not just the 32x32 interior. Surface caves
+     * at corner boundaries must remain possible.
+     */
+    int64_t maximumHeight = INT64_MIN;
+
+    for (size_t i = 0; i < TERRAIN_HEIGHT_CACHE_GRID_PLANE; ++i) {
+        if (heights[i] > maximumHeight)
+            maximumHeight = heights[i];
+    }
+
+    /*
+     * Generate cave noise only where a terrain block can
+     * actually exist.
+     *
+     * Include maximumHeight itself. This is important:
+     * a grass or sand surface block can be removed by
+     * tunnel noise, opening a cave to the surface.
+     */
+    const int64_t caveMinY =
+        baseWorldY - CORNER_PAD;
+
+    const int64_t caveGridMaxY =
+        baseWorldY + CORNER_SIZE + CORNER_PAD - 1;
+
+    const int64_t caveMaxY =
+        maximumHeight < caveGridMaxY
+            ? maximumHeight
+            : caveGridMaxY;
+
+    const bool hasCaveEligibleTerrain =
+        caveMaxY >= caveMinY;
+
+    if (hasCaveEligibleTerrain) {
+        if (!terrainNoiseBatchGenerateCaves(
+            &noiseBatch,
+            caveMinY,
+            caveMaxY
+        )) {
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
         }
     }
 
     /*
      * First pass: populate the entire padded block array.
-     *
-     * Do not shape blocks during this pass. Their neighbours
-     * may not have been generated yet.
      */
     for (int z = -CORNER_PAD;
          z < CORNER_SIZE + CORNER_PAD;
@@ -1599,12 +1835,17 @@ static bool generateTerrainBlocks(
                  x < CORNER_SIZE + CORNER_PAD;
                  ++x) {
 
-                int64_t worldX = baseWorldX + x;
-                int64_t worldY = baseWorldY + y;
-                int64_t worldZ = baseWorldZ + z;
+                const int64_t worldX = baseWorldX + x;
+                const int64_t worldY = baseWorldY + y;
+                const int64_t worldZ = baseWorldZ + z;
 
-                int64_t height =
-                    heights[z + CORNER_PAD][x + CORNER_PAD];
+                const size_t heightIndex =
+                    (size_t)(z + CORNER_PAD) *
+                    TERRAIN_NOISE_GRID_SIZE +
+                    (size_t)(x + CORNER_PAD);
+
+                const int64_t height =
+                    heights[heightIndex];
 
                 uint8_t blockType = getGeneratedTerrainBlock(
                     generator,
@@ -1612,7 +1853,9 @@ static bool generateTerrainBlocks(
                     worldY,
                     worldZ,
                     height,
-                    &noiseBatch
+                    hasCaveEligibleTerrain
+                        ? &noiseBatch
+                        : NULL
                 );
 
                 Block generatedBlock = voxelBlockCreate(
@@ -1620,15 +1863,16 @@ static bool generateTerrainBlocks(
                 );
 
                 /*
-                * The uppermost water layer is a half-height slab.
-                * Keep it bottom-anchored, matching the terrain surface slabs.
-                */
+                 * Keep the uppermost water layer as a
+                 * bottom-anchored half-height slab.
+                 */
                 if (
                     blockType == BLOCK_WATER &&
                     worldY == TERRAIN_SEA_LEVEL
                 ) {
                     generatedBlock.shape = BLOCK_SHAPE_SLAB;
-                    generatedBlock.height = BLOCK_MAX_DIMENSION / 2;
+                    generatedBlock.height =
+                        BLOCK_MAX_DIMENSION / 2;
                     generatedBlock.inverted = 0;
                 }
 
@@ -1646,10 +1890,6 @@ static bool generateTerrainBlocks(
 
     /*
      * Second pass: shape exposed interior blocks.
-     *
-     * The padded border contains the neighbouring procedural
-     * terrain, so blocks at corner boundaries are treated
-     * exactly like blocks in the middle of a corner.
      */
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
@@ -1717,7 +1957,7 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
 
         if (result.blocks) {
             result.hasBlocks = generateTerrainBlocks(
-                context->perlinNode,
+                context,
                 result.blocks,
                 job.coord.x,
                 job.coord.y,

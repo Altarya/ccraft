@@ -8,3 +8,5 @@ resources/shaders/shaderlib.sh
 resources/scripts/compat53/*.lua
 resources/sounds/ext
 temp
+perf.data
+perf.data.old
