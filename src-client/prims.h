@@ -24,6 +24,11 @@ typedef struct
     uint32_t indexCount;
 } Mesh;
 
+typedef struct {
+    Mesh opaque;
+    Mesh translucent;
+} VoxelMesh;
+
 Mesh primitiveCube(float size, vec4 rgba);
 Mesh primitiveSphere(float radius, uint32_t segments, uint32_t rings, vec4 rgba);
 Mesh primitivePlane(float width, float depth, vec4 rgba);

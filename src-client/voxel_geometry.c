@@ -605,6 +605,17 @@ static void buildCross(
     addDoubleSidedQuad(builder, e, f, topF, topE, r, g, blue);
 }
 
+void voxelMeshDestroy(VoxelMesh *mesh)
+{
+    if (!mesh)
+        return;
+
+    primitiveDestroy(&mesh->opaque);
+    primitiveDestroy(&mesh->translucent);
+
+    memset(mesh, 0, sizeof(*mesh));
+}
+
 void voxelGeometryDestroy(VoxelGeometry *geometry)
 {
     if (!geometry)
@@ -1293,7 +1304,7 @@ static bool buildPhysicsIndices(Mesh *mesh)
 
 bool voxelBuildMeshFromBlocks(
     const Block blocks[CORNER_PADDED_VOLUME],
-    Mesh *out
+    VoxelMesh *out
 ) {
     if (!blocks || !out)
         return false;

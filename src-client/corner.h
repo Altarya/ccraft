@@ -2,10 +2,6 @@
 #ifndef CORNERHED
 #define CORNERHED
 
-#include <stdint.h>
-#include <stdbool.h>
-#include <stddef.h>
-
 #include "prims.h"
 #include "renderer.h"
 #include "physics.h"
@@ -134,8 +130,10 @@ typedef struct {
 
     Block blocks[CORNER_PADDED_VOLUME];
 
-    Mesh mesh;
-    GPUMesh gpuMesh;
+    VoxelMesh mesh;
+
+    GPUMesh opaqueGpuMesh;
+    GPUMesh translucentGpuMesh;
 
     b3BodyId physicsBody;
     b3MeshData *physicsMesh;
