@@ -23,6 +23,15 @@ PlayerMovement player;
 #define PM_DEFAULT_JUMP_BUFFER     0.12f
 #define PM_STEP_PROGRESS_EPSILON   0.001f
 
+#define PM_LEDGE_REACH             1.85f
+#define PM_LEDGE_MIN_HEIGHT        0.25f
+#define PM_LEDGE_MAX_HEIGHT        1.55f
+#define PM_LEDGE_WALL_NORMAL       0.70f
+#define PM_LEDGE_TOP_NORMAL        0.70f
+#define PM_LEDGE_HANG_OFFSET       0.08f
+#define PM_LEDGE_CLEARANCE         0.04f
+#define PM_MANTLE_DURATION         0.45f
+
 #define PM_PI 3.14159265358979323846f
 
 typedef struct PMContactContext {
@@ -118,6 +127,169 @@ static b3Vec3 pmClampLength(b3Vec3 v, float max_length)
     }
 
     return v;
+}
+
+static b3Vec3 pmCubicBezier(
+    b3Vec3 p0,
+    b3Vec3 p1,
+    b3Vec3 p2,
+    b3Vec3 p3,
+    float t
+)
+{
+    float u = 1.0f - t;
+
+    float a = u * u * u;
+    float b = 3.0f * u * u * t;
+    float c = 3.0f * u * t * t;
+    float d = t * t * t;
+
+    return pmAdd(
+        pmAdd(
+            pmScale(p0, a),
+            pmScale(p1, b)
+        ),
+        pmAdd(
+            pmScale(p2, c),
+            pmScale(p3, d)
+        )
+    );
+}
+
+static void pmDebugRay(
+    PlayerMovement *movement,
+    b3Vec3 origin,
+    b3Vec3 direction,
+    float distance
+)
+{
+    b3Vec3 translation = pmScale(
+        pmNormalize(direction),
+        distance
+    );
+
+    b3RayResult result = b3World_CastRayClosest(
+        movement->world,
+        origin,
+        translation,
+        movement->query_filter
+    );
+
+    SDL_Log(
+        "Ray: origin=(%.2f, %.2f, %.2f) "
+        "translation=(%.2f, %.2f, %.2f) "
+        "hit=%d",
+        origin.x, origin.y, origin.z,
+        translation.x, translation.y, translation.z,
+        result.hit
+    );
+
+    if (result.hit) {
+        SDL_Log(
+            "Hit: point=(%.2f, %.2f, %.2f) "
+            "normal=(%.2f, %.2f, %.2f) "
+            "fraction=%.3f",
+            result.point.x,
+            result.point.y,
+            result.point.z,
+            result.normal.x,
+            result.normal.y,
+            result.normal.z,
+            result.fraction
+        );
+    }
+}
+
+static void pmBeginMantle(PlayerMovement *movement)
+{
+    const b3Vec3 up = pmVec3(0.0f, 1.0f, 0.0f);
+
+    b3Vec3 forward = pmScale(
+        movement->ledge_normal,
+        -1.0f
+    );
+
+    movement->traversal_state =
+        PLAYER_TRAVERSAL_MANTLING;
+
+    movement->mantle_start = movement->position;
+
+    movement->mantle_target = movement->ledge_target;
+
+    movement->mantle_control1 = pmAdd(
+        movement->mantle_start,
+        pmScale(up, 0.65f)
+    );
+
+    movement->mantle_control2 = pmAdd(
+        movement->mantle_target,
+        pmAdd(
+            pmScale(up, 0.15f),
+            pmScale(forward, -0.15f)
+        )
+    );
+
+    movement->mantle_timer = 0.0f;
+    movement->mantle_duration = PM_MANTLE_DURATION;
+
+    /*
+     * Always mantle using the standing capsule.
+     */
+    movement->crouching = false;
+
+    movement->capsule.center2.y =
+        PM_STANDING_HEIGHT -
+        movement->config.radius * 2.0f;
+
+    movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
+
+    movement->grounded = false;
+    movement->surfing = false;
+}
+
+static void pmUpdateMantle(
+    PlayerMovement *movement,
+    float delta_time
+)
+{
+    movement->mantle_timer += delta_time;
+
+    float t = pmClamp(
+        movement->mantle_timer / movement->mantle_duration,
+        0.0f,
+        1.0f
+    );
+
+    /*
+     * Smoothstep easing.
+     */
+    float eased = t * t * (3.0f - 2.0f * t);
+
+    movement->position = pmCubicBezier(
+        movement->mantle_start,
+        movement->mantle_control1,
+        movement->mantle_control2,
+        movement->mantle_target,
+        eased
+    );
+
+    if (t >= 1.0f) {
+        movement->position = movement->mantle_target;
+
+        movement->traversal_state =
+            PLAYER_TRAVERSAL_NORMAL;
+
+        movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
+
+        movement->grounded = false;
+        movement->surfing = false;
+        movement->was_grounded = false;
+
+        movement->ground_normal =
+            pmVec3(0.0f, 1.0f, 0.0f);
+
+        movement->mantle_timer = 0.0f;
+    }
 }
 
 /* ---------------------------------------------------------
@@ -707,6 +879,313 @@ static void pmMoveCapsule(
     }
 }
 
+static bool pmCapsuleClearAt(
+    PlayerMovement *movement,
+    b3Vec3 position,
+    const b3Capsule *capsule
+)
+{
+    b3Vec3 points[2] = {
+        capsule->center1,
+        capsule->center2
+    };
+
+    b3ShapeProxy proxy = {
+        .points = points,
+        .count = 2,
+        .radius = fmaxf(
+            0.0f,
+            capsule->radius - PM_LEDGE_CLEARANCE
+        )
+    };
+
+    PMOverlapContext overlap = {0};
+
+    b3World_OverlapShape(
+        movement->world,
+        position,
+        &proxy,
+        movement->query_filter,
+        pmOverlapCallback,
+        &overlap
+    );
+
+    return !overlap.blocked;
+}
+
+static bool pmTryGrabLedge(
+    PlayerMovement *movement,
+    b3Vec3 forward
+)
+{
+    forward = pmNormalize(pmHorizontal(forward));
+
+    if (pmLengthSquared(forward) < PM_EPSILON) {
+        return false;
+    }
+
+    const b3Vec3 up = pmVec3(0.0f, 1.0f, 0.0f);
+
+    /*
+     * 1. Find a wall in front of the player.
+     */
+    b3Vec3 wall_origin = pmAdd(
+        movement->position,
+        pmAdd(
+            pmScale(
+                forward,
+                -(movement->config.radius)
+            ),
+            pmVec3(
+                0.0f,
+                movement->config.height * 0.60f,
+                0.0f
+            )
+        )
+    );
+
+    /*
+    * Search for a vertical wall at several heights.
+    */
+    b3Vec3 wall_normal = pmVec3(0.0f, 0.0f, 0.0f);
+    b3Vec3 wall_point = pmVec3(0.0f, 0.0f, 0.0f);
+
+    bool found_wall = false;
+
+    const float wall_heights[] = {
+        0.45f,
+        0.75f,
+        1.05f
+    };
+
+    for (int i = 0; i < 3; ++i) {
+
+        b3Vec3 wall_origin = pmAdd(
+            movement->position,
+            pmAdd(
+                pmScale(
+                    forward,
+                    -(movement->config.radius + 0.05f)
+                ),
+                pmVec3(0.0f, wall_heights[i], 0.0f)
+            )
+        );
+
+        b3Vec3 wall_translation = pmScale(
+            forward,
+            PM_LEDGE_REACH + movement->config.radius + 0.05f
+        );
+
+        b3RayResult result = b3World_CastRayClosest(
+            movement->world,
+            wall_origin,
+            wall_translation,
+            movement->query_filter
+        );
+
+        SDL_Log(
+            "[LEDGE WALL %d] origin=(%.2f, %.2f, %.2f) "
+            "translation=(%.2f, %.2f, %.2f) hit=%d",
+            i,
+            wall_origin.x, wall_origin.y, wall_origin.z,
+            wall_translation.x, wall_translation.y, wall_translation.z,
+            result.hit
+        );
+
+        if (!result.hit) {
+            continue;
+        }
+
+        b3Vec3 normal = pmNormalize(
+            pmHorizontal(result.normal)
+        );
+
+        /*
+        * Reject floors, ceilings, and surfaces that
+        * aren't facing the player.
+        */
+        if (fabsf(result.normal.y) > 0.3f) {
+            SDL_Log("[LEDGE] Rejected: surface isn't vertical");
+            continue;
+        }
+
+        if (pmDot(pmNormalize(pmHorizontal(result.normal)), forward) > -0.5f) {
+            SDL_Log("[LEDGE] Rejected: wall faces the wrong direction");
+            continue;
+        }
+
+        wall_point = result.point;
+        wall_normal = normal;
+        found_wall = true;
+        break;
+    }
+
+    if (!found_wall) {
+        return false;
+    }
+
+    /*
+     * 2. Search for a walkable surface above the wall.
+     *
+     * Place the ray slightly onto the platform so that
+     * it finds the top rather than the vertical wall face.
+     */
+    b3Vec3 top_origin = pmAdd(
+        wall_point,
+        pmAdd(
+            pmScale(forward, movement->config.radius + 0.05f),
+            pmScale(up, PM_LEDGE_MAX_HEIGHT)
+        )
+    );
+
+    b3RayResult top = b3World_CastRayClosest(
+        movement->world,
+        top_origin,
+        pmScale(
+            up,
+            -(PM_LEDGE_MAX_HEIGHT + 0.25f)
+        ),
+        movement->query_filter
+    );
+
+    if (!top.hit || top.normal.y < PM_LEDGE_TOP_NORMAL) {
+        return false;
+    }
+
+    /*
+     * 3. Check the height of the ledge relative to the
+     * player's actual feet.
+     */
+    float player_feet = movement->position.y -
+                        movement->config.radius;
+
+    float ledge_height = top.point.y - player_feet;
+
+    if (ledge_height < PM_LEDGE_MIN_HEIGHT ||
+        ledge_height > PM_LEDGE_MAX_HEIGHT) {
+        return false;
+    }
+
+    /*
+     * 4. Calculate the hanging position.
+     *
+     * Keep the capsule outside the wall, with its top
+     * slightly below the ledge.
+     */
+    float capsule_top_offset =
+        movement->capsule.center2.y +
+        movement->capsule.radius;
+
+    b3Vec3 hang_position = pmSub(
+        wall_point,
+        pmScale(
+            forward,
+            movement->config.radius + PM_LEDGE_HANG_OFFSET
+        )
+    );
+
+    hang_position.y =
+        top.point.y -
+        capsule_top_offset -
+        PM_LEDGE_HANG_OFFSET;
+
+    /*
+     * 5. Calculate the standing position on the platform.
+     *
+     * The capsule's lower hemisphere must sit on the
+     * platform surface, hence the radius offset.
+     */
+    b3Vec3 target_position = pmAdd(
+        wall_point,
+        pmScale(
+            forward,
+            movement->config.radius + 0.05f
+        )
+    );
+
+    target_position.y =
+        top.point.y + movement->config.radius;
+
+    /*
+     * Validate that the player can actually fit at the
+     * destination in a standing posture.
+     */
+    b3Capsule standing = movement->capsule;
+
+    standing.center2.y =
+        PM_STANDING_HEIGHT -
+        movement->config.radius * 2.0f;
+
+    if (!pmCapsuleClearAt(
+        movement,
+        target_position,
+        &standing
+    )) {
+        return false;
+    }
+
+    if (!pmCapsuleClearAt(
+        movement,
+        hang_position,
+        &movement->capsule
+    )) {
+        return false;
+    }
+
+    /*
+     * 6. Enter the hanging state.
+     */
+    movement->traversal_state =
+        PLAYER_TRAVERSAL_HANGING;
+
+    movement->hang_position = hang_position;
+    movement->ledge_normal = wall_normal;
+
+    movement->position = hang_position;
+
+    movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
+
+    movement->grounded = false;
+    movement->surfing = false;
+    movement->jump_buffer_remaining = 0.0f;
+
+    movement->ledge_target = target_position;
+
+    return true;
+}
+
+static void pmUpdateHanging(
+    PlayerMovement *movement,
+    float delta_time,
+    bool jump_pressed,
+    float forward_input,
+    float right_input
+) {
+    (void)delta_time;
+
+    movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
+
+    // Drop from the ledge.
+    if (forward_input < -0.5f) {
+        movement->traversal_state = PLAYER_TRAVERSAL_NORMAL;
+        movement->velocity.y = -1.0f;
+        return;
+    }
+
+    // Mantle onto the ledge.
+    if (jump_pressed || forward_input > 0.5f) {
+        pmBeginMantle(movement);
+        return;
+    }
+
+    // Keep the player attached to the hanging position.
+    movement->position = movement->hang_position;
+
+    // No normal ground movement while hanging.
+    movement->grounded = false;
+    movement->surfing = false;
+}
+
 /* ---------------------------------------------------------
  * Initialization
  * --------------------------------------------------------- */
@@ -778,6 +1257,13 @@ void playerMovementInit(
     movement->jump_buffer_remaining = 0.0f;
     movement->ground_normal = pmVec3(0.0f, 1.0f, 0.0f);
     movement->was_grounded = false;
+
+    movement->traversal_state = PLAYER_TRAVERSAL_NORMAL;
+    movement->ledge_normal = pmVec3(0.0f, 0.0f, 0.0f);
+    movement->ledge_target = pmVec3(0.0f, 0.0f, 0.0f);
+
+    movement->mantle_timer = 0.0f;
+    movement->mantle_duration = PM_MANTLE_DURATION;
 }
 
 /* ---------------------------------------------------------
@@ -799,6 +1285,73 @@ void playerMovementUpdate(
 )
 {
     if (delta_time <= 0.0f) {
+        return;
+    }
+
+    bool new_jump_press =
+        jump_pressed ||
+        (jump_held && !movement->jump_was_held);
+
+    if (movement->traversal_state == PLAYER_TRAVERSAL_HANGING) {
+        if (crouching || move_forward < -0.5f) {
+            movement->traversal_state =
+                PLAYER_TRAVERSAL_NORMAL;
+
+            movement->velocity = pmVec3(0.0f, -1.0f, 0.0f);
+            movement->grounded = false;
+        }
+        else if (new_jump_press || move_forward > 0.5f) {
+            pmBeginMantle(movement);
+        }
+        else {
+            movement->position = movement->hang_position;
+            movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
+        }
+
+        movement->jump_was_held = jump_held;
+        return;
+    }
+
+    if (movement->traversal_state == PLAYER_TRAVERSAL_MANTLING) {
+        pmUpdateMantle(movement, delta_time);
+        movement->jump_was_held = jump_held;
+        return;
+    }
+
+    /*
+    * Handle traversal states before ordinary movement.
+    */
+    if (movement->traversal_state == PLAYER_TRAVERSAL_HANGING) {
+
+        /*
+        * Crouch drops the player from the ledge.
+        */
+        if (crouching) {
+            movement->traversal_state =
+                PLAYER_TRAVERSAL_NORMAL;
+
+            movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
+        }
+        /*
+        * Press jump again to mantle.
+        */
+        else if (new_jump_press) {
+            pmBeginMantle(movement);
+        }
+    }
+
+    if (movement->traversal_state == PLAYER_TRAVERSAL_MANTLING) {
+        pmUpdateMantle(movement, delta_time);
+
+        movement->jump_was_held = jump_held;
+        return;
+    }
+
+    if (movement->traversal_state == PLAYER_TRAVERSAL_HANGING) {
+        movement->position = movement->hang_position;
+        movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
+
+        movement->jump_was_held = jump_held;
         return;
     }
 
@@ -834,6 +1387,18 @@ void playerMovementUpdate(
     }
 
     movement->was_grounded = movement->grounded;
+
+    /*
+    * A second jump press while airborne attempts a ledge grab.
+    */
+    if (!movement->grounded &&
+        new_jump_press &&
+        !movement->crouching &&
+        pmTryGrabLedge(movement, camera_forward)) {
+
+        movement->jump_was_held = jump_held;
+        return;
+    }
 
     /*
      * Select movement speed.
@@ -889,10 +1454,6 @@ void playerMovementUpdate(
      * Holding jump automatically jumps on landing
      * when auto_bhop is enabled.
      */
-    // Detect a new jump press, including a held-key rising edge.
-    bool new_jump_press =
-        jump_pressed ||
-        (jump_held && !movement->jump_was_held);
 
     // Refresh the buffer on a new press.
     if (new_jump_press) {
@@ -1023,4 +1584,9 @@ void playerMovementSetPosition(
     movement->jump_buffer_remaining = 0.0f;
     movement->ground_normal = pmVec3(0.0f, 1.0f, 0.0f);
     movement->was_grounded = false;
+
+    movement->traversal_state = PLAYER_TRAVERSAL_NORMAL;
+    movement->ledge_normal = pmVec3(0.0f, 0.0f, 0.0f);
+    movement->ledge_target = pmVec3(0.0f, 0.0f, 0.0f);
+    movement->mantle_timer = 0.0f;
 }

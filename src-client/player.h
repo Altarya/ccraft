@@ -5,6 +5,12 @@
 
 #define PM_MAX_PLANES 16
 
+typedef enum PlayerTraversalState {
+    PLAYER_TRAVERSAL_NORMAL,
+    PLAYER_TRAVERSAL_HANGING,
+    PLAYER_TRAVERSAL_MANTLING
+} PlayerTraversalState;
+
 typedef struct PlayerMovementConfig {
     float radius;
     float height;
@@ -52,6 +58,20 @@ typedef struct PlayerMovement {
 
     float current_speed_limit;
     float jump_buffer_remaining;
+
+    PlayerTraversalState traversal_state;
+
+    b3Vec3 ledge_normal;
+    b3Vec3 ledge_target;
+    b3Vec3 hang_position;
+
+    b3Vec3 mantle_start;
+    b3Vec3 mantle_control1;
+    b3Vec3 mantle_control2;
+    b3Vec3 mantle_target;
+
+    float mantle_timer;
+    float mantle_duration;
 
     b3Vec3 ground_normal;
 
