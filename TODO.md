@@ -89,3 +89,11 @@
 # Trains (also do cars and such)
 - Add trains, uses the assembly system but sticks to a static rail
 - Train tracks generate across the world (with switches and such)
+
+# Probably stupid
+- Limb damage system
+- Limbs can be lost, you are fucked
+- Limbs can be regrown with hydra or you can use cybernetics. Temporarily a pegleg works too
+- "Blackjack mode" you spawn naked, a cyberpony, in a random place... good luck!
+- Ennervation
+- Taint
