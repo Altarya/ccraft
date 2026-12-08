@@ -3160,19 +3160,18 @@ static void applyTerrainResult(TerrainResult *result) {
     if (!created && corner->hasBlocks)
         return;
 
-    SDL_memcpy(
-        corner->blocks,
-        result->blocks,
-        CORNER_PADDED_VOLUME * sizeof(Block)
-    );
+    SDL_free(corner->blocks);
+    corner->blocks = NULL;
 
-    corner->hasBlocks = result->hasBlocks;
+    if (result->hasBlocks) {
+        corner->blocks = result->blocks;
+        result->blocks = NULL;
+    }
 
     ++corner->blockRevision;
     corner->collisionDirty = true;
 
     corner->hasBlocks = result->hasBlocks;
-    corner->collisionDirty = true;
 
     if (result->meshReady) {
         GPUMesh generatedOpaqueGPU = {0};
@@ -4640,13 +4639,20 @@ static void refreshTerrainCornerPadding(
                     z + CORNER_PAD
                 );
 
-                if (SDL_memcmp(
-                    &corner->blocks[index],
-                    &block,
-                    sizeof(Block)
-                ) != 0) {
-                    corner->blocks[index] = block;
-                    changed = true;
+                Block current = corner->blocks
+                    ? corner->blocks[index]
+                    : voxelBlockCreate(BLOCK_AIR);
+
+                if (SDL_memcmp(&current, &block, sizeof(Block)) != 0) {
+                    if (block.type != BLOCK_AIR) {
+                        if (!voxelCornerEnsureBlockStorage(corner))
+                            return;
+                    }
+
+                    if (corner->blocks) {
+                        corner->blocks[index] = block;
+                        changed = true;
+                    }
                 }
             }
         }
@@ -4657,6 +4663,7 @@ static void refreshTerrainCornerPadding(
         corner->collisionDirty = true;
         ++corner->blockRevision;
     }
+    voxelCornerReleaseIfEmpty(corner);
 }
 
 /*
@@ -4710,7 +4717,7 @@ static void refreshTerrainCornerNeighborPadding(
 
                 Block block = voxelBlockCreate(BLOCK_AIR);
 
-                if (sourceCorner && sourceCorner->hasBlocks) {
+                if (sourceCorner && sourceCorner->blocks) {
                     block = sourceCorner->blocks[
                         CORNER_BLOCK_INDEX(sx, sy, sz)
                     ];
@@ -4722,13 +4729,20 @@ static void refreshTerrainCornerNeighborPadding(
                     tz + CORNER_PAD
                 );
 
-                if (SDL_memcmp(
-                    &targetCorner->blocks[targetIndex],
-                    &block,
-                    sizeof(Block)
-                ) != 0) {
-                    targetCorner->blocks[targetIndex] = block;
-                    changed = true;
+                Block current = targetCorner->blocks
+                    ? targetCorner->blocks[targetIndex]
+                    : voxelBlockCreate(BLOCK_AIR);
+
+                if (SDL_memcmp(&current, &block, sizeof(Block)) != 0) {
+                    if (block.type != BLOCK_AIR) {
+                        if (!voxelCornerEnsureBlockStorage(targetCorner))
+                            return;
+                    }
+
+                    if (targetCorner->blocks) {
+                        targetCorner->blocks[targetIndex] = block;
+                        changed = true;
+                    }
                 }
 
                 if (sourceCorner && sourceCorner->meshPriority)
@@ -4742,6 +4756,7 @@ static void refreshTerrainCornerNeighborPadding(
         targetCorner->collisionDirty = true;
         ++targetCorner->blockRevision;
     }
+    voxelCornerReleaseIfEmpty(targetCorner);
 }
 
 static void refreshTerrainCornerNeighborhood(
@@ -4839,7 +4854,11 @@ static void refreshTerrainCornerNeighborhood(
     }
 }
 
-static bool terrainCornerHasBlocks(const Corner *corner) {
+static bool terrainCornerHasBlocks(const Corner *corner)
+{
+    if (!corner || !corner->blocks)
+        return false;
+
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
@@ -4908,12 +4927,19 @@ static bool setTerrainBlock(
         localZ
     );
 
+    Block current = target->blocks
+        ? target->blocks[index]
+        : voxelBlockCreate(BLOCK_AIR);
+
     if (block.type == BLOCK_AIR) {
-        if (target->blocks[index].type == BLOCK_AIR)
+        if (current.type == BLOCK_AIR)
             return false;
     }
     else {
-        if (target->blocks[index].type != BLOCK_AIR)
+        if (current.type != BLOCK_AIR)
+            return false;
+
+        if (!voxelCornerEnsureBlockStorage(target))
             return false;
     }
 
@@ -4931,6 +4957,7 @@ static bool setTerrainBlock(
     );
 
     target->hasBlocks = terrainCornerHasBlocks(target);
+    voxelCornerReleaseIfEmpty(target);
 
     return true;
 }

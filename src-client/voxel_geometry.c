@@ -2111,10 +2111,15 @@ static bool voxelBuildMeshInternal(
     bool buildRenderMesh,
     bool buildCollisionMesh
 ) {
-    if (!blocks || !out)
+    if (!out)
         return false;
 
     memset(out, 0, sizeof(*out));
+
+    static const Block emptyBlocks[CORNER_PADDED_VOLUME] = {0};
+
+    if (!blocks)
+        blocks = emptyBlocks;
 
     GeometryBuilder opaque = { .alpha = 1.0f };
     GeometryBuilder translucent = { .alpha = 1.0f };

@@ -428,28 +428,35 @@ bool terrainMeshJobsSubmit(
     const Block *blocks,
     bool highPriority
 ) {
-    if (!jobs || !jobs->initialized || !blocks)
+    if (!jobs || !jobs->initialized)
         return false;
 
     const size_t snapshotSize =
         CORNER_PADDED_VOLUME * sizeof(Block);
 
-    Block *renderSnapshot = SDL_malloc(snapshotSize);
+    Block *renderSnapshot = blocks
+        ? SDL_malloc(snapshotSize)
+        : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
+
     Block *collisionSnapshot = NULL;
 
     if (!renderSnapshot)
         return false;
 
-    SDL_memcpy(renderSnapshot, blocks, snapshotSize);
+    if (blocks)
+        SDL_memcpy(renderSnapshot, blocks, snapshotSize);
 
     if (highPriority) {
-        collisionSnapshot = SDL_malloc(snapshotSize);
+        collisionSnapshot = blocks
+        ? SDL_malloc(snapshotSize)
+        : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
 
-        if (!collisionSnapshot) {
-            SDL_free(renderSnapshot);
-            return false;
-        }
+    if (!collisionSnapshot) {
+        SDL_free(renderSnapshot);
+        return false;
+    }
 
+    if (blocks)
         SDL_memcpy(collisionSnapshot, blocks, snapshotSize);
     }
 

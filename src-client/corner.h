@@ -150,7 +150,7 @@ static inline Block voxelBlockCreate(BlockType type)
 typedef struct {
     uint8_t x, y, z;
 
-    Block blocks[CORNER_PADDED_VOLUME]; // MUST BE ELIMINATED
+    Block *blocks;
 
     VoxelMesh mesh;
 
@@ -176,8 +176,9 @@ typedef struct {
 
 Corner *voxelCornerInit(void);
 void voxelCornerDestroy(Corner *corner);
-
 bool voxelRebuildCorner(Corner *corner);
 bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition);
+bool voxelCornerEnsureBlockStorage(Corner *corner);
+void voxelCornerReleaseIfEmpty(Corner *corner);
 
 #endif
