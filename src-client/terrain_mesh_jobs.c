@@ -197,19 +197,11 @@ static int SDLCALL terrainMeshWorker(void *userdata)
                 &result.mesh,
                 false
             );
-        }
 
-        if (job.blocks) {
-        result.success = voxelBuildMeshFromBlocks(
-            job.blocks,
-            &result.mesh,
-            false
-        );
-
-        if (result.success) {
-            enqueueBackgroundCollision(jobs, &job);
+            if (result.success) {
+                enqueueBackgroundCollision(jobs, &job);
+            }
         }
-    }
 
         bool published = publishResult(jobs, &result);
 

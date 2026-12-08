@@ -2006,11 +2006,13 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
                 job.coord.z
             );
 
-            result.meshReady = voxelBuildMeshFromBlocks(
-                result.blocks,
-                &result.mesh,
-                true
-            );
+            if (result.hasBlocks) {
+                result.meshReady = voxelBuildMeshFromBlocks(
+                    result.blocks,
+                    &result.mesh,
+                    true
+                );
+            }
         }
 
         SDL_LockMutex(workers->mutex);
