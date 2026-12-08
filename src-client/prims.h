@@ -9,7 +9,12 @@ typedef struct
 {
     float x, y, z;
     float nx, ny, nz;
+
     float u, v;
+
+    float atlasU, atlasV;
+    float atlasWidth, atlasHeight;
+
     float r, g, b, a;
 } Vertex3D;
 

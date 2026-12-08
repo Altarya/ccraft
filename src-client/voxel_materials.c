@@ -1,12 +1,26 @@
 #include "voxel_geometry.h"
 
+#define VOXEL_WHITE_TEXTURE \
+    { .u = 0.0f, .v = 0.0f, .width = 1.0f / 32.0f, .height = 1.0f / 32.0f }
+
+#define VOXEL_DEFAULT_TEXTURES \
+    { \
+        [VOXEL_FACE_NEG_X] = VOXEL_WHITE_TEXTURE, \
+        [VOXEL_FACE_POS_X] = VOXEL_WHITE_TEXTURE, \
+        [VOXEL_FACE_NEG_Y] = VOXEL_WHITE_TEXTURE, \
+        [VOXEL_FACE_POS_Y] = VOXEL_WHITE_TEXTURE, \
+        [VOXEL_FACE_NEG_Z] = VOXEL_WHITE_TEXTURE, \
+        [VOXEL_FACE_POS_Z] = VOXEL_WHITE_TEXTURE \
+    }
+
 static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
     [BLOCK_AIR] = {
         .opacity = 0.0f,
         .translucent = true,
         .occludesOpaque = false,
         .collidable = false,
-        .textureScale = 1.0f
+        .textureScale = 1.0f,
+        .textures = {VOXEL_WHITE_TEXTURE},
     },
 
     [BLOCK_GRASS] = {
@@ -14,7 +28,16 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .translucent = false,
         .occludesOpaque = true,
         .collidable = true,
-        .textureScale = 1.0f
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/grass.png",
+        .faceTextureSlot = {
+            [VOXEL_FACE_NEG_X] = 1,
+            [VOXEL_FACE_POS_X] = 1,
+            [VOXEL_FACE_NEG_Y] = 2,
+            [VOXEL_FACE_POS_Y] = 0,
+            [VOXEL_FACE_NEG_Z] = 1,
+            [VOXEL_FACE_POS_Z] = 1
+        },
     },
 
     [BLOCK_DIRT] = {
@@ -22,7 +45,8 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .translucent = false,
         .occludesOpaque = true,
         .collidable = true,
-        .textureScale = 1.0f
+        .textureScale = 1.0f,
+        .textures = {VOXEL_WHITE_TEXTURE},
     },
 
     [BLOCK_STONE] = {
@@ -30,7 +54,8 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .translucent = false,
         .occludesOpaque = true,
         .collidable = true,
-        .textureScale = 1.0f
+        .textureScale = 1.0f,
+        .textures = {VOXEL_WHITE_TEXTURE},
     },
 
     [BLOCK_SAND] = {
@@ -38,7 +63,8 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .translucent = false,
         .occludesOpaque = true,
         .collidable = true,
-        .textureScale = 1.0f
+        .textureScale = 1.0f,
+        .textures = {VOXEL_WHITE_TEXTURE},
     },
 
     [BLOCK_WATER] = {
@@ -46,7 +72,8 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .translucent = true,
         .occludesOpaque = false,
         .collidable = false,
-        .textureScale = 1.0f
+        .textureScale = 1.0f,
+        .textures = {VOXEL_WHITE_TEXTURE},
     },
 
     [BLOCK_CLOUD] = {
@@ -54,7 +81,8 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .translucent = true,
         .occludesOpaque = false,
         .collidable = true,
-        .textureScale = 1.0f
+        .textureScale = 1.0f,
+        .textures = {VOXEL_WHITE_TEXTURE},
     }
 };
 
@@ -76,5 +104,31 @@ bool voxelSetMaterialOpacity(BlockType type, float opacity)
         return false;
 
     materials[type].opacity = opacity;
+    return true;
+}
+
+bool voxelSetMaterialFaceTexture(
+    BlockType type,
+    VoxelFace face,
+    VoxelAtlasRect rect
+) {
+    if (type <= BLOCK_AIR || type >= BLOCK_TYPE_COUNT)
+        return false;
+
+    if (face < 0 || face >= VOXEL_FACE_COUNT)
+        return false;
+
+    if (
+        !(rect.u >= 0.0f && rect.u <= 1.0f) ||
+        !(rect.v >= 0.0f && rect.v <= 1.0f) ||
+        !(rect.width > 0.0f && rect.width <= 1.0f) ||
+        !(rect.height > 0.0f && rect.height <= 1.0f) ||
+        rect.u + rect.width > 1.0f ||
+        rect.v + rect.height > 1.0f
+    ) {
+        return false;
+    }
+
+    materials[type].textures[face] = rect;
     return true;
 }

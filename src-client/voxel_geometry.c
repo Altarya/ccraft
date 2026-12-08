@@ -57,6 +57,43 @@ static GeometryPoint normalizePoint(GeometryPoint p)
     return point(p.x / length, p.y / length, p.z / length);
 }
 
+static VoxelAtlasRect getFaceAtlasRect(
+    const VoxelMaterial *material,
+    VoxelFace face
+) {
+    if (!material || face < 0 || face >= VOXEL_FACE_COUNT) {
+        return (VoxelAtlasRect){
+            .u = 0.0f,
+            .v = 0.0f,
+            .width = 1.0f / 16.0f,
+            .height = 1.0f / 16.0f
+        };
+    }
+
+    return material->textures[face];
+}
+
+static VoxelFace getFaceFromNormal(GeometryPoint normal)
+{
+    float ax = fabsf(normal.x);
+    float ay = fabsf(normal.y);
+    float az = fabsf(normal.z);
+
+    if (ax >= ay && ax >= az)
+        return normal.x < 0.0f
+            ? VOXEL_FACE_NEG_X
+            : VOXEL_FACE_POS_X;
+
+    if (ay >= ax && ay >= az)
+        return normal.y < 0.0f
+            ? VOXEL_FACE_NEG_Y
+            : VOXEL_FACE_POS_Y;
+
+    return normal.z < 0.0f
+        ? VOXEL_FACE_NEG_Z
+        : VOXEL_FACE_POS_Z;
+}
+
 static void getBlockColor(BlockType type, float *r, float *g, float *b)
 {
     switch (type) {
@@ -816,6 +853,18 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
         v->nx = normal.x;
         v->ny = normal.y;
         v->nz = normal.z;
+
+        VoxelFace face = getFaceFromNormal(normal);
+
+        VoxelAtlasRect atlasRect = getFaceAtlasRect(
+            material,
+            face
+        );
+
+        v->atlasU = atlasRect.u;
+        v->atlasV = atlasRect.v;
+        v->atlasWidth = atlasRect.width;
+        v->atlasHeight = atlasRect.height;
     }
 
     *out = builder.mesh;
@@ -1150,6 +1199,7 @@ static void addIndexedQuad(
     GeometryPoint c,
     GeometryPoint d,
     GeometryPoint normal,
+    VoxelAtlasRect atlasRect,
     float uvWidth,
     float uvHeight,
     float r,
@@ -1194,7 +1244,12 @@ static void addIndexedQuad(
             .r = r,
             .g = g,
             .b = blue,
-            .a = builder->alpha
+            .a = builder->alpha,
+
+            .atlasU = atlasRect.u,
+            .atlasV = atlasRect.v,
+            .atlasWidth = atlasRect.width,
+            .atlasHeight = atlasRect.height,
         };
     }
 
@@ -1253,13 +1308,21 @@ static void emitGreedySlabTopFace(
         (float)(x + width), topY, (float)z
     );
 
-    builder->alpha =
-        voxelGetMaterial((BlockType)blockType)->opacity;
+    const VoxelMaterial *material =
+        voxelGetMaterial((BlockType)blockType);
+    
+    builder->alpha = material->opacity;
+
+    VoxelAtlasRect atlasRect = getFaceAtlasRect(
+        material,
+        VOXEL_FACE_POS_Y
+    );
 
     addIndexedQuad(
         builder,
         a, b, c, d,
         point(0.0f, 1.0f, 0.0f),
+        atlasRect,
         (float)width,
         (float)depth,
         r, g, blue
@@ -1354,13 +1417,7 @@ static void emitGreedyCubeFace(
 
             normal = point(0.0f, 1.0f, 0.0f);
         }
-    }
-
-    /*
-     * Axis 2: Z-facing surfaces.
-     * U = X, V = Y.
-     */
-    else {
+    } else {
         float z = (float)(side < 0 ? slice : slice + 1);
 
         float x0 = (float)u;
@@ -1387,12 +1444,36 @@ static void emitGreedyCubeFace(
         }
     }
 
-    builder->alpha = voxelGetMaterial((BlockType)blockType)->opacity;
+    const VoxelMaterial *material =
+        voxelGetMaterial((BlockType)blockType);
+
+    VoxelFace face;
+
+    if (axis == 0) {
+        face = side < 0
+            ? VOXEL_FACE_NEG_X
+            : VOXEL_FACE_POS_X;
+    }
+    else if (axis == 1) {
+        face = side < 0
+            ? VOXEL_FACE_NEG_Y
+            : VOXEL_FACE_POS_Y;
+    }
+    else {
+        face = side < 0
+            ? VOXEL_FACE_NEG_Z
+            : VOXEL_FACE_POS_Z;
+    }
+
+    VoxelAtlasRect atlasRect = getFaceAtlasRect(material, face);
+    
+    builder->alpha = material->opacity;
 
     addIndexedQuad(
         builder,
         a, b, c, d,
         normal,
+        atlasRect,
         (float)width,
         (float)height,
         r, g, blue

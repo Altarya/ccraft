@@ -38,6 +38,14 @@ static int64_t lastTerrainCenterX = INT64_MIN;
 static int64_t lastTerrainCenterY = INT64_MIN;
 static int64_t lastTerrainCenterZ = INT64_MIN;
 
+static GPUTexture voxelAtlasTexture = {
+    .handle = { UINT16_MAX },
+    .width = 0,
+    .height = 0
+};
+
+static bool voxelAtlasLoaded = false;
+
 // --------------------------------------------------
 // Island registry
 // --------------------------------------------------
@@ -5352,6 +5360,19 @@ static void setupLoad(void) {
         SDL_Log("Failed to initialize voxel world.");
         loadingFailed = true;
         return;
+    }
+
+    if (!voxelAtlasLoaded) {
+        voxelAtlasLoaded = rendererLoadTexture(
+            &voxelAtlasTexture,
+            "resources/textures/blocks.png"
+        );
+
+        if (!voxelAtlasLoaded) {
+            SDL_Log(
+                "Block atlas unavailable; using the default white texture."
+            );
+        }
     }
 
     theWorldInitialized = true;

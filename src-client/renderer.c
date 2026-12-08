@@ -165,6 +165,15 @@ void rendererInit() {
 
     bgfx_vertex_layout_add(
         &vertexLayout,
+        BGFX_ATTRIB_TEXCOORD1,
+        4,
+        BGFX_ATTRIB_TYPE_FLOAT,
+        false,
+        false
+    );
+
+    bgfx_vertex_layout_add(
+        &vertexLayout,
         BGFX_ATTRIB_COLOR0,
         4,
         BGFX_ATTRIB_TYPE_FLOAT,
