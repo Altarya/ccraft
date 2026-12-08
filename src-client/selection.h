@@ -51,8 +51,8 @@ typedef struct {
     bool hasHit;
 
     float flashTimer;
-    float flashBrightness;
-    float lastBrightness;
+    float flashOpacity;
+    float lastOpacity;
 } VoxelSelection;
 
 extern vec3 blockPalette[BLOCK_TYPE_COUNT];

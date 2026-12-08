@@ -14,7 +14,8 @@ vec3 blockPalette[BLOCK_TYPE_COUNT] = {
 #define OUTLINE_THICKNESS 0.025f
 #define OUTLINE_EXPANSION 0.002f
 #define FACE_OFFSET       0.006f
-#define FLASH_INTERVAL    0.5f
+#define FLASH_PERIOD      1.0f
+#define MAX_FACE_OPACITY  0.75f
 
 static void appendQuad(
     Mesh *mesh,
@@ -478,6 +479,8 @@ bool selectionInit(VoxelSelection *selection) {
 
     selection->initialized = true;
 
+    selection->lastOpacity = -1.0f;
+
     return true;
 }
 
@@ -526,7 +529,7 @@ static bool matchesHitTriangle(
 static bool buildFace(
     Mesh *mesh,
     const VoxelRayHit *hit,
-    float brightness,
+    float opacity,
     float r,
     float g,
     float b
@@ -746,10 +749,6 @@ static bool buildFace(
         return false;
     }
 
-    r = fminf(1.0f, r * brightness + 0.2f * brightness);
-    g = fminf(1.0f, g * brightness + 0.2f * brightness);
-    b = fminf(1.0f, b * brightness + 0.2f * brightness);
-
     for (uint32_t i = 0; i < vertexCount; ++i) {
         Vertex3D *v = &mesh->vertices[i];
 
@@ -773,6 +772,11 @@ static bool buildFace(
         v->ny = hit->hitNormal[1];
         v->nz = hit->hitNormal[2];
 
+        v->r = r;
+        v->g = g;
+        v->b = b;
+        v->a = opacity;
+
         v->u = (i == 1 || i == 2 || i == 4 || i == 5)
             ? 1.0f
             : 0.0f;
@@ -780,11 +784,6 @@ static bool buildFace(
         v->v = (i == 2 || i == 5)
             ? 1.0f
             : 0.0f;
-
-        v->r = r;
-        v->g = g;
-        v->b = b;
-        v->a = 1.0f;
 
         mesh->indices[i] = i;
     }
@@ -869,14 +868,12 @@ static bool rebuildSelectionMeshes(VoxelSelection *selection) {
     if (!uploaded)
         return false;
 
-    selection->lastBrightness = -1.0f;
-
     return true;
 }
 
 static bool rebuildFaceMesh(
     VoxelSelection *selection,
-    float brightness
+    float opacity
 ) {
     float r, g, b;
 
@@ -892,7 +889,7 @@ static bool rebuildFaceMesh(
     if (!buildFace(
         &face,
         &selection->hit,
-        brightness,
+        opacity,
         r,
         g,
         b
@@ -911,7 +908,7 @@ static bool rebuildFaceMesh(
     free(face.indices);
 
     if (uploaded)
-        selection->lastBrightness = brightness;
+        selection->lastOpacity = opacity;
 
     return uploaded;
 }
@@ -942,33 +939,48 @@ void selectionUpdate(
 
     if (selectionChanged) {
         selection->flashTimer = 0.0f;
-        selection->flashBrightness = 1.0f;
+        selection->flashOpacity = 0.0f;
+        selection->lastOpacity = -1.0f;
 
         if (!rebuildSelectionMeshes(selection))
             return;
 
-        rebuildFaceMesh(selection, 1.0f);
+        rebuildFaceMesh(selection, 0.0f);
     }
+
     else if (faceChanged) {
-        rebuildFaceMesh(
-            selection,
-            selection->flashBrightness
-        );
+        selection->lastOpacity = -1.0f;
     }
 
-    selection->flashTimer += deltaTime;
+    if (deltaTime > 0.0f) {
+        selection->flashTimer += deltaTime;
 
-    if (selection->flashTimer >= FLASH_INTERVAL) {
-        selection->flashTimer = 0.0f;
+        if (selection->flashTimer >= FLASH_PERIOD) {
+            selection->flashTimer = fmodf(
+                selection->flashTimer,
+                FLASH_PERIOD
+            );
+        }
+    }
 
-        selection->flashBrightness =
-            selection->flashBrightness > 0.75f
-                ? 0.35f
-                : 1.0f;
+    // Smoothly interpolate from transparent to 75% opacity
+    // and back to transparent.
+    const float phase =
+        selection->flashTimer / FLASH_PERIOD;
 
+    selection->flashOpacity =
+        MAX_FACE_OPACITY *
+        0.5f *
+        (1.0f - cosf(TAU * phase));
+
+    // Only rebuild when the opacity actually changes.
+    if (
+        fabsf(selection->flashOpacity - selection->lastOpacity)
+        > 0.001f
+    ) {
         rebuildFaceMesh(
             selection,
-            selection->flashBrightness
+            selection->flashOpacity
         );
     }
 }
@@ -1039,7 +1051,7 @@ void selectionRender(const VoxelSelection *selection) {
         NULL
     );
 
-    rendererDrawMesh(
+    rendererDrawMeshTranslucent(
         &selection->face,
         basicProgram,
         0,
