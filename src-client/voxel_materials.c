@@ -46,7 +46,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .occludesOpaque = true,
         .collidable = true,
         .textureScale = 1.0f,
-        .textures = {VOXEL_WHITE_TEXTURE},
+        .texturePath = "resources/textures/blocks/dirt.png",
     },
 
     [BLOCK_STONE] = {
@@ -55,7 +55,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .occludesOpaque = true,
         .collidable = true,
         .textureScale = 1.0f,
-        .textures = {VOXEL_WHITE_TEXTURE},
+        .texturePath = "resources/textures/blocks/stone.png",
     },
 
     [BLOCK_SAND] = {
@@ -64,7 +64,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .occludesOpaque = true,
         .collidable = true,
         .textureScale = 1.0f,
-        .textures = {VOXEL_WHITE_TEXTURE},
+        .texturePath = "resources/textures/blocks/sand.png",
     },
 
     [BLOCK_WATER] = {

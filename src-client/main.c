@@ -8,6 +8,7 @@
 #include "luaengine.h"
 #include "sound.h"
 #include "xxhashtable.h"
+#include "voxel_atlas.h"
 
 void *RmlRender;
 
@@ -231,6 +232,7 @@ int main(int32_t _argc, char** _argv) {
         rendererDestroyMesh(&sphereGPU);
         rendererDestroyMesh(&planeGPU);
         rendererDestroyTexture(&testTexture);
+        voxelAtlasShutdown();
 
         rendererShutdown();
         bgfx_shutdown();

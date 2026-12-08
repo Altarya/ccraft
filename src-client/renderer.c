@@ -517,3 +517,55 @@ void rendererShutdown() {
 
     SDL_Log("3D renderer shut down.");
 }
+
+bool rendererCreateTextureRGBA(
+    GPUTexture *texture,
+    const uint8_t *pixels,
+    uint16_t width,
+    uint16_t height
+) {
+    if (!texture || !pixels || width == 0 || height == 0)
+        return false;
+
+    texture->handle.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    texture->width = 0;
+    texture->height = 0;
+
+    const uint64_t imageSize =
+        (uint64_t)width * (uint64_t)height * 4u;
+
+    if (imageSize > UINT32_MAX)
+        return false;
+
+    const bgfx_memory_t *memory = bgfx_copy(
+        pixels,
+        (uint32_t)imageSize
+    );
+
+    if (!memory) {
+        SDL_Log("Failed to allocate BGFX atlas memory.");
+        return false;
+    }
+
+    bgfx_texture_handle_t handle = bgfx_create_texture_2d(
+        width,
+        height,
+        false,
+        1,
+        BGFX_TEXTURE_FORMAT_RGBA8,
+        BGFX_TEXTURE_NONE,
+        memory,
+        0
+    );
+
+    if (handle.idx == (uint16_t)BGFX_INVALID_HANDLE) {
+        SDL_Log("Failed to create BGFX RGBA texture.");
+        return false;
+    }
+
+    texture->handle = handle;
+    texture->width = width;
+    texture->height = height;
+
+    return true;
+}

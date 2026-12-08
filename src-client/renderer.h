@@ -35,6 +35,7 @@ void rendererDrawMeshTranslucent(const GPUMesh *mesh, bgfx_program_handle_t prog
 void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture);
 bool rendererLoadTexture(GPUTexture *texture, const char *path);
 void rendererDestroyTexture(GPUTexture *texture);
+bool rendererCreateTextureRGBA(GPUTexture *texture, const uint8_t *pixels, uint16_t width, uint16_t height);
 void rendererShutdown();
 
 #endif

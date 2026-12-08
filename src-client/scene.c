@@ -13,6 +13,7 @@
 #include "selection.h"
 #include "voxel_geometry.h"
 #include "terrain_mesh_jobs.h"
+#include "voxel_atlas.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -37,14 +38,6 @@ static bool loadingFailed = false;
 static int64_t lastTerrainCenterX = INT64_MIN;
 static int64_t lastTerrainCenterY = INT64_MIN;
 static int64_t lastTerrainCenterZ = INT64_MIN;
-
-static GPUTexture voxelAtlasTexture = {
-    .handle = { UINT16_MAX },
-    .width = 0,
-    .height = 0
-};
-
-static bool voxelAtlasLoaded = false;
 
 // --------------------------------------------------
 // Island registry
@@ -4076,12 +4069,14 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
     transform[3][1] = (float)bodyTransform.p.y;
     transform[3][2] = (float)bodyTransform.p.z;
 
+    const GPUTexture *atlas = voxelAtlasGetTexture();
+
     rendererDrawMesh(
         &assembly->opaqueGpuMesh,
         basicProgram,
         0,
         transform,
-        NULL
+        atlas
     );
 
     rendererDrawMeshTranslucent(
@@ -4089,7 +4084,7 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
         basicProgram,
         0,
         transform,
-        NULL
+        atlas
     );
 }
 
@@ -5356,23 +5351,16 @@ static void setupLoad(void) {
     if (!createPhysicsTestScene())
         SDL_Log("Physics test scene initialization failed.");
 
+    if (!voxelAtlasInit()) {
+        SDL_Log(
+            "Voxel atlas unavailable; using the default white texture."
+        );
+    }
+
     if (!voxelWorldInit(&theWorld)) {
         SDL_Log("Failed to initialize voxel world.");
         loadingFailed = true;
         return;
-    }
-
-    if (!voxelAtlasLoaded) {
-        voxelAtlasLoaded = rendererLoadTexture(
-            &voxelAtlasTexture,
-            "resources/textures/blocks.png"
-        );
-
-        if (!voxelAtlasLoaded) {
-            SDL_Log(
-                "Block atlas unavailable; using the default white texture."
-            );
-        }
     }
 
     theWorldInitialized = true;
@@ -5572,12 +5560,14 @@ static void gameRender(void) {
                 scale
             );
 
+            const GPUTexture *atlas = voxelAtlasGetTexture();
+
             rendererDrawMesh(
                 &corner->opaqueGpuMesh,
                 basicProgram,
                 0,
                 transform,
-                NULL
+                atlas
             );
 
             rendererDrawMeshTranslucent(
@@ -5585,7 +5575,7 @@ static void gameRender(void) {
                 basicProgram,
                 0,
                 transform,
-                NULL
+                atlas
             );
         }
     }
