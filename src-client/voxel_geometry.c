@@ -983,35 +983,33 @@ static bool blockTopFaceOccluded(
     int y,
     int z
 ) {
+    Block current = blocks[
+        CORNER_BLOCK_INDEX(x, y, z)
+    ];
+
     Block neighbor = blocks[
         CORNER_BLOCK_INDEX(x, y + 1, z)
     ];
 
-    if (isFullOccludingCube(neighbor))
-        return true;
-
     if (
         neighbor.type <= BLOCK_AIR ||
-        neighbor.type >= BLOCK_TYPE_COUNT ||
-        neighbor.shape != BLOCK_SHAPE_SLAB
+        neighbor.type >= BLOCK_TYPE_COUNT
     ) {
         return false;
     }
 
-    /*
-     * A slab above the current block only touches its top
-     * when the slab is inverted and reaches the cell bottom.
-     */
-    if (!neighbor.inverted)
-        return false;
+    const VoxelMaterial *currentMaterial =
+        voxelGetMaterial((BlockType)current.type);
 
-    if (neighbor.height != BLOCK_MAX_DIMENSION)
-        return false;
-
-    const VoxelMaterial *material =
+    const VoxelMaterial *neighborMaterial =
         voxelGetMaterial((BlockType)neighbor.type);
 
-    return material->occludesOpaque;
+    if (neighborMaterial->occludesOpaque)
+        return true;
+
+    return currentMaterial->translucent &&
+        neighborMaterial->translucent &&
+        neighbor.shape == BLOCK_SHAPE_SLAB;
 }
 
 static uint8_t getSlabFaceMask(
