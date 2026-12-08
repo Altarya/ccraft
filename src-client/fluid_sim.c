@@ -9,6 +9,7 @@
 
 #define FLUID_SIM_INTERVAL 0.1f
 #define FLUID_SIM_MAX_STEPS 4
+#define FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP 256
 
 /*
  * Ocean surface cells are generated with half a voxel of water.
@@ -830,15 +831,10 @@ void fluidSimulationActivateCorner(
                     cornerZ * CORNER_SIZE + z
                 };
 
-                fluidQueueCellAndNeighbors(
-                    &activeCells,
-                    coord
-                );
+                fluidCoordListPush(&activeCells, coord);
             }
         }
     }
-
-    fluidCoordListSortUnique(&activeCells);
 }
 
 void fluidSimulationWakeCorner(
@@ -881,11 +877,12 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
          * Phase one: plan transfers using the current state.
          * No fluid amounts are changed during this pass.
          */
-        for (
-            size_t i = 0;
-            i < activeCells.count;
-            ++i
-        ) {
+        size_t processCount = activeCells.count;
+
+        if (processCount > FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP)
+            processCount = FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP;
+
+        for (size_t i = 0; i < processCount; ++i) {
             FluidCoord coord = activeCells.items[i];
 
             FluidCellRef cell;
