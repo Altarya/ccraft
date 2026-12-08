@@ -4,6 +4,7 @@
 #include "gui.h"
 #include "luaengine.h"
 #include "renderer.h"
+#include "sound.h"
 #include "voxelWorld.h"
 #include "district.h"
 #include "corner.h"
@@ -5334,8 +5335,14 @@ static void gameUnload(void) {
     gameSceneList[MAIN_MENU].load();
 }
 
+soundObject loadingSound = {0};
+
 static void setupLoad(void) {
     setScene(LOADING);
+
+    loadingSound = loadSound("./resources/sounds/ext/hl1/ambience/zapmachine.ogg", false);
+
+    if (loadingSound.buffer) soundPlay(loadingSound, 0.5f, true);
 
     loadingFailed = false;
 
@@ -5402,6 +5409,10 @@ static void setupLoad(void) {
 }
 
 static void setupUnload(void) {
+    if (loadingSound.buffer) {
+        soundStop(loadingSound);
+        soundFree(&loadingSound);
+    }
     if (loadingScreenDoc) {
         setRmlDocDisplay(loadingScreenDoc, false);
         unloadRmlDoc(loadingScreenDoc);

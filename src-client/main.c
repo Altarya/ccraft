@@ -34,7 +34,7 @@ int main(int32_t _argc, char** _argv) {
 
     hmap_xxhash map = hmap_xxhash_init();
 
-    UUID4_STATE_T uuidState = uuid4_seed_string("gay");
+    UUID4_STATE_T uuidState = uuid4_seed_string("lesbian");
     worldSeed = uuidState;
     srand(worldSeed);
 

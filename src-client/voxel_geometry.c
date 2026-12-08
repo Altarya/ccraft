@@ -239,34 +239,34 @@ static void getFaceUV(
     float *v
 ) {
     if (normal.x < -0.5f) {
-        /* -X */
-        *u = p.z;
-        *v = p.y;
+        // -X
+        *u = -p.z;
+        *v = -p.y;
     }
     else if (normal.x > 0.5f) {
-        /* +X */
-        *u = -p.z;
-        *v = p.y;
+        // +X
+        *u = p.z;
+        *v = -p.y;
     }
     else if (normal.y < -0.5f) {
-        /* -Y */
+        // -Y
         *u = p.x;
         *v = -p.z;
     }
     else if (normal.y > 0.5f) {
-        /* +Y */
+        // +Y
         *u = p.x;
         *v = p.z;
     }
     else if (normal.z < -0.5f) {
-        /* -Z */
-        *u = -p.x;
-        *v = p.y;
+        // -Z
+        *u = p.x;
+        *v = -p.y;
     }
     else {
-        /* +Z */
-        *u = p.x;
-        *v = p.y;
+        // +Z
+        *u = -p.x;
+        *v = -p.y;
     }
 }
 
