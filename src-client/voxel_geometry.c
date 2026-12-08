@@ -861,16 +861,11 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
     float depth = (float)block.depth / BLOCK_UNITS_PER_VOXEL;
     float rise = height;
 
-    /*
-     * Center the footprint within the voxel.
-     * Rotation then swaps its orientation without moving it outside
-     * the voxel cell.
-     */
-    float x0 = (1.0f - width) * 0.5f;
-    float x1 = x0 + width;
+    float x0 = 0.0f;
+    float x1 = width;
 
-    float z0 = (1.0f - depth) * 0.5f;
-    float z1 = z0 + depth;
+    float z0 = 0.0f;
+    float z1 = depth;
 
     switch ((BlockShape)block.shape) {
         case BLOCK_SHAPE_CUBE:
