@@ -3,6 +3,9 @@
 #define VOXEL_WHITE_TEXTURE \
     { .u = 0.0f, .v = 0.0f, .width = 1.0f / 32.0f, .height = 1.0f / 32.0f }
 
+#define VOXEL_RANDOM_ALL_FACES \
+    ((1u << VOXEL_FACE_COUNT) - 1u)
+
 #define VOXEL_DEFAULT_TEXTURES \
     { \
         [VOXEL_FACE_NEG_X] = VOXEL_WHITE_TEXTURE, \
@@ -38,6 +41,9 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
             [VOXEL_FACE_NEG_Z] = 0,
             [VOXEL_FACE_POS_Z] = 0
         },
+        .randomTextureRotationMask =
+            (1u << VOXEL_FACE_NEG_Y) |
+            (1u << VOXEL_FACE_POS_Y)
     },
 
     [BLOCK_DIRT] = {
@@ -47,6 +53,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .collidable = true,
         .textureScale = 1.0f,
         .texturePath = "resources/textures/blocks/dirt.png",
+        .randomTextureRotationMask = VOXEL_RANDOM_ALL_FACES,
     },
 
     [BLOCK_STONE] = {
@@ -56,6 +63,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .collidable = true,
         .textureScale = 1.0f,
         .texturePath = "resources/textures/blocks/stone.png",
+        .randomTextureRotationMask = VOXEL_RANDOM_ALL_FACES,
     },
 
     [BLOCK_SAND] = {
@@ -65,6 +73,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .collidable = true,
         .textureScale = 1.0f,
         .texturePath = "resources/textures/blocks/sand.png",
+        .randomTextureRotationMask = VOXEL_RANDOM_ALL_FACES,
     },
 
     [BLOCK_WATER] = {
@@ -130,5 +139,48 @@ bool voxelSetMaterialFaceTexture(
     }
 
     materials[type].textures[face] = rect;
+    return true;
+}
+
+bool voxelSetMaterialFaceRotation(
+    BlockType type,
+    VoxelFace face,
+    uint8_t quarterTurns
+) {
+    if (
+        type <= BLOCK_AIR ||
+        type >= BLOCK_TYPE_COUNT ||
+        face < 0 ||
+        face >= VOXEL_FACE_COUNT ||
+        quarterTurns >= 4
+    ) {
+        return false;
+    }
+
+    materials[type].textureRotation[face] = quarterTurns;
+    return true;
+}
+
+bool voxelSetMaterialFaceRandomRotation(
+    BlockType type,
+    VoxelFace face,
+    bool enabled
+) {
+    if (
+        type <= BLOCK_AIR ||
+        type >= BLOCK_TYPE_COUNT ||
+        face < 0 ||
+        face >= VOXEL_FACE_COUNT
+    ) {
+        return false;
+    }
+
+    const uint8_t bit = (uint8_t)(1u << face);
+
+    if (enabled)
+        materials[type].randomTextureRotationMask |= bit;
+    else
+        materials[type].randomTextureRotationMask &= (uint8_t)~bit;
+
     return true;
 }

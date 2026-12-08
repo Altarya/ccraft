@@ -1,6 +1,15 @@
 
 #include "voxel_geometry.h"
 
+#define VOXEL_MASK_TYPE(value) \
+    ((uint8_t)((value) & 0xFFu))
+
+#define VOXEL_MASK_ROTATION(value) \
+    ((uint8_t)(((value) >> 8) & 3u))
+
+#define VOXEL_MAKE_MASK(type, rotation) \
+    ((uint16_t)(type) | ((uint16_t)(rotation) << 8))
+
 typedef struct {
     Mesh mesh;
     uint32_t vertexCapacity;
@@ -230,34 +239,105 @@ static void getFaceUV(
     float *v
 ) {
     if (normal.x < -0.5f) {
-        // -X
-        *u = -p.z;
-        *v = p.y;
-    }
-    else if (normal.x > 0.5f) {
-        // +X
+        /* -X */
         *u = p.z;
         *v = p.y;
     }
+    else if (normal.x > 0.5f) {
+        /* +X */
+        *u = -p.z;
+        *v = p.y;
+    }
     else if (normal.y < -0.5f) {
-        // -Y
+        /* -Y */
         *u = p.x;
         *v = -p.z;
     }
     else if (normal.y > 0.5f) {
-        // +Y
+        /* +Y */
         *u = p.x;
         *v = p.z;
     }
     else if (normal.z < -0.5f) {
-        // -Z
-        *u = p.x;
+        /* -Z */
+        *u = -p.x;
         *v = p.y;
     }
     else {
-        // +Z
-        *u = -p.x;
+        /* +Z */
+        *u = p.x;
         *v = p.y;
+    }
+}
+
+static uint32_t hashTexturePosition(
+    int x,
+    int y,
+    int z,
+    VoxelFace face
+) {
+    uint32_t h =
+        (uint32_t)x * 0x8DA6B343u ^
+        (uint32_t)y * 0xD8163841u ^
+        (uint32_t)z * 0xCB1AB31Fu ^
+        (uint32_t)face * 0x165667B1u;
+
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+
+    return h;
+}
+
+static uint8_t getMaterialTextureRotation(
+    const VoxelMaterial *material,
+    VoxelFace face,
+    int x,
+    int y,
+    int z
+) {
+    if (!material || face < 0 || face >= VOXEL_FACE_COUNT)
+        return 0;
+
+    uint8_t rotation = material->textureRotation[face] & 3u;
+
+    if (material->randomTextureRotationMask & (1u << face)) {
+        rotation += (uint8_t)(
+            hashTexturePosition(x, y, z, face) & 3u
+        );
+    }
+
+    return rotation & 3u;
+}
+
+static void rotateTextureUV(Vertex3D *vertex, uint8_t rotation)
+{
+    if (!vertex)
+        return;
+
+    float u = vertex->u;
+    float v = vertex->v;
+
+    switch (rotation & 3u) {
+        case 1:
+            vertex->u = v;
+            vertex->v = -u;
+            break;
+
+        case 2:
+            vertex->u = -u;
+            vertex->v = -v;
+            break;
+
+        case 3:
+            vertex->u = -v;
+            vertex->v = u;
+            break;
+
+        default:
+            break;
     }
 }
 
@@ -881,9 +961,10 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
         return false;
     }
 
-    /*
+        /*
      * Rotate all generated vertices after constructing the shape.
-     * This also rotates ramp and slope directions.
+     * UVs are projected after rotation so that every face uses
+     * the same orientation as the greedy cube mesher.
      */
     for (uint32_t i = 0; i < builder.mesh.vertexCount; ++i) {
         Vertex3D *v = &builder.mesh.vertices[i];
@@ -906,6 +987,13 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
         v->nz = normal.z;
 
         VoxelFace face = getFaceFromNormal(normal);
+
+        getFaceUV(
+            point(v->x, v->y, v->z),
+            normal,
+            &v->u,
+            &v->v
+        );
 
         VoxelAtlasRect atlasRect = getFaceAtlasRect(
             material,
@@ -1251,6 +1339,7 @@ static void addIndexedQuad(
     GeometryPoint d,
     GeometryPoint normal,
     VoxelAtlasRect atlasRect,
+    uint8_t textureRotation,
     float r,
     float g,
     float blue
@@ -1268,18 +1357,12 @@ static void addIndexedQuad(
         a, b, c, d
     };
 
-    const float uvWidth = pointDistance(points[0], points[1]);
-    const float uvHeight = pointDistance(points[0], points[3]);
-
-    const float uv[4][2] = {
-        { 0.0f,    0.0f },
-        { uvWidth, 0.0f },
-        { uvWidth, uvHeight },
-        { 0.0f,    uvHeight }
-    };
-
     for (int i = 0; i < 4; ++i) {
         Vertex3D *v = &builder->mesh.vertices[base + i];
+
+        float u, texV;
+
+        getFaceUV(points[i], normal, &u, &texV);
 
         *v = (Vertex3D) {
             .x = points[i].x,
@@ -1290,8 +1373,8 @@ static void addIndexedQuad(
             .ny = normal.y,
             .nz = normal.z,
 
-            .u = uv[i][0],
-            .v = uv[i][1],
+            .u = u,
+            .v = texV,
 
             .r = r,
             .g = g,
@@ -1301,14 +1384,12 @@ static void addIndexedQuad(
             .atlasU = atlasRect.u,
             .atlasV = atlasRect.v,
             .atlasWidth = atlasRect.width,
-            .atlasHeight = atlasRect.height,
+            .atlasHeight = atlasRect.height
         };
+
+        rotateTextureUV(v, textureRotation);
     }
 
-    /*
-     * Preserve the winding convention used by the existing
-     * full-cube geometry.
-     */
     uint32_t *indices =
         &builder->mesh.indices[builder->mesh.indexCount];
 
@@ -1332,7 +1413,8 @@ static void emitGreedySlabTopFace(
     int z,
     int width,
     int depth,
-    uint8_t blockType
+    uint8_t blockType,
+    uint8_t textureRotation
 ) {
     float r, g, blue;
 
@@ -1375,6 +1457,7 @@ static void emitGreedySlabTopFace(
         a, b, c, d,
         point(0.0f, 1.0f, 0.0f),
         atlasRect,
+        textureRotation,
         r, g, blue
     );
 }
@@ -1394,7 +1477,8 @@ static void emitGreedyCubeFace(
     int v,
     int width,
     int height,
-    uint8_t blockType
+    uint8_t blockType,
+    uint8_t textureRotation
 ) {
     float r, g, blue;
 
@@ -1467,7 +1551,13 @@ static void emitGreedyCubeFace(
 
             normal = point(0.0f, 1.0f, 0.0f);
         }
-    } else {
+    }
+
+    /*
+     * Axis 2: Z-facing surfaces.
+     * U = X, V = Y.
+     */
+    else {
         float z = (float)(side < 0 ? slice : slice + 1);
 
         float x0 = (float)u;
@@ -1515,8 +1605,11 @@ static void emitGreedyCubeFace(
             : VOXEL_FACE_POS_Z;
     }
 
-    VoxelAtlasRect atlasRect = getFaceAtlasRect(material, face);
-    
+    VoxelAtlasRect atlasRect = getFaceAtlasRect(
+        material,
+        face
+    );
+
     builder->alpha = material->opacity;
 
     addIndexedQuad(
@@ -1524,6 +1617,7 @@ static void emitGreedyCubeFace(
         a, b, c, d,
         normal,
         atlasRect,
+        textureRotation,
         r, g, blue
     );
 }
@@ -1534,7 +1628,7 @@ static void buildGreedyCubeFaces(
     bool translucentBatch,
     bool collidableOnly
 ) {
-    uint8_t mask[CORNER_SIZE * CORNER_SIZE];
+    uint16_t mask[CORNER_SIZE * CORNER_SIZE];
 
     /*
      * Process all three axes, both directions, and every
@@ -1615,7 +1709,34 @@ static void buildGreedyCubeFaces(
                         if (!shouldRenderCubeFace(block, neighbor))
                             continue;
 
-                        mask[v * CORNER_SIZE + u] = block.type;
+                        VoxelFace face;
+
+                        if (axis == 0) {
+                            face = side < 0
+                                ? VOXEL_FACE_NEG_X
+                                : VOXEL_FACE_POS_X;
+                        }
+                        else if (axis == 1) {
+                            face = side < 0
+                                ? VOXEL_FACE_NEG_Y
+                                : VOXEL_FACE_POS_Y;
+                        }
+                        else {
+                            face = side < 0
+                                ? VOXEL_FACE_NEG_Z
+                                : VOXEL_FACE_POS_Z;
+                        }
+
+                        uint8_t rotation = collidableOnly
+                            ? 0
+                            : getMaterialTextureRotation(
+                                material,
+                                face,
+                                x, y, z
+                            );
+
+                        mask[v * CORNER_SIZE + u] =
+                            VOXEL_MAKE_MASK(block.type, rotation);
                     }
                 }
 
@@ -1625,8 +1746,15 @@ static void buildGreedyCubeFaces(
                  */
                 for (int v = 0; v < CORNER_SIZE; ++v) {
                     for (int u = 0; u < CORNER_SIZE;) {
-                        uint8_t blockType =
-                            mask[v * CORNER_SIZE + u];
+                        uint16_t maskValue = mask[v * CORNER_SIZE + u];
+
+                        if (maskValue == 0) {
+                            ++u;
+                            continue;
+                        }
+
+                        uint8_t blockType = VOXEL_MASK_TYPE(maskValue);
+                        uint8_t textureRotation = VOXEL_MASK_ROTATION(maskValue);
 
                         if (blockType == BLOCK_AIR) {
                             ++u;
@@ -1702,7 +1830,8 @@ static void buildGreedyCubeFaces(
                             v,
                             width,
                             height,
-                            blockType
+                            blockType,
+                            textureRotation
                         );
 
                         if (builder->failed)
@@ -1722,7 +1851,7 @@ static void buildGreedySlabTopFaces(
     bool translucentBatch,
     bool collidableOnly
 ) {
-    uint8_t mask[CORNER_SIZE * CORNER_SIZE];
+    uint16_t mask[CORNER_SIZE * CORNER_SIZE];
 
     /*
      * A slab's top face can occur at any of ten vertical
@@ -1737,6 +1866,13 @@ static void buildGreedySlabTopFaces(
         ) {
             memset(mask, 0, sizeof(mask));
 
+            /*
+             * Construct the visibility mask.
+             *
+             * Each entry contains:
+             *   - block type in the low byte
+             *   - texture rotation in bits 8-9
+             */
             for (int z = 0; z < CORNER_SIZE; ++z) {
                 for (int x = 0; x < CORNER_SIZE; ++x) {
                     Block block = blocks[
@@ -1770,40 +1906,67 @@ static void buildGreedySlabTopFaces(
                         continue;
 
                     uint8_t faceMask = getSlabFaceMask(
-                        blocks, block, x, y, z
+                        blocks,
+                        block,
+                        x, y, z
                     );
 
                     if (!(faceMask & BOX_FACE_TOP))
                         continue;
 
-                    mask[z * CORNER_SIZE + x] = block.type;
+                    uint8_t textureRotation =
+                        getMaterialTextureRotation(
+                            material,
+                            VOXEL_FACE_POS_Y,
+                            x, y, z
+                        );
+
+                    mask[z * CORNER_SIZE + x] =
+                        VOXEL_MAKE_MASK(
+                            block.type,
+                            textureRotation
+                        );
                 }
             }
 
             /*
              * Greedily merge adjacent top faces with the
-             * same block type and vertical position.
+             * same block type, rotation and vertical position.
              */
             for (int z = 0; z < CORNER_SIZE; ++z) {
                 for (int x = 0; x < CORNER_SIZE;) {
-                    uint8_t blockType =
+                    uint16_t maskValue =
                         mask[z * CORNER_SIZE + x];
+
+                    uint8_t blockType =
+                        VOXEL_MASK_TYPE(maskValue);
+
+                    uint8_t textureRotation =
+                        VOXEL_MASK_ROTATION(maskValue);
 
                     if (blockType == BLOCK_AIR) {
                         ++x;
                         continue;
                     }
 
+                    /*
+                     * Find the maximum horizontal width.
+                     */
                     int width = 1;
 
                     while (
                         x + width < CORNER_SIZE &&
-                        mask[z * CORNER_SIZE + x + width]
-                            == blockType
+                        mask[
+                            z * CORNER_SIZE + x + width
+                        ] == maskValue
                     ) {
                         ++width;
                     }
 
+                    /*
+                     * Extend the rectangle in depth while
+                     * every cell has the exact same mask value.
+                     */
                     int depth = 1;
 
                     for (;;) {
@@ -1817,7 +1980,7 @@ static void buildGreedySlabTopFaces(
                                 mask[
                                     (z + depth) * CORNER_SIZE +
                                     x + dx
-                                ] != blockType
+                                ] != maskValue
                             ) {
                                 matches = false;
                                 break;
@@ -1830,12 +1993,15 @@ static void buildGreedySlabTopFaces(
                         ++depth;
                     }
 
+                    /*
+                     * Consume the rectangle.
+                     */
                     for (int dz = 0; dz < depth; ++dz) {
                         for (int dx = 0; dx < width; ++dx) {
                             mask[
                                 (z + dz) * CORNER_SIZE +
                                 x + dx
-                            ] = BLOCK_AIR;
+                            ] = 0;
                         }
                     }
 
@@ -1847,7 +2013,8 @@ static void buildGreedySlabTopFaces(
                         z,
                         width,
                         depth,
-                        blockType
+                        blockType,
+                        textureRotation
                     );
 
                     if (builder->failed)
@@ -2045,6 +2212,28 @@ static bool voxelBuildMeshInternal(
                     faceMask
                 )) {
                     goto fail;
+                }
+
+                if (buildRenderMesh) {
+                    for (uint32_t i = 0; i < geometry.vertexCount; ++i) {
+                        Vertex3D *vertex = &geometry.vertices[i];
+
+                        GeometryPoint normal = point(
+                            vertex->nx,
+                            vertex->ny,
+                            vertex->nz
+                        );
+
+                        VoxelFace face = getFaceFromNormal(normal);
+
+                        uint8_t rotation = getMaterialTextureRotation(
+                            material,
+                            face,
+                            x, y, z
+                        );
+
+                        rotateTextureUV(vertex, rotation);
+                    }
                 }
 
                 bool success = true;
