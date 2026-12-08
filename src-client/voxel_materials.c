@@ -31,12 +31,12 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .textureScale = 1.0f,
         .texturePath = "resources/textures/blocks/grass.png",
         .faceTextureSlot = {
-            [VOXEL_FACE_NEG_X] = 1,
-            [VOXEL_FACE_POS_X] = 1,
+            [VOXEL_FACE_NEG_X] = 0,
+            [VOXEL_FACE_POS_X] = 0,
             [VOXEL_FACE_NEG_Y] = 2,
-            [VOXEL_FACE_POS_Y] = 0,
-            [VOXEL_FACE_NEG_Z] = 1,
-            [VOXEL_FACE_POS_Z] = 1
+            [VOXEL_FACE_POS_Y] = 1,
+            [VOXEL_FACE_NEG_Z] = 0,
+            [VOXEL_FACE_POS_Z] = 0
         },
     },
 
@@ -73,7 +73,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .occludesOpaque = false,
         .collidable = false,
         .textureScale = 1.0f,
-        .textures = {VOXEL_WHITE_TEXTURE},
+        .texturePath = "resources/textures/blocks/water.png",
     },
 
     [BLOCK_CLOUD] = {
@@ -82,7 +82,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .occludesOpaque = false,
         .collidable = true,
         .textureScale = 1.0f,
-        .textures = {VOXEL_WHITE_TEXTURE},
+        .texturePath = "resources/textures/blocks/cloud.png",
     }
 };
 

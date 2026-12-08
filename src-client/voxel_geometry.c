@@ -23,6 +23,15 @@ enum {
     BOX_FACE_ALL    = (1u << 6) - 1u
 };
 
+static float pointDistance(GeometryPoint a, GeometryPoint b)
+{
+    float dx = b.x - a.x;
+    float dy = b.y - a.y;
+    float dz = b.z - a.z;
+
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+
 static GeometryPoint point(float x, float y, float z)
 {
     return (GeometryPoint){ x, y, z };
@@ -1200,8 +1209,6 @@ static void addIndexedQuad(
     GeometryPoint d,
     GeometryPoint normal,
     VoxelAtlasRect atlasRect,
-    float uvWidth,
-    float uvHeight,
     float r,
     float g,
     float blue
@@ -1218,6 +1225,9 @@ static void addIndexedQuad(
     GeometryPoint points[4] = {
         a, b, c, d
     };
+
+    const float uvWidth = pointDistance(points[0], points[1]);
+    const float uvHeight = pointDistance(points[0], points[3]);
 
     const float uv[4][2] = {
         { 0.0f,    0.0f },
@@ -1323,8 +1333,6 @@ static void emitGreedySlabTopFace(
         a, b, c, d,
         point(0.0f, 1.0f, 0.0f),
         atlasRect,
-        (float)width,
-        (float)depth,
         r, g, blue
     );
 }
@@ -1474,8 +1482,6 @@ static void emitGreedyCubeFace(
         a, b, c, d,
         normal,
         atlasRect,
-        (float)width,
-        (float)height,
         r, g, blue
     );
 }
