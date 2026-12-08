@@ -1,5 +1,6 @@
 #include "selection.h"
 #include "voxel_geometry.h"
+#include "camera.h"
 
 vec3 blockPalette[BLOCK_TYPE_COUNT] = {
     [BLOCK_AIR]   = {   0,   0,   0 },
@@ -987,17 +988,44 @@ void selectionRender(const VoxelSelection *selection) {
     if (!selection || !selection->initialized || !selection->hasHit)
         return;
 
-    mat4 voxelTransform;
-    glm_mat4_identity(voxelTransform);
+    vec3 cameraEye;
 
-    voxelTransform[3][0] = (float)selection->hit.x;
-    voxelTransform[3][1] = (float)selection->hit.y;
-    voxelTransform[3][2] = (float)selection->hit.z;
+    glm_vec3_copy(camera.position, cameraEye);
+
+    cameraEye[1] +=
+        camera.bobVertical +
+        camera.landOffset +
+        camera.traversalOffset;
+
+    cameraEye[0] += camera.right[0] * camera.bobLateral;
+    cameraEye[2] += camera.right[2] * camera.bobLateral;
+
+    mat4 relativeView;
+
+    glm_mat4_copy(camera.view, relativeView);
+
+    relativeView[3][0] = 0.0f;
+    relativeView[3][1] = 0.0f;
+    relativeView[3][2] = 0.0f;
+
+    bgfx_set_view_transform(GAME_EFFECTS_VIEW, &relativeView[0][0], &camera.proj[0][0]);
 
     mat4 transform;
 
     if (selection->hit.source == VOXEL_SOURCE_TERRAIN) {
-        glm_mat4_copy(voxelTransform, transform);
+        glm_mat4_identity(transform);
+
+        transform[3][0] = (float)(
+            (double)selection->hit.x - (double)cameraEye[0]
+        );
+
+        transform[3][1] = (float)(
+            (double)selection->hit.y - (double)cameraEye[1]
+        );
+
+        transform[3][2] = (float)(
+            (double)selection->hit.z - (double)cameraEye[2]
+        );
     }
     else if (selection->hit.source == VOXEL_SOURCE_ASSEMBLY) {
         VoxelAssembly *assembly = voxelWorldFindAssembly(
@@ -1025,11 +1053,28 @@ void selectionRender(const VoxelSelection *selection) {
         };
 
         mat4 bodyMatrix;
+
         glm_quat_mat4(rotation, bodyMatrix);
 
-        bodyMatrix[3][0] = (float)bodyTransform.p.x;
-        bodyMatrix[3][1] = (float)bodyTransform.p.y;
-        bodyMatrix[3][2] = (float)bodyTransform.p.z;
+        bodyMatrix[3][0] = (float)(
+            bodyTransform.p.x - (double)cameraEye[0]
+        );
+
+        bodyMatrix[3][1] = (float)(
+            bodyTransform.p.y - (double)cameraEye[1]
+        );
+
+        bodyMatrix[3][2] = (float)(
+            bodyTransform.p.z - (double)cameraEye[2]
+        );
+
+        mat4 voxelTransform;
+
+        glm_mat4_identity(voxelTransform);
+
+        voxelTransform[3][0] = (float)selection->hit.x;
+        voxelTransform[3][1] = (float)selection->hit.y;
+        voxelTransform[3][2] = (float)selection->hit.z;
 
         glm_mat4_mul(
             bodyMatrix,
@@ -1041,19 +1086,6 @@ void selectionRender(const VoxelSelection *selection) {
         return;
     }
 
-    rendererDrawMesh(
-        &selection->outline,
-        basicProgram,
-        0,
-        transform,
-        NULL
-    );
-
-    rendererDrawMeshTranslucent(
-        &selection->face,
-        basicProgram,
-        0,
-        transform,
-        NULL
-    );
+    rendererDrawMesh(&selection->outline, basicProgram, GAME_EFFECTS_VIEW, transform, NULL);
+    rendererDrawMeshTranslucent(&selection->face, basicProgram, GAME_EFFECTS_VIEW, transform, NULL);
 }

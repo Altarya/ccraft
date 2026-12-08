@@ -4028,13 +4028,7 @@ static void renderPhysicsTestBody(
     transform[3][1] = (float)bodyTransform.p.y;
     transform[3][2] = (float)bodyTransform.p.z;
 
-    rendererDrawMesh(
-        mesh,
-        basicProgram,
-        0,
-        transform,
-        tex
-    );
+    rendererDrawMesh(mesh, basicProgram, GAME_VIEW, transform, tex);
 }
 
 static void renderVoxelAssembly(const VoxelAssembly *assembly) {
@@ -4085,21 +4079,8 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
 
     const GPUTexture *atlas = voxelAtlasGetTexture();
 
-    rendererDrawMesh(
-        &assembly->opaqueGpuMesh,
-        basicProgram,
-        0,
-        transform,
-        atlas
-    );
-
-    rendererDrawMeshTranslucent(
-        &assembly->translucentGpuMesh,
-        basicProgram,
-        0,
-        transform,
-        atlas
-    );
+    rendererDrawMesh(&assembly->opaqueGpuMesh, basicProgram, GAME_VIEW, transform, atlas);
+    rendererDrawMeshTranslucent(&assembly->translucentGpuMesh, basicProgram, GAME_VIEW, transform, atlas);
 }
 
 // --------------------------------------------------
@@ -5479,63 +5460,19 @@ static void gameRender(void) {
 
         mat4 transform;
 
-        transformMesh(
-            transform,
-            physicsTestPlatformPosition,
-            rotation,
-            scale
-        );
+        transformMesh(transform, physicsTestPlatformPosition, rotation, scale);
 
-        rendererDrawMesh(
-            &physicsTestMeshes[0],
-            basicProgram,
-            0,
-            transform,
-            NULL
-        );
+        rendererDrawMesh(&physicsTestMeshes[0], basicProgram, GAME_VIEW, transform, NULL);
 
-        renderPhysicsTestBody(
-            physicsTestBodies[0],
-            &physicsTestMeshes[1],
-            NULL
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[1],
-            &physicsTestMeshes[2],
-            NULL
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[2],
-            &physicsTestMeshes[3],
-            NULL
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[3],
-            &physicsTestMeshes[5],
-            NULL
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[4],
-            &physicsTestMeshes[6],
-            NULL
-        );
-    
-        renderPhysicsTestBody(
-            physicsTestBodies[5],
-            &physicsTestMeshes[7],
-            NULL
-        );
+        renderPhysicsTestBody(physicsTestBodies[0], &physicsTestMeshes[1], NULL);
+        renderPhysicsTestBody(physicsTestBodies[1], &physicsTestMeshes[2], NULL);
+        renderPhysicsTestBody(physicsTestBodies[2], &physicsTestMeshes[3], NULL);
+        renderPhysicsTestBody(physicsTestBodies[3], &physicsTestMeshes[5], NULL);
+        renderPhysicsTestBody(physicsTestBodies[4], &physicsTestMeshes[6], NULL);
+        renderPhysicsTestBody(physicsTestBodies[5], &physicsTestMeshes[7], NULL);
 
         for (int i = 0; i < thrownCubeCount; ++i) {
-            renderPhysicsTestBody(
-                thrownCubes[i],
-                &physicsTestMeshes[4],
-                &testTexture
-            );
+            renderPhysicsTestBody(thrownCubes[i], &physicsTestMeshes[4], &testTexture);
         }
     }
 
@@ -5583,22 +5520,8 @@ static void gameRender(void) {
             );
 
             const GPUTexture *atlas = voxelAtlasGetTexture();
-
-            rendererDrawMesh(
-                &corner->opaqueGpuMesh,
-                basicProgram,
-                0,
-                transform,
-                atlas
-            );
-
-            rendererDrawMeshTranslucent(
-                &corner->translucentGpuMesh,
-                basicProgram,
-                0,
-                transform,
-                atlas
-            );
+            rendererDrawMesh(&corner->opaqueGpuMesh, basicProgram, GAME_VIEW, transform, atlas);
+            rendererDrawMeshTranslucent(&corner->translucentGpuMesh, basicProgram, GAME_VIEW, transform, atlas);
         }
     }
 

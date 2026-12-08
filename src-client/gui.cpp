@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "camera.h"
 #include <RmlUi_Platform_SDL.h>
 #include <SDL3_image/SDL_image.h>
 
@@ -359,7 +360,7 @@ void RmlUi_Renderer_bgfx::SetScissorRegion(Rml::Rectanglei region) {
 
 void* initRmlUi(void **_rendererptr, void *_window, lua_State *_L) {
     renderer = new RmlUi_Renderer_bgfx(
-        1,
+        GUI_VIEW,
         1280,
         720,
         "resources/shaders/gl/vs_rmlui.bin",

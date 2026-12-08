@@ -84,15 +84,18 @@ int main(int32_t _argc, char** _argv) {
         mouseRect.x = mouseRect.y = -1000; // ensure it's offscreen at startup
         mouseRect.w = mouseRect.h = 50;
 
-        bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
-        bgfx_set_view_clear(1, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+        bgfx_set_view_clear(GAME_VIEW, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+        bgfx_set_view_clear(GAME_EFFECTS_VIEW, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+        bgfx_set_view_clear(GUI_VIEW, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-        bgfx_set_view_rect(0, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
-        bgfx_set_view_rect(1, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+        bgfx_set_view_rect(GAME_VIEW, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+        bgfx_set_view_rect(GAME_EFFECTS_VIEW, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
+        bgfx_set_view_mode(GAME_EFFECTS_VIEW, BGFX_VIEW_MODE_SEQUENTIAL);
+        bgfx_set_view_rect(GUI_VIEW, 0, 0, (uint16_t)1280, (uint16_t)720, 0.0f, 1.0f);
         bgfx_set_state(BGFX_STATE_WRITE_RGB|BGFX_STATE_WRITE_A|BGFX_STATE_BLEND_FUNC(BGFX_STATE_BLEND_ONE, BGFX_STATE_BLEND_INV_SRC_ALPHA), 0x000000ff);
-        bgfx_set_view_mode(1, BGFX_VIEW_MODE_SEQUENTIAL);
-        bgfx_set_view_frame_buffer(1, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE);
-        bgfx_set_view_scissor(1, 0, 0, 0, 0);
+        bgfx_set_view_mode(GUI_VIEW, BGFX_VIEW_MODE_SEQUENTIAL);
+        bgfx_set_view_frame_buffer(GUI_VIEW, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE);
+        bgfx_set_view_scissor(GUI_VIEW, 0, 0, 0, 0);
 
         rendererInit();
 
@@ -170,11 +173,13 @@ int main(int32_t _argc, char** _argv) {
             }
             gameSceneList[gameState].tick();
 
-            bgfx_set_view_clear(0, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
-            bgfx_set_view_clear(1, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
+            bgfx_set_view_clear(GAME_VIEW, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
+            bgfx_set_view_clear(GAME_EFFECTS_VIEW, 0, 0x5994FFFF, 1.0f, 0);
+            bgfx_set_view_clear(GUI_VIEW, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
-            bgfx_set_view_rect(0, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
-            bgfx_set_view_rect(1, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
+            bgfx_set_view_rect(GAME_VIEW, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
+            bgfx_set_view_rect(GAME_EFFECTS_VIEW, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
+            bgfx_set_view_rect(GUI_VIEW, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
 
             switch(gameState) {
                 case MAIN_MENU:
@@ -182,9 +187,9 @@ int main(int32_t _argc, char** _argv) {
                     transformMesh(sphere_transform, sphere_position, cube_rotation, cube_scale);
                     transformMesh(plane_transform, plane_position, cube_rotation, cube_scale);
 
-                    rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &testTexture);
-                    rendererDrawMesh(&sphereGPU, basicProgram, 0, sphere_transform, NULL);
-                    rendererDrawMesh(&planeGPU, basicProgram, 0, plane_transform, NULL);
+                    rendererDrawMesh(&cubeGPU, basicProgram, GAME_VIEW, cube_transform, &testTexture);
+                    rendererDrawMesh(&sphereGPU, basicProgram, GAME_VIEW, sphere_transform, NULL);
+                    rendererDrawMesh(&planeGPU, basicProgram, GAME_VIEW, plane_transform, NULL);
 
                     gameSceneList[MAIN_MENU].render();
                 break;
@@ -196,7 +201,7 @@ int main(int32_t _argc, char** _argv) {
 
                     transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
 
-                    rendererDrawMesh(&cubeGPU, basicProgram, 0, cube_transform, &testTexture);
+                    rendererDrawMesh(&cubeGPU, basicProgram, GAME_VIEW, cube_transform, &testTexture);
 
                     gameSceneList[LOADING].render();
                 break;
@@ -208,11 +213,12 @@ int main(int32_t _argc, char** _argv) {
                 break;
             }
 
-            bgfx_touch(0);
-            bgfx_touch(1);
+            bgfx_touch(GAME_VIEW);
+            bgfx_touch(GAME_EFFECTS_VIEW);
+            bgfx_touch(GUI_VIEW);
 
-            bgfx_set_view_transform(0, &camera.view[0][0], &camera.proj[0][0]);
-            bgfx_set_view_transform(1, &camera.hud[0][0], &camera.hudproj[0][0]);
+            bgfx_set_view_transform(GAME_VIEW, &camera.view[0][0], &camera.proj[0][0]);
+            bgfx_set_view_transform(GUI_VIEW, &camera.hud[0][0], &camera.hudproj[0][0]);
 
             debugLoop();
 
@@ -220,7 +226,7 @@ int main(int32_t _argc, char** _argv) {
 
             updateRmlUi(RmlContext);
 
-            bgfx_frame(false);
+            bgfx_frame(0);
 
             mouse.delta[0] = 0.0f;
             mouse.delta[1] = 0.0f;

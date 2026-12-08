@@ -3,6 +3,12 @@
 
 #include "commonHeaders.h"
 
+typedef enum {
+    GAME_VIEW = 0,
+    GAME_EFFECTS_VIEW,
+    GUI_VIEW,
+} renderView;
+
 enum FrustumPlanes {
     LEFT_FRUSTUM = 0,
     RIGHT_FRUSTUM,
