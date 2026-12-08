@@ -1060,6 +1060,55 @@ static void addIndexedQuad(
     builder->mesh.indexCount += 6;
 }
 
+static void emitGreedySlabTopFace(
+    GeometryBuilder *builder,
+    int y,
+    int topOffset,
+    int x,
+    int z,
+    int width,
+    int depth,
+    uint8_t blockType
+) {
+    float r, g, blue;
+
+    getBlockColor(
+        (BlockType)blockType,
+        &r, &g, &blue
+    );
+
+    float topY = (float)y +
+        (float)topOffset / BLOCK_UNITS_PER_VOXEL;
+
+    GeometryPoint a = point(
+        (float)x, topY, (float)z
+    );
+
+    GeometryPoint b = point(
+        (float)x, topY, (float)(z + depth)
+    );
+
+    GeometryPoint c = point(
+        (float)(x + width), topY, (float)(z + depth)
+    );
+
+    GeometryPoint d = point(
+        (float)(x + width), topY, (float)z
+    );
+
+    builder->alpha =
+        voxelGetMaterial((BlockType)blockType)->opacity;
+
+    addIndexedQuad(
+        builder,
+        a, b, c, d,
+        point(0.0f, 1.0f, 0.0f),
+        (float)width,
+        (float)depth,
+        r, g, blue
+    );
+}
+
 /*
  * Builds only the exposed faces of a full cube.
  *
@@ -1369,6 +1418,139 @@ static void buildGreedyCubeFaces(
     }
 }
 
+static void buildGreedySlabTopFaces(
+    GeometryBuilder *builder,
+    const Block blocks[CORNER_PADDED_VOLUME]
+) {
+    uint8_t mask[CORNER_SIZE * CORNER_SIZE];
+
+    /*
+     * A slab's top face can occur at any of ten vertical
+     * offsets within its cell. Process each offset separately
+     * so faces at different heights are never merged.
+     */
+    for (int y = 0; y < CORNER_SIZE; ++y) {
+        for (
+            int topOffset = 1;
+            topOffset <= BLOCK_MAX_DIMENSION;
+            ++topOffset
+        ) {
+            memset(mask, 0, sizeof(mask));
+
+            for (int z = 0; z < CORNER_SIZE; ++z) {
+                for (int x = 0; x < CORNER_SIZE; ++x) {
+                    Block block = blocks[
+                        CORNER_BLOCK_INDEX(x, y, z)
+                    ];
+
+                    if (
+                        block.type <= BLOCK_AIR ||
+                        block.type >= BLOCK_TYPE_COUNT ||
+                        block.shape != BLOCK_SHAPE_SLAB ||
+                        block.width != BLOCK_MAX_DIMENSION ||
+                        block.depth != BLOCK_MAX_DIMENSION
+                    ) {
+                        continue;
+                    }
+
+                    int blockTopOffset = block.inverted
+                        ? BLOCK_MAX_DIMENSION
+                        : block.height;
+
+                    if (blockTopOffset != topOffset)
+                        continue;
+
+                    uint8_t faceMask = getSlabFaceMask(
+                        blocks, block, x, y, z
+                    );
+
+                    if (!(faceMask & BOX_FACE_TOP))
+                        continue;
+
+                    mask[z * CORNER_SIZE + x] = block.type;
+                }
+            }
+
+            /*
+             * Greedily merge adjacent top faces with the
+             * same block type and vertical position.
+             */
+            for (int z = 0; z < CORNER_SIZE; ++z) {
+                for (int x = 0; x < CORNER_SIZE;) {
+                    uint8_t blockType =
+                        mask[z * CORNER_SIZE + x];
+
+                    if (blockType == BLOCK_AIR) {
+                        ++x;
+                        continue;
+                    }
+
+                    int width = 1;
+
+                    while (
+                        x + width < CORNER_SIZE &&
+                        mask[z * CORNER_SIZE + x + width]
+                            == blockType
+                    ) {
+                        ++width;
+                    }
+
+                    int depth = 1;
+
+                    for (;;) {
+                        if (z + depth >= CORNER_SIZE)
+                            break;
+
+                        bool matches = true;
+
+                        for (int dx = 0; dx < width; ++dx) {
+                            if (
+                                mask[
+                                    (z + depth) * CORNER_SIZE +
+                                    x + dx
+                                ] != blockType
+                            ) {
+                                matches = false;
+                                break;
+                            }
+                        }
+
+                        if (!matches)
+                            break;
+
+                        ++depth;
+                    }
+
+                    for (int dz = 0; dz < depth; ++dz) {
+                        for (int dx = 0; dx < width; ++dx) {
+                            mask[
+                                (z + dz) * CORNER_SIZE +
+                                x + dx
+                            ] = BLOCK_AIR;
+                        }
+                    }
+
+                    emitGreedySlabTopFace(
+                        builder,
+                        y,
+                        topOffset,
+                        x,
+                        z,
+                        width,
+                        depth,
+                        blockType
+                    );
+
+                    if (builder->failed)
+                        return;
+
+                    x += width;
+                }
+            }
+        }
+    }
+}
+
 static bool appendMesh(
     GeometryBuilder *builder,
     const Mesh *source,
@@ -1495,6 +1677,8 @@ bool voxelBuildMeshFromBlocks(
      */
     buildGreedyCubeFaces(&opaque, blocks, false);
     buildGreedyCubeFaces(&translucent, blocks, true);
+    buildGreedySlabTopFaces(&opaque, blocks);
+    buildGreedySlabTopFaces(&translucent, blocks);
 
     if (opaque.failed || translucent.failed)
         goto fail;
@@ -1531,6 +1715,13 @@ bool voxelBuildMeshFromBlocks(
                         block,
                         x, y, z
                     );
+                }
+
+                if (
+                    block.width == BLOCK_MAX_DIMENSION &&
+                    block.depth == BLOCK_MAX_DIMENSION
+                ) {
+                    faceMask &= ~BOX_FACE_TOP;
                 }
 
                 if (!voxelBuildBlockGeometryInternal(
