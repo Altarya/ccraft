@@ -2777,9 +2777,6 @@ static void processTerrainMeshResults(double budgetMilliseconds)
     TerrainMeshResult result;
 
     while (terrainMeshJobsPoll(&terrainMeshJobs, &result)) {
-        /*
-         * A result from a previous world must never be applied.
-         */
         if (result.worldEpoch != terrainWorldEpoch) {
             terrainMeshResultDestroy(&result);
             goto check_budget;
@@ -2798,12 +2795,73 @@ static void processTerrainMeshResults(double budgetMilliseconds)
             goto check_budget;
         }
 
-        corner->meshInFlight = false;
+        /*
+         * Collision results are applied independently from render
+         * results. They must still match the current block revision.
+         */
+        if (result.collisionOnly) {
+            if (
+                result.revision != corner->blockRevision ||
+                corner->dirty ||
+                !corner->collisionDirty
+            ) {
+                terrainMeshResultDestroy(&result);
+                goto check_budget;
+            }
+
+            if (!result.success) {
+                terrainMeshResultDestroy(&result);
+
+                /*
+                 * Retry through the normal worker pipeline.
+                 * This is an exceptional failure path.
+                 */
+                corner->dirty = true;
+
+                queueTerrainCornerMesh(
+                    corner,
+                    coord.x,
+                    coord.y,
+                    coord.z
+                );
+
+                goto check_budget;
+            }
+
+            /*
+             * Replace only the collision geometry. Keep the
+             * opaque and translucent render meshes untouched.
+             */
+            primitiveDestroy(&corner->mesh.collision);
+
+            corner->mesh.collision = result.mesh.collision;
+
+            SDL_memset(
+                &result.mesh.collision,
+                0,
+                sizeof(result.mesh.collision)
+            );
+
+            /*
+             * Physics creation remains on the main thread.
+             */
+            queueTerrainCornerCollision(
+                corner,
+                coord.x,
+                coord.y,
+                coord.z
+            );
+
+            terrainMeshResultDestroy(&result);
+
+            goto check_budget;
+        }
 
         /*
-         * The corner may have been edited or had its neighbor
-         * padding refreshed while this job was running.
+         * From here onward, this is a render result.
          */
+        corner->meshInFlight = false;
+
         if (
             result.revision != corner->blockRevision ||
             !corner->dirty
@@ -2837,7 +2895,8 @@ static void processTerrainMeshResults(double budgetMilliseconds)
 
         /*
          * GPU uploads remain main-thread-only.
-         * Upload the replacement before destroying the old mesh.
+         * Upload both replacement batches before destroying
+         * the currently visible meshes.
          */
         GPUMesh generatedOpaqueGPU = {0};
         GPUMesh generatedTranslucentGPU = {0};
@@ -2859,29 +2918,29 @@ static void processTerrainMeshResults(double budgetMilliseconds)
             goto check_budget;
         }
 
-        /* Both replacement batches are ready. */
         rendererDestroyMesh(&corner->opaqueGpuMesh);
         rendererDestroyMesh(&corner->translucentGpuMesh);
 
-        voxelMeshDestroy(&corner->mesh);
+        primitiveDestroy(&corner->mesh.opaque);
+        primitiveDestroy(&corner->mesh.translucent);
 
         corner->opaqueGpuMesh = generatedOpaqueGPU;
         corner->translucentGpuMesh = generatedTranslucentGPU;
 
-        corner->mesh = result.mesh;
-        SDL_memset(&result.mesh, 0, sizeof(result.mesh));
+        corner->mesh.opaque = result.mesh.opaque;
+        corner->mesh.translucent = result.mesh.translucent;
+
+        SDL_memset(&result.mesh.opaque, 0, sizeof(result.mesh.opaque));
+        SDL_memset(&result.mesh.translucent, 0, sizeof(result.mesh.translucent));
 
         corner->meshRevision = result.revision;
         corner->dirty = false;
 
+        /*
+         * Collision is still pending. The worker will publish
+         * its separate collision result after this render result.
+         */
         corner->collisionDirty = true;
-
-        queueTerrainCornerCollision(
-            corner,
-            coord.x,
-            coord.y,
-            coord.z
-        );
 
         terrainMeshResultDestroy(&result);
 

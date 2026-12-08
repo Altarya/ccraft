@@ -1832,9 +1832,10 @@ static bool buildPhysicsIndices(Mesh *mesh)
     return true;
 }
 
-bool voxelBuildMeshFromBlocks(
+static bool voxelBuildMeshInternal(
     const Block blocks[CORNER_PADDED_VOLUME],
     VoxelMesh *out,
+    bool buildRenderMesh,
     bool buildCollisionMesh
 ) {
     if (!blocks || !out)
@@ -1842,25 +1843,18 @@ bool voxelBuildMeshFromBlocks(
 
     memset(out, 0, sizeof(*out));
 
-    GeometryBuilder opaque = {
-        .alpha = 1.0f
-    };
+    GeometryBuilder opaque = { .alpha = 1.0f };
+    GeometryBuilder translucent = { .alpha = 1.0f };
+    GeometryBuilder collision = { .alpha = 1.0f };
 
-    GeometryBuilder translucent = {
-        .alpha = 1.0f
-    };
+    if (buildRenderMesh) {
+        buildGreedyCubeFaces(&opaque, blocks, false, false);
+        buildGreedyCubeFaces(&translucent, blocks, true, false);
 
-    GeometryBuilder collision = {
-        .alpha = 1.0f
-    };
+        buildGreedySlabTopFaces(&opaque, blocks, false, false);
+        buildGreedySlabTopFaces(&translucent, blocks, true, false);
+    }
 
-    buildGreedyCubeFaces(&opaque, blocks, false, false);
-    buildGreedyCubeFaces(&translucent, blocks, true, false);
-
-    buildGreedySlabTopFaces(&opaque, blocks, false, false);
-    buildGreedySlabTopFaces(&translucent, blocks, true, false);
-
-    /* Collision geometry, independently filtered by material. */
     if (buildCollisionMesh) {
         buildGreedyCubeFaces(&collision, blocks, false, true);
         buildGreedyCubeFaces(&collision, blocks, true, true);
@@ -1869,11 +1863,13 @@ bool voxelBuildMeshFromBlocks(
         buildGreedySlabTopFaces(&collision, blocks, true, true);
     }
 
-    if (opaque.failed || translucent.failed || collision.failed)
+    if (
+        opaque.failed ||
+        translucent.failed ||
+        collision.failed
+    ) {
         goto fail;
-
-    if (opaque.failed || translucent.failed)
-        goto fail;
+    }
 
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
@@ -1891,11 +1887,6 @@ bool voxelBuildMeshFromBlocks(
 
                 const VoxelMaterial *material =
                     voxelGetMaterial((BlockType)block.type);
-
-                GeometryBuilder *destination =
-                    material->translucent
-                        ? &translucent
-                        : &opaque;
 
                 VoxelGeometry geometry = {0};
 
@@ -1924,13 +1915,22 @@ bool voxelBuildMeshFromBlocks(
                     goto fail;
                 }
 
-                bool success = appendMesh(
-                    destination,
-                    &geometry,
-                    (float)x,
-                    (float)y,
-                    (float)z
-                );
+                bool success = true;
+
+                if (buildRenderMesh) {
+                    GeometryBuilder *destination =
+                        material->translucent
+                            ? &translucent
+                            : &opaque;
+
+                    success = appendMesh(
+                        destination,
+                        &geometry,
+                        (float)x,
+                        (float)y,
+                        (float)z
+                    );
+                }
 
                 if (
                     success &&
@@ -1961,13 +1961,18 @@ bool voxelBuildMeshFromBlocks(
         goto fail;
     }
 
-    out->opaque = opaque.mesh;
-    out->translucent = translucent.mesh;
-    out->collision = collision.mesh;
+    if (buildRenderMesh) {
+        out->opaque = opaque.mesh;
+        out->translucent = translucent.mesh;
 
-    memset(&opaque.mesh, 0, sizeof(opaque.mesh));
-    memset(&translucent.mesh, 0, sizeof(translucent.mesh));
-    memset(&collision.mesh, 0, sizeof(collision.mesh));
+        memset(&opaque.mesh, 0, sizeof(opaque.mesh));
+        memset(&translucent.mesh, 0, sizeof(translucent.mesh));
+    }
+
+    if (buildCollisionMesh) {
+        out->collision = collision.mesh;
+        memset(&collision.mesh, 0, sizeof(collision.mesh));
+    }
 
     return true;
 
@@ -1977,4 +1982,29 @@ fail:
     voxelGeometryDestroy(&collision.mesh);
 
     return false;
+}
+
+bool voxelBuildMeshFromBlocks(
+    const Block blocks[CORNER_PADDED_VOLUME],
+    VoxelMesh *out,
+    bool buildCollisionMesh
+) {
+    return voxelBuildMeshInternal(
+        blocks,
+        out,
+        true,
+        buildCollisionMesh
+    );
+}
+
+bool voxelBuildCollisionFromBlocks(
+    const Block blocks[CORNER_PADDED_VOLUME],
+    VoxelMesh *out
+) {
+    return voxelBuildMeshInternal(
+        blocks,
+        out,
+        false,
+        true
+    );
 }

@@ -30,6 +30,7 @@ typedef struct {
     uint64_t worldEpoch;
     VoxelMesh mesh;
     bool success;
+    bool collisionOnly;
 } TerrainMeshResult;
 
 typedef struct {

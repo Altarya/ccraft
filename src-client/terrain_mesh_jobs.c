@@ -22,6 +22,42 @@ void terrainMeshResultDestroy(TerrainMeshResult *result)
     SDL_memset(result, 0, sizeof(*result));
 }
 
+static bool publishResult(
+    TerrainMeshJobs *jobs,
+    TerrainMeshResult *result
+) {
+    SDL_LockMutex(jobs->mutex);
+
+    while (
+        jobs->running &&
+        jobs->resultCount >= TERRAIN_MESH_RESULT_CAPACITY
+    ) {
+        SDL_WaitCondition(
+            jobs->resultSpaceCondition,
+            jobs->mutex
+        );
+    }
+
+    if (!jobs->running) {
+        SDL_UnlockMutex(jobs->mutex);
+        return false;
+    }
+
+    jobs->results[jobs->resultWrite] = *result;
+
+    jobs->resultWrite =
+        (jobs->resultWrite + 1) %
+        TERRAIN_MESH_RESULT_CAPACITY;
+
+    ++jobs->resultCount;
+
+    SDL_memset(result, 0, sizeof(*result));
+
+    SDL_UnlockMutex(jobs->mutex);
+
+    return true;
+}
+
 static int SDLCALL terrainMeshWorker(void *userdata)
 {
     TerrainMeshJobs *jobs = userdata;
@@ -59,53 +95,62 @@ static int SDLCALL terrainMeshWorker(void *userdata)
 
         SDL_UnlockMutex(jobs->mutex);
 
-        TerrainMeshResult result = {
+        TerrainMeshResult renderResult = {
             .coord = job.coord,
             .revision = job.revision,
-            .worldEpoch = job.worldEpoch
+            .worldEpoch = job.worldEpoch,
+            .collisionOnly = false
         };
 
         if (job.blocks) {
-            result.success = voxelBuildMeshFromBlocks(
+            renderResult.success = voxelBuildMeshFromBlocks(
                 job.blocks,
-                &result.mesh,
-                true
+                &renderResult.mesh,
+                false
             );
+        }
+
+        /*
+         * Publish visual geometry immediately. Do not wait for
+         * collision meshing before making this result available.
+         */
+        bool renderPublished = publishResult(
+            jobs,
+            &renderResult
+        );
+
+        terrainMeshResultDestroy(&renderResult);
+
+        if (!renderPublished) {
+            freeJob(&job);
+            break;
+        }
+
+        /*
+         * Collision generation uses the same immutable snapshot,
+         * but it is a separate build and a separate result.
+         */
+        TerrainMeshResult collisionResult = {
+            .coord = job.coord,
+            .revision = job.revision,
+            .worldEpoch = job.worldEpoch,
+            .collisionOnly = true
+        };
+
+        if (job.blocks) {
+            collisionResult.success =
+                voxelBuildCollisionFromBlocks(
+                    job.blocks,
+                    &collisionResult.mesh
+                );
         }
 
         freeJob(&job);
 
-        SDL_LockMutex(jobs->mutex);
-
-        /*
-         * The result queue is allowed to apply backpressure to workers.
-         * The main thread never waits for this condition.
-         */
-        while (
-            jobs->running &&
-            jobs->resultCount >= TERRAIN_MESH_RESULT_CAPACITY
-        ) {
-            SDL_WaitCondition(
-                jobs->resultSpaceCondition,
-                jobs->mutex
-            );
-        }
-
-        if (!jobs->running) {
-            SDL_UnlockMutex(jobs->mutex);
-            terrainMeshResultDestroy(&result);
+        if (!publishResult(jobs, &collisionResult)) {
+            terrainMeshResultDestroy(&collisionResult);
             break;
         }
-
-        jobs->results[jobs->resultWrite] = result;
-
-        jobs->resultWrite =
-            (jobs->resultWrite + 1) %
-            TERRAIN_MESH_RESULT_CAPACITY;
-
-        ++jobs->resultCount;
-
-        SDL_UnlockMutex(jobs->mutex);
     }
 
     return 0;
