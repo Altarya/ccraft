@@ -642,6 +642,7 @@ void voxelMeshDestroy(VoxelMesh *mesh)
 
     primitiveDestroy(&mesh->opaque);
     primitiveDestroy(&mesh->translucent);
+    primitiveDestroy(&mesh->collision);
 
     memset(mesh, 0, sizeof(*mesh));
 }
@@ -1401,7 +1402,8 @@ static void emitGreedyCubeFace(
 static void buildGreedyCubeFaces(
     GeometryBuilder *builder,
     const Block blocks[CORNER_PADDED_VOLUME],
-    bool translucentBatch
+    bool translucentBatch,
+    bool collidableOnly
 ) {
     uint8_t mask[CORNER_SIZE * CORNER_SIZE];
 
@@ -1453,6 +1455,9 @@ static void buildGreedyCubeFaces(
                             voxelGetMaterial((BlockType)block.type);
 
                         if (material->translucent != translucentBatch)
+                            continue;
+
+                        if (collidableOnly && !material->collidable)
                             continue;
 
                         int nx = x;
@@ -1585,7 +1590,8 @@ static void buildGreedyCubeFaces(
 static void buildGreedySlabTopFaces(
     GeometryBuilder *builder,
     const Block blocks[CORNER_PADDED_VOLUME],
-    bool translucentBatch
+    bool translucentBatch,
+    bool collidableOnly
 ) {
     uint8_t mask[CORNER_SIZE * CORNER_SIZE];
 
@@ -1622,6 +1628,9 @@ static void buildGreedySlabTopFaces(
                         voxelGetMaterial((BlockType)block.type);
 
                     if (material->translucent != translucentBatch)
+                        continue;
+
+                    if (collidableOnly && !material->collidable)
                         continue;
 
                     int blockTopOffset = block.inverted
@@ -1825,7 +1834,8 @@ static bool buildPhysicsIndices(Mesh *mesh)
 
 bool voxelBuildMeshFromBlocks(
     const Block blocks[CORNER_PADDED_VOLUME],
-    VoxelMesh *out
+    VoxelMesh *out,
+    bool buildCollisionMesh
 ) {
     if (!blocks || !out)
         return false;
@@ -1840,16 +1850,27 @@ bool voxelBuildMeshFromBlocks(
         .alpha = 1.0f
     };
 
-    /*
-     * Preserve the optimized full opaque cube path.
-     *
-     * isFullOccludingCube() deliberately excludes water and cloud,
-     * so translucent blocks cannot accidentally enter this batch.
-     */
-    buildGreedyCubeFaces(&opaque, blocks, false);
-    buildGreedyCubeFaces(&translucent, blocks, true);
-    buildGreedySlabTopFaces(&opaque, blocks, false);
-    buildGreedySlabTopFaces(&translucent, blocks, true);
+    GeometryBuilder collision = {
+        .alpha = 1.0f
+    };
+
+    buildGreedyCubeFaces(&opaque, blocks, false, false);
+    buildGreedyCubeFaces(&translucent, blocks, true, false);
+
+    buildGreedySlabTopFaces(&opaque, blocks, false, false);
+    buildGreedySlabTopFaces(&translucent, blocks, true, false);
+
+    /* Collision geometry, independently filtered by material. */
+    if (buildCollisionMesh) {
+        buildGreedyCubeFaces(&collision, blocks, false, true);
+        buildGreedyCubeFaces(&collision, blocks, true, true);
+
+        buildGreedySlabTopFaces(&collision, blocks, false, true);
+        buildGreedySlabTopFaces(&collision, blocks, true, true);
+    }
+
+    if (opaque.failed || translucent.failed || collision.failed)
+        goto fail;
 
     if (opaque.failed || translucent.failed)
         goto fail;
@@ -1911,6 +1932,20 @@ bool voxelBuildMeshFromBlocks(
                     (float)z
                 );
 
+                if (
+                    success &&
+                    buildCollisionMesh &&
+                    material->collidable
+                ) {
+                    success = appendMesh(
+                        &collision,
+                        &geometry,
+                        (float)x,
+                        (float)y,
+                        (float)z
+                    );
+                }
+
                 voxelGeometryDestroy(&geometry);
 
                 if (!success)
@@ -1919,25 +1954,27 @@ bool voxelBuildMeshFromBlocks(
         }
     }
 
-    /*
-     * Collision geometry is generated only from opaque terrain.
-     * Translucent blocks can still be independently collidable
-     * through voxelBlockHasCollision() and the physics system.
-     */
-    if (!buildPhysicsIndices(&opaque.mesh))
+    if (
+        buildCollisionMesh &&
+        !buildPhysicsIndices(&collision.mesh)
+    ) {
         goto fail;
+    }
 
     out->opaque = opaque.mesh;
     out->translucent = translucent.mesh;
+    out->collision = collision.mesh;
 
     memset(&opaque.mesh, 0, sizeof(opaque.mesh));
     memset(&translucent.mesh, 0, sizeof(translucent.mesh));
+    memset(&collision.mesh, 0, sizeof(collision.mesh));
 
     return true;
 
 fail:
     voxelGeometryDestroy(&opaque.mesh);
     voxelGeometryDestroy(&translucent.mesh);
+    voxelGeometryDestroy(&collision.mesh);
 
     return false;
 }

@@ -9,10 +9,7 @@ typedef Mesh VoxelGeometry;
 bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out);
 void voxelGeometryDestroy(VoxelGeometry *geometry);
 
-bool voxelBuildMeshFromBlocks(
-    const Block blocks[CORNER_PADDED_VOLUME],
-    VoxelMesh *out
-);
+bool voxelBuildMeshFromBlocks(const Block blocks[CORNER_PADDED_VOLUME], VoxelMesh *out, bool buildCollisionMesh);
 
 void voxelMeshDestroy(VoxelMesh *mesh);
 

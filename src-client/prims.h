@@ -27,6 +27,7 @@ typedef struct
 typedef struct {
     Mesh opaque;
     Mesh translucent;
+    Mesh collision;
 } VoxelMesh;
 
 Mesh primitiveCube(float size, vec4 rgba);

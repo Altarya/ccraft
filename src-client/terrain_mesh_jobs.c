@@ -68,7 +68,8 @@ static int SDLCALL terrainMeshWorker(void *userdata)
         if (job.blocks) {
             result.success = voxelBuildMeshFromBlocks(
                 job.blocks,
-                &result.mesh
+                &result.mesh,
+                true
             );
         }
 

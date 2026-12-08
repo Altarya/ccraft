@@ -2006,7 +2006,8 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
 
             result.meshReady = voxelBuildMeshFromBlocks(
                 result.blocks,
-                &result.mesh
+                &result.mesh,
+                true
             );
         }
 

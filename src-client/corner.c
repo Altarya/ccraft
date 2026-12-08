@@ -56,7 +56,7 @@ bool voxelRebuildCorner(Corner *corner)
 
     VoxelMesh generated = {0};
 
-    if (!voxelBuildMeshFromBlocks(corner->blocks, &generated))
+    if (!voxelBuildMeshFromBlocks(corner->blocks, &generated, true))
         return false;
 
     GPUMesh generatedOpaqueGPU = {0};
@@ -119,7 +119,7 @@ bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition)
     if (!corner || corner->dirty)
         return false;
 
-    Mesh *mesh = &corner->mesh.opaque;
+    Mesh *mesh = &corner->mesh.collision;
 
     if (mesh->vertexCount == 0 || mesh->indexCount == 0) {
         physicsDestroyStaticMesh(
