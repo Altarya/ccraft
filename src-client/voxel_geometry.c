@@ -3011,11 +3011,6 @@ static float fluidVertexHeight(
     return count ? total / (float)count : 0.0f;
 }
 
-/*
- * The fluid material currently uses a fixed atlas tile and tint.
- * Keep this helper separate so the material can later become
- * configurable without changing the surface extraction code.
- */
 static void addFluidOrientedQuad(
     GeometryBuilder *builder,
     GeometryPoint a,
@@ -3026,22 +3021,54 @@ static void addFluidOrientedQuad(
     float r,
     float g,
     float blue,
-    VoxelAtlasRect texture
-) {
+    VoxelAtlasRect texture)
+{
     uint32_t firstVertex = builder->mesh.vertexCount;
 
+    // Calculate the quad's plane normal.
+    float abx = b.x - a.x;
+    float aby = b.y - a.y;
+    float abz = b.z - a.z;
+
+    float acx = c.x - a.x;
+    float acy = c.y - a.y;
+    float acz = c.z - a.z;
+
+    float nx = aby * acz - abz * acy;
+    float ny = abz * acx - abx * acz;
+    float nz = abx * acy - aby * acx;
+
+    float normalLengthSquared = nx * nx + ny * ny + nz * nz;
+
+    if (normalLengthSquared <= 1e-12f)
+        return;
+
+    // Reflect the inside point across the quad's plane.
+    float distance =
+        ((inside.x - a.x) * nx +
+         (inside.y - a.y) * ny +
+         (inside.z - a.z) * nz) / normalLengthSquared;
+
+    GeometryPoint oppositeInside = {
+        .x = inside.x - 2.0f * distance * nx,
+        .y = inside.y - 2.0f * distance * ny,
+        .z = inside.z - 2.0f * distance * nz
+    };
+
+    // First side.
     addOrientedQuad(
-        builder,
-        a, b, c, d,
-        inside,
-        r, g, blue
+        builder, a, b, c, d,
+        inside, r, g, blue
     );
 
-    for (
-        uint32_t i = firstVertex;
-        i < builder->mesh.vertexCount;
-        ++i
-    ) {
+    // Opposite side: orientation is now reversed by the reflected point.
+    addOrientedQuad(
+        builder, a, b, c, d,
+        oppositeInside, r, g, blue
+    );
+
+    // Apply the atlas coordinates to both sides.
+    for (uint32_t i = firstVertex; i < builder->mesh.vertexCount; ++i) {
         Vertex3D *vertex = &builder->mesh.vertices[i];
 
         vertex->atlasU = texture.u;

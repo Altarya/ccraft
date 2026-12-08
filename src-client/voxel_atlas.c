@@ -2,11 +2,6 @@
 
 #include "voxel_geometry.h"
 
-#include <math.h>
-#include <string.h>
-#include <stdint.h>
-#include <limits.h>
-
 #define VOXEL_TILE_SIZE       32
 #define VOXEL_TILE_GUTTER      1
 #define VOXEL_TILE_CELL_SIZE  (VOXEL_TILE_SIZE + VOXEL_TILE_GUTTER * 2)
