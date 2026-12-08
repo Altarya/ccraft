@@ -50,11 +50,6 @@ static const BlockPhysicsProperties blockPhysicsProperties[BLOCK_TYPE_COUNT] = {
         .collidable = true,
         .cancelsGravity = false
     },
-    [BLOCK_WATER] = {
-        .density = 1.0f,
-        .collidable = false,
-        .cancelsGravity = false
-    },
     [BLOCK_CLOUD] = {
         .density = 1.0f,
         .collidable = true,
@@ -547,7 +542,7 @@ static bool buildCollisionGeometry(
 
         if (geometry.vertexCount < 4 ||
             geometry.vertexCount > INT_MAX ||
-            geometry.vertexCount > SIZE_MAX / sizeof(b3Vec3)) {
+            sizeof(geometry.vertexCount) > SIZE_MAX / sizeof(b3Vec3)) {
             voxelGeometryDestroy(&geometry);
             goto fail;
         }

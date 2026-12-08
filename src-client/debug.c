@@ -61,9 +61,6 @@ void debugLoop() {
         case BLOCK_SAND:
             SDL_snprintf(block, 32, "SAND");
             break;
-        case BLOCK_WATER:
-            SDL_snprintf(block, 32, "WATER");
-            break;
         case BLOCK_CLOUD:
             SDL_snprintf(block, 32, "CLOUD");
             break;

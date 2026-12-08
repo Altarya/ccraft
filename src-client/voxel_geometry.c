@@ -2928,3 +2928,594 @@ bool voxelBuildFluidCellOccupancy(
         occupancy
     );
 }
+
+/*
+ * Fluid surface geometry
+ *
+ * Each fluid voxel is sampled at BLOCK_UNITS_PER_VOXEL resolution.
+ * The highest and lowest occupied samples in each X/Z column
+ * define the visible surface.
+ */
+
+static float fluidColumnTop(
+    const VoxelFluidOccupancy *occupancy,
+    int x,
+    int z
+) {
+    for (int y = VOXEL_FLUID_GRID_SIZE - 1; y >= 0; --y) {
+        if (voxelFluidOccupancyIsFilled(
+            occupancy,
+            (uint8_t)x,
+            (uint8_t)y,
+            (uint8_t)z
+        )) {
+            return (float)(y + 1) /
+                (float)VOXEL_FLUID_GRID_SIZE;
+        }
+    }
+
+    return 0.0f;
+}
+
+static float fluidColumnBottom(
+    const VoxelFluidOccupancy *occupancy,
+    int x,
+    int z
+) {
+    for (int y = 0; y < VOXEL_FLUID_GRID_SIZE; ++y) {
+        if (voxelFluidOccupancyIsFilled(
+            occupancy,
+            (uint8_t)x,
+            (uint8_t)y,
+            (uint8_t)z
+        )) {
+            return (float)y /
+                (float)VOXEL_FLUID_GRID_SIZE;
+        }
+    }
+
+    return 0.0f;
+}
+
+/*
+ * Average the neighbouring column heights at a grid vertex.
+ * This softens the stepped silhouette produced by the discrete
+ * occupancy samples.
+ */
+static float fluidVertexHeight(
+    const float heights[VOXEL_FLUID_GRID_SIZE]
+                     [VOXEL_FLUID_GRID_SIZE],
+    int x,
+    int z
+) {
+    float total = 0.0f;
+    int count = 0;
+
+    for (int dz = -1; dz <= 0; ++dz) {
+        for (int dx = -1; dx <= 0; ++dx) {
+            int sx = x + dx;
+            int sz = z + dz;
+
+            if (
+                sx < 0 || sx >= VOXEL_FLUID_GRID_SIZE ||
+                sz < 0 || sz >= VOXEL_FLUID_GRID_SIZE
+            ) {
+                continue;
+            }
+
+            total += heights[sx][sz];
+            ++count;
+        }
+    }
+
+    return count ? total / (float)count : 0.0f;
+}
+
+/*
+ * The fluid material currently uses a fixed atlas tile and tint.
+ * Keep this helper separate so the material can later become
+ * configurable without changing the surface extraction code.
+ */
+static void addFluidOrientedQuad(
+    GeometryBuilder *builder,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    GeometryPoint d,
+    GeometryPoint inside,
+    float r,
+    float g,
+    float blue
+) {
+    uint32_t firstVertex = builder->mesh.vertexCount;
+
+    addOrientedQuad(
+        builder,
+        a, b, c, d,
+        inside,
+        r, g, blue
+    );
+
+    /*
+     * The fluid currently uses the first atlas tile.
+     * Override atlas dimensions on the newly emitted vertices.
+     */
+    for (
+        uint32_t i = firstVertex;
+        i < builder->mesh.vertexCount;
+        ++i
+    ) {
+        Vertex3D *vertex = &builder->mesh.vertices[i];
+
+        vertex->atlasU = 0.0f;
+        vertex->atlasV = 0.0f;
+        vertex->atlasWidth = 1.0f / 16.0f;
+        vertex->atlasHeight = 1.0f / 16.0f;
+    }
+}
+
+static bool fluidNeighborMatches(
+    const FluidCell fluids[CORNER_PADDED_VOLUME],
+    int x,
+    int y,
+    int z,
+    FluidType type
+) {
+    FluidCell neighbor = fluids[
+        CORNER_BLOCK_INDEX(x, y, z)
+    ];
+
+    return !voxelFluidIsEmpty(neighbor) &&
+        neighbor.type == type;
+}
+
+static bool fluidNeighborIsFullSolid(
+    const Block blocks[CORNER_PADDED_VOLUME],
+    int x,
+    int y,
+    int z
+) {
+    return isFullCube(blocks[
+        CORNER_BLOCK_INDEX(x, y, z)
+    ]);
+}
+
+static bool buildFluidCellSurface(
+    GeometryBuilder *builder,
+    const Block blocks[CORNER_PADDED_VOLUME],
+    const FluidCell fluids[CORNER_PADDED_VOLUME],
+    const VoxelFluidOccupancy *occupancy,
+    int cellX,
+    int cellY,
+    int cellZ,
+    FluidType type,
+    bool gaseous
+) {
+    float top[VOXEL_FLUID_GRID_SIZE][VOXEL_FLUID_GRID_SIZE];
+    float bottom[VOXEL_FLUID_GRID_SIZE][VOXEL_FLUID_GRID_SIZE];
+
+    bool anyFluid = false;
+
+    for (int z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
+        for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+            top[x][z] = fluidColumnTop(occupancy, x, z);
+            bottom[x][z] = fluidColumnBottom(occupancy, x, z);
+
+            if (top[x][z] > bottom[x][z])
+                anyFluid = true;
+        }
+    }
+
+    if (!anyFluid)
+        return true;
+
+    const float r = 0.20f;
+    const float g = 0.52f;
+    const float blue = 0.90f;
+
+    const float invGrid =
+        1.0f / (float)VOXEL_FLUID_GRID_SIZE;
+
+    bool hasFluidAbove = fluidNeighborMatches(
+        fluids,
+        cellX,
+        cellY + 1,
+        cellZ,
+        type
+    );
+
+    bool hasFluidBelow = fluidNeighborMatches(
+        fluids,
+        cellX,
+        cellY - 1,
+        cellZ,
+        type
+    );
+
+    bool hasFluidNegX = fluidNeighborMatches(
+        fluids,
+        cellX - 1,
+        cellY,
+        cellZ,
+        type
+    );
+
+    bool hasFluidPosX = fluidNeighborMatches(
+        fluids,
+        cellX + 1,
+        cellY,
+        cellZ,
+        type
+    );
+
+    bool hasFluidNegZ = fluidNeighborMatches(
+        fluids,
+        cellX,
+        cellY,
+        cellZ - 1,
+        type
+    );
+
+    bool hasFluidPosZ = fluidNeighborMatches(
+        fluids,
+        cellX,
+        cellY,
+        cellZ + 1,
+        type
+    );
+
+    /*
+     * Top surface.
+     *
+     * A cell connected to the same fluid above does not need
+     * an internal top surface.
+     */
+    if (!hasFluidAbove) {
+        for (int z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
+            for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+                float h00 = fluidVertexHeight(top, x, z);
+                float h10 = fluidVertexHeight(top, x + 1, z);
+                float h11 = fluidVertexHeight(top, x + 1, z + 1);
+                float h01 = fluidVertexHeight(top, x, z + 1);
+
+                float x0 = (float)x * invGrid;
+                float x1 = (float)(x + 1) * invGrid;
+                float z0 = (float)z * invGrid;
+                float z1 = (float)(z + 1) * invGrid;
+
+                GeometryPoint a = point(
+                    cellX + x0,
+                    cellY + h00,
+                    cellZ + z0
+                );
+
+                GeometryPoint b = point(
+                    cellX + x1,
+                    cellY + h10,
+                    cellZ + z0
+                );
+
+                GeometryPoint c = point(
+                    cellX + x1,
+                    cellY + h11,
+                    cellZ + z1
+                );
+
+                GeometryPoint d = point(
+                    cellX + x0,
+                    cellY + h01,
+                    cellZ + z1
+                );
+
+                GeometryPoint inside = point(
+                    cellX + (x0 + x1) * 0.5f,
+                    cellY + (
+                        h00 + h10 + h11 + h01
+                    ) * 0.25f - 0.05f,
+                    cellZ + (z0 + z1) * 0.5f
+                );
+
+                addFluidOrientedQuad(
+                    builder,
+                    a, b, c, d,
+                    inside,
+                    r, g, blue
+                );
+
+                if (builder->failed)
+                    return false;
+            }
+        }
+    }
+
+    /*
+     * Gases also get a lower cap, since they can occupy space
+     * without resting on a solid surface.
+     */
+    if (gaseous && !hasFluidBelow) {
+        for (int z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
+            for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+                float h00 = fluidVertexHeight(bottom, x, z);
+                float h10 = fluidVertexHeight(bottom, x + 1, z);
+                float h11 = fluidVertexHeight(bottom, x + 1, z + 1);
+                float h01 = fluidVertexHeight(bottom, x, z + 1);
+
+                float x0 = (float)x * invGrid;
+                float x1 = (float)(x + 1) * invGrid;
+                float z0 = (float)z * invGrid;
+                float z1 = (float)(z + 1) * invGrid;
+
+                GeometryPoint a = point(
+                    cellX + x0,
+                    cellY + h00,
+                    cellZ + z0
+                );
+
+                GeometryPoint b = point(
+                    cellX + x1,
+                    cellY + h10,
+                    cellZ + z0
+                );
+
+                GeometryPoint c = point(
+                    cellX + x1,
+                    cellY + h11,
+                    cellZ + z1
+                );
+
+                GeometryPoint d = point(
+                    cellX + x0,
+                    cellY + h01,
+                    cellZ + z1
+                );
+
+                GeometryPoint inside = point(
+                    cellX + (x0 + x1) * 0.5f,
+                    cellY + (
+                        h00 + h10 + h11 + h01
+                    ) * 0.25f + 0.05f,
+                    cellZ + (z0 + z1) * 0.5f
+                );
+
+                addFluidOrientedQuad(
+                    builder,
+                    d, c, b, a,
+                    inside,
+                    r, g, blue
+                );
+
+                if (builder->failed)
+                    return false;
+            }
+        }
+    }
+
+    /*
+     * Boundary walls. Adjacent cells containing the same fluid
+     * share a continuous volume, so don't emit internal walls.
+     */
+    for (int i = 0; i < VOXEL_FLUID_GRID_SIZE; ++i) {
+        float t0 = (float)i * invGrid;
+        float t1 = (float)(i + 1) * invGrid;
+
+        /* -X */
+        if (
+            !hasFluidNegX &&
+            !fluidNeighborIsFullSolid(blocks, cellX - 1, cellY, cellZ)
+        ) {
+            float h0 = fluidVertexHeight(top, 0, i);
+            float h1 = fluidVertexHeight(top, 0, i + 1);
+            float b0 = fluidVertexHeight(bottom, 0, i);
+            float b1 = fluidVertexHeight(bottom, 0, i + 1);
+
+            addFluidOrientedQuad(
+                builder,
+                point(cellX, cellY + b0, cellZ + t0),
+                point(cellX, cellY + b1, cellZ + t1),
+                point(cellX, cellY + h1, cellZ + t1),
+                point(cellX, cellY + h0, cellZ + t0),
+                point(cellX + 0.05f, cellY + 0.5f, cellZ + (t0 + t1) * 0.5f),
+                r, g, blue
+            );
+        }
+
+        /* +X */
+        if (
+            !hasFluidPosX &&
+            !fluidNeighborIsFullSolid(blocks, cellX + 1, cellY, cellZ)
+        ) {
+            float h0 = fluidVertexHeight(top, VOXEL_FLUID_GRID_SIZE, i);
+            float h1 = fluidVertexHeight(top, VOXEL_FLUID_GRID_SIZE, i + 1);
+            float b0 = fluidVertexHeight(bottom, VOXEL_FLUID_GRID_SIZE, i);
+            float b1 = fluidVertexHeight(bottom, VOXEL_FLUID_GRID_SIZE, i + 1);
+
+            addFluidOrientedQuad(
+                builder,
+                point(cellX + 1.0f, cellY + b1, cellZ + t1),
+                point(cellX + 1.0f, cellY + b0, cellZ + t0),
+                point(cellX + 1.0f, cellY + h0, cellZ + t0),
+                point(cellX + 1.0f, cellY + h1, cellZ + t1),
+                point(cellX + 0.95f, cellY + 0.5f, cellZ + (t0 + t1) * 0.5f),
+                r, g, blue
+            );
+        }
+
+        /* -Z */
+        if (
+            !hasFluidNegZ &&
+            !fluidNeighborIsFullSolid(blocks, cellX, cellY, cellZ - 1)
+        ) {
+            float h0 = fluidVertexHeight(top, i, 0);
+            float h1 = fluidVertexHeight(top, i + 1, 0);
+            float b0 = fluidVertexHeight(bottom, i, 0);
+            float b1 = fluidVertexHeight(bottom, i + 1, 0);
+
+            addFluidOrientedQuad(
+                builder,
+                point(cellX + t1, cellY + b1, cellZ),
+                point(cellX + t0, cellY + b0, cellZ),
+                point(cellX + t0, cellY + h0, cellZ),
+                point(cellX + t1, cellY + h1, cellZ),
+                point(cellX + (t0 + t1) * 0.5f, cellY + 0.5f, cellZ + 0.05f),
+                r, g, blue
+            );
+        }
+
+        /* +Z */
+        if (
+            !hasFluidPosZ &&
+            !fluidNeighborIsFullSolid(blocks, cellX, cellY, cellZ + 1)
+        ) {
+            float h0 = fluidVertexHeight(top, i, VOXEL_FLUID_GRID_SIZE);
+            float h1 = fluidVertexHeight(top, i + 1, VOXEL_FLUID_GRID_SIZE);
+            float b0 = fluidVertexHeight(bottom, i, VOXEL_FLUID_GRID_SIZE);
+            float b1 = fluidVertexHeight(bottom, i + 1, VOXEL_FLUID_GRID_SIZE);
+
+            addFluidOrientedQuad(
+                builder,
+                point(cellX + t0, cellY + b0, cellZ + 1.0f),
+                point(cellX + t1, cellY + b1, cellZ + 1.0f),
+                point(cellX + t1, cellY + h1, cellZ + 1.0f),
+                point(cellX + t0, cellY + h0, cellZ + 1.0f),
+                point(cellX + (t0 + t1) * 0.5f, cellY + 0.5f, cellZ + 0.95f),
+                r, g, blue
+            );
+        }
+
+        if (builder->failed)
+            return false;
+    }
+
+    return true;
+}
+
+bool voxelBuildMeshFromBlocksAndFluids(
+    const Block blocks[CORNER_PADDED_VOLUME],
+    const FluidCell fluids[CORNER_PADDED_VOLUME],
+    VoxelMesh *out,
+    bool buildCollisionMesh
+) {
+    if (!out)
+        return false;
+
+    memset(out, 0, sizeof(*out));
+
+    static const Block emptyBlocks[CORNER_PADDED_VOLUME] = {0};
+    static const FluidCell emptyFluids[CORNER_PADDED_VOLUME] = {0};
+
+    if (!blocks)
+        blocks = emptyBlocks;
+
+    if (!fluids)
+        fluids = emptyFluids;
+
+    /*
+     * Build the ordinary solid geometry first.
+     * Collision geometry is generated exclusively from blocks.
+     */
+    if (!voxelBuildMeshInternal(
+        blocks,
+        out,
+        true,
+        buildCollisionMesh
+    )) {
+        return false;
+    }
+
+    GeometryBuilder fluidBuilder = {
+        .alpha = 0.72f
+    };
+
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                size_t index = CORNER_BLOCK_INDEX(x, y, z);
+
+                FluidCell fluid = fluids[index];
+
+                if (voxelFluidIsEmpty(fluid))
+                    continue;
+
+                if (
+                    fluid.type <= FLUID_NONE ||
+                    fluid.type >= FLUID_TYPE_COUNT ||
+                    fluid.amount > FLUID_MAX_AMOUNT
+                ) {
+                    goto fail;
+                }
+
+                const FluidDefinition *definition =
+                    voxelFluidGetDefinition((FluidType)fluid.type);
+
+                if (!definition)
+                    goto fail;
+
+                VoxelFluidSpace space;
+                VoxelFluidOccupancy occupancy;
+
+                if (!voxelBuildFluidCellOccupancy(
+                    blocks[index],
+                    fluid,
+                    &space,
+                    &occupancy
+                )) {
+                    /*
+                     * An invalid fluid amount or an occupancy
+                     * calculation failure must not silently
+                     * discard volume.
+                     */
+                    goto fail;
+                }
+
+                if (!buildFluidCellSurface(
+                    &fluidBuilder,
+                    blocks,
+                    fluids,
+                    &occupancy,
+                    x, y, z,
+                    (FluidType)fluid.type,
+                    definition->gaseous
+                )) {
+                    goto fail;
+                }
+
+                if (fluidBuilder.failed)
+                    goto fail;
+            }
+        }
+    }
+
+    /*
+     * Merge fluid geometry into the translucent render mesh.
+     * Existing solid translucent geometry remains intact.
+     */
+    if (fluidBuilder.mesh.vertexCount > 0) {
+        GeometryBuilder combined = {
+            .mesh = out->translucent,
+            .vertexCapacity = out->translucent.vertexCount,
+            .indexCapacity = out->translucent.indexCount,
+            .alpha = 1.0f
+        };
+
+        if (!appendMesh(
+            &combined,
+            &fluidBuilder.mesh,
+            0.0f, 0.0f, 0.0f
+        )) {
+            out->translucent = combined.mesh;
+            goto fail;
+        }
+
+        out->translucent = combined.mesh;
+    }
+
+    voxelGeometryDestroy(&fluidBuilder.mesh);
+
+    return true;
+
+fail:
+    voxelGeometryDestroy(&fluidBuilder.mesh);
+    voxelMeshDestroy(out);
+
+    return false;
+}
