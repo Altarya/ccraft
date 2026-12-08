@@ -559,9 +559,11 @@ typedef struct {
     TerrainCoord coord;
 
     Block *blocks;
+    FluidCell *fluids;
     VoxelMesh mesh;
 
     bool hasBlocks;
+    bool hasFluids;
     bool meshReady;
 } TerrainResult;
 
@@ -710,6 +712,8 @@ static void terrainFreeResult(TerrainResult *result)
         return;
 
     SDL_free(result->blocks);
+    SDL_free(result->fluids);
+
     voxelMeshDestroy(&result->mesh);
 
     SDL_memset(result, 0, sizeof(*result));
@@ -2004,7 +2008,7 @@ static bool generateTerrainBlocks(
     if (outHasFluids)
         *outHasFluids = hasFluids;
 
-    return hasBlocks;
+    return hasBlocks || hasFluids;
 }
 
 // --------------------------------------------------
@@ -2049,26 +2053,39 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
 
         result.coord = job.coord;
 
-        result.blocks = SDL_malloc(
-            CORNER_PADDED_VOLUME * sizeof(Block)
+        result.blocks = SDL_calloc(
+            CORNER_PADDED_VOLUME,
+            sizeof(Block)
         );
 
-        if (result.blocks) {
+        result.fluids = SDL_calloc(
+            CORNER_PADDED_VOLUME,
+            sizeof(FluidCell)
+        );
+
+        if (result.blocks && result.fluids) {
             result.hasBlocks = generateTerrainBlocks(
                 context,
                 result.blocks,
+                result.fluids,
                 job.coord.x,
                 job.coord.y,
-                job.coord.z
+                job.coord.z,
+                &result.hasFluids
             );
 
             if (result.hasBlocks) {
-                result.meshReady = voxelBuildMeshFromBlocks(
-                    result.blocks,
-                    &result.mesh,
-                    true
-                );
+                result.meshReady =
+                    voxelBuildMeshFromBlocksAndFluids(
+                        result.blocks,
+                        result.fluids,
+                        &result.mesh,
+                        true
+                    );
             }
+        }
+        else {
+            terrainFreeResult(&result);
         }
 
         SDL_LockMutex(workers->mutex);
@@ -3184,8 +3201,9 @@ static void refreshTerrainCornerNeighborhood(
     int64_t globalCornerZ
 );
 
-static void applyTerrainResult(TerrainResult *result) {
-    if (!result || !result->blocks)
+static void applyTerrainResult(TerrainResult *result)
+{
+    if (!result || (!result->blocks && !result->fluids))
         return;
 
     bool created = false;
@@ -3208,21 +3226,33 @@ static void applyTerrainResult(TerrainResult *result) {
         return;
     }
 
-    if (!created && corner->hasBlocks)
+    if (!created && (corner->hasBlocks || corner->hasFluids))
         return;
 
     SDL_free(corner->blocks);
+    SDL_free(corner->fluids);
+
     corner->blocks = NULL;
+    corner->fluids = NULL;
 
     if (result->hasBlocks) {
         corner->blocks = result->blocks;
         result->blocks = NULL;
     }
 
-    ++corner->blockRevision;
-    corner->collisionDirty = true;
+    if (result->hasFluids) {
+        corner->fluids = result->fluids;
+        result->fluids = NULL;
+    }
 
     corner->hasBlocks = result->hasBlocks;
+    corner->hasFluids = result->hasFluids;
+
+    ++corner->blockRevision;
+    ++corner->fluidRevision;
+
+    corner->fluidDirty = result->hasFluids;
+    corner->collisionDirty = true;
 
     if (result->meshReady) {
         GPUMesh generatedOpaqueGPU = {0};
@@ -3241,9 +3271,14 @@ static void applyTerrainResult(TerrainResult *result) {
             voxelMeshDestroy(&corner->mesh);
 
             corner->mesh = result->mesh;
-            //this is retarded as fuck
+
+            /*
+             * The GPU now owns the render geometry.
+             * Keep the collision mesh on the CPU.
+             */
             primitiveDestroy(&corner->mesh.opaque);
             primitiveDestroy(&corner->mesh.translucent);
+
             SDL_memset(&result->mesh, 0, sizeof(result->mesh));
 
             corner->opaqueGpuMesh = generatedOpaqueGPU;
@@ -3251,7 +3286,9 @@ static void applyTerrainResult(TerrainResult *result) {
 
             corner->meshRevision = corner->blockRevision;
             corner->dirty = false;
-        } else {
+            corner->fluidDirty = false;
+        }
+        else {
             rendererDestroyMesh(&generatedOpaqueGPU);
             rendererDestroyMesh(&generatedTranslucentGPU);
 
