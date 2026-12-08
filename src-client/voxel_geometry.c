@@ -2361,3 +2361,81 @@ bool voxelBuildCollisionFromBlocks(
         true
     );
 }
+
+uint16_t voxelBlockSolidVolume(Block block)
+{
+    if (block.type == BLOCK_AIR)
+        return 0;
+
+    if (
+        block.type >= BLOCK_TYPE_COUNT ||
+        block.shape >= BLOCK_SHAPE_COUNT ||
+        block.width > BLOCK_MAX_DIMENSION ||
+        block.height > BLOCK_MAX_DIMENSION ||
+        block.depth > BLOCK_MAX_DIMENSION
+    ) {
+        /* Invalid blocks are treated as fully obstructing. */
+        return FLUID_MAX_AMOUNT;
+    }
+
+    if (
+        block.width == 0 ||
+        block.height == 0 ||
+        block.depth == 0
+    ) {
+        return 0;
+    }
+
+    /*
+     * Dimensions are tenths of a voxel.
+     *
+     * Multiplying all three dimensions directly produces
+     * thousandths of a voxel.
+     */
+    uint32_t volume =
+        (uint32_t)block.width *
+        (uint32_t)block.height *
+        (uint32_t)block.depth;
+
+    switch ((BlockShape)block.shape) {
+        case BLOCK_SHAPE_CUBE:
+        case BLOCK_SHAPE_SLAB:
+            break;
+
+        case BLOCK_SHAPE_RAMP:
+            /* Triangular prism: half of its bounding prism. */
+            volume = (volume + 1u) / 2u;
+            break;
+
+        case BLOCK_SHAPE_CORNER_SLOPE:
+        case BLOCK_SHAPE_PYRAMID_SLOPE:
+            /* Tetrahedral/pyramidal volume: one third. */
+            volume = (volume + 1u) / 3u;
+            break;
+
+        case BLOCK_SHAPE_CROSS:
+            /*
+             * Crosses are decorative, non-collidable geometry.
+             * They occupy no meaningful fluid volume.
+             */
+            volume = 0;
+            break;
+
+        default:
+            return FLUID_MAX_AMOUNT;
+    }
+
+    if (volume > FLUID_MAX_AMOUNT)
+        volume = FLUID_MAX_AMOUNT;
+
+    return (uint16_t)volume;
+}
+
+uint16_t voxelBlockFluidCapacity(Block block)
+{
+    uint16_t solidVolume = voxelBlockSolidVolume(block);
+
+    return (uint16_t)(
+        FLUID_MAX_AMOUNT - solidVolume
+    );
+}

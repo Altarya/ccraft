@@ -52,9 +52,7 @@
 - Aether style static terrain in the sky at very high levels (then asteroids at the top?)
 - Deep dark at lower cave levels(then a hell layer, then maybe a void layer thats not empty)
 - turn down amount of floating islands (and make them not all be the same shape and have trees ofc)
-- floating islands should be entities so they can prevent themselves from floating out of render distance
 - figure out how the fuck fluids should work on assemblies, if at all
-- liquids should flow but not be infinite, using the height layer system
 - Other urban/rural Wasteland ruins
 # Blocks/props/items/entities
 - enemies(ghouls, raiders, and such)

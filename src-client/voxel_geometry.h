@@ -51,4 +51,7 @@ bool voxelSetMaterialFaceTexture(BlockType type, VoxelFace face, VoxelAtlasRect 
 bool voxelSetMaterialFaceRotation(BlockType type, VoxelFace face, uint8_t quarterTurns);
 bool voxelSetMaterialFaceRandomRotation(BlockType type, VoxelFace face, bool enabled);
 
+uint16_t voxelBlockSolidVolume(Block block);
+uint16_t voxelBlockFluidCapacity(Block block);
+
 #endif
