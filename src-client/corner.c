@@ -116,7 +116,7 @@ bool voxelRebuildCorner(Corner *corner)
 
 bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition)
 {
-    if (!corner || corner->dirty)
+    if (!corner)
         return false;
 
     Mesh *mesh = &corner->mesh.collision;

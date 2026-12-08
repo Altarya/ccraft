@@ -3047,8 +3047,7 @@ static void processTerrainCollisionQueue(size_t maxRebuilds) {
             coord.y,
             coord.z
         )) {
-            terrainCollisionQueueFallback = true;
-            break;
+            continue;
         }
     }
 
