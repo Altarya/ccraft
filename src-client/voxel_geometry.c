@@ -1888,6 +1888,9 @@ static bool voxelBuildMeshInternal(
                 const VoxelMaterial *material =
                     voxelGetMaterial((BlockType)block.type);
 
+                if (!buildRenderMesh && !material->collidable)
+                    continue;
+
                 VoxelGeometry geometry = {0};
 
                 uint8_t faceMask = BOX_FACE_ALL;

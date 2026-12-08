@@ -3884,9 +3884,12 @@ static void ensureTerrainAroundCamera(void) {
 
     processTerrainResults(centerX, centerY, centerZ);
 
-    processTerrainMeshQueue(4);
-
+    processTerrainMeshQueue(8);
     processTerrainMeshResults(1.5);
+
+    processTerrainCollisionQueue(
+        TERRAIN_COLLISION_REBUILDS_PER_FRAME
+    );
 
     queueTerrainAroundCamera(
         centerX,

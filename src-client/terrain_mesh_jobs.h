@@ -5,7 +5,8 @@
 
 #define TERRAIN_MESH_JOB_CAPACITY       128
 #define TERRAIN_MESH_RESULT_CAPACITY     64
-#define TERRAIN_MESH_MAX_WORKERS          8
+#define TERRAIN_MESH_MAX_WORKERS          4
+#define TERRAIN_MESH_MAX_COLLISION_WORKERS 2
 
 typedef struct {
     int64_t x;
@@ -34,8 +35,9 @@ typedef struct {
     SDL_Thread *threads[TERRAIN_MESH_MAX_WORKERS];
     int threadCount;
 
-    /* Dedicated collision worker. */
-    SDL_Thread *collisionThread;
+    /* Dedicated collision workers. */
+    SDL_Thread *collisionThreads[TERRAIN_MESH_MAX_COLLISION_WORKERS];
+    int collisionThreadCount;
 
     SDL_Mutex *mutex;
 
