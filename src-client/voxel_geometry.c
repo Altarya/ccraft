@@ -977,6 +977,43 @@ static bool slabFaceOccludedBySlab(
         current.type == neighbor.type;
 }
 
+static bool blockTopFaceOccluded(
+    const Block blocks[CORNER_PADDED_VOLUME],
+    int x,
+    int y,
+    int z
+) {
+    Block neighbor = blocks[
+        CORNER_BLOCK_INDEX(x, y + 1, z)
+    ];
+
+    if (isFullOccludingCube(neighbor))
+        return true;
+
+    if (
+        neighbor.type <= BLOCK_AIR ||
+        neighbor.type >= BLOCK_TYPE_COUNT ||
+        neighbor.shape != BLOCK_SHAPE_SLAB
+    ) {
+        return false;
+    }
+
+    /*
+     * A slab above the current block only touches its top
+     * when the slab is inverted and reaches the cell bottom.
+     */
+    if (!neighbor.inverted)
+        return false;
+
+    if (neighbor.height != BLOCK_MAX_DIMENSION)
+        return false;
+
+    const VoxelMaterial *material =
+        voxelGetMaterial((BlockType)neighbor.type);
+
+    return material->occludesOpaque;
+}
+
 static uint8_t getSlabFaceMask(
     const Block blocks[CORNER_PADDED_VOLUME],
     Block block,
@@ -1060,13 +1097,11 @@ static uint8_t getSlabFaceMask(
             mask &= ~BOX_FACE_BOTTOM;
     }
 
-    if (y1 == BLOCK_MAX_DIMENSION) {
-        Block neighbor = blocks[
-            CORNER_BLOCK_INDEX(x, y + 1, z)
-        ];
-
-        if (isFullOccludingCube(neighbor))
-            mask &= ~BOX_FACE_TOP;
+    if (
+        y1 == BLOCK_MAX_DIMENSION &&
+        blockTopFaceOccluded(blocks, x, y, z)
+    ) {
+        mask &= ~BOX_FACE_TOP;
     }
 
     return mask;
@@ -1436,6 +1471,14 @@ static void buildGreedyCubeFaces(
                         Block neighbor = blocks[
                             CORNER_BLOCK_INDEX(nx, ny, nz)
                         ];
+
+                        if (
+                            axis == 1 &&
+                            side > 0 &&
+                            blockTopFaceOccluded(blocks, x, y, z)
+                        ) {
+                            continue;
+                        }
 
                         if (!shouldRenderCubeFace(block, neighbor))
                             continue;
