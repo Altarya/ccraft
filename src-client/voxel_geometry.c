@@ -1369,9 +1369,6 @@ bool voxelBuildMeshFromBlocks(
     if (opaque.failed || translucent.failed)
         goto fail;
 
-    if (opaque.failed)
-        goto fail;
-
     /*
      * Process partial blocks, custom shapes, and translucent blocks.
      *

@@ -3970,7 +3970,13 @@ static void renderPhysicsTestBody(
 }
 
 static void renderVoxelAssembly(const VoxelAssembly *assembly) {
-    if (!assembly || assembly->mesh.indexCount == 0)
+    if (
+        !assembly ||
+        (
+            assembly->mesh.opaque.indexCount == 0 &&
+            assembly->mesh.translucent.indexCount == 0
+        )
+    )
         return;
 
     if (!b3Body_IsValid(assembly->physicsBody))
@@ -4010,7 +4016,15 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
     transform[3][2] = (float)bodyTransform.p.z;
 
     rendererDrawMesh(
-        &assembly->gpuMesh,
+        &assembly->opaqueGpuMesh,
+        basicProgram,
+        0,
+        transform,
+        NULL
+    );
+
+    rendererDrawMeshTranslucent(
+        &assembly->translucentGpuMesh,
         basicProgram,
         0,
         transform,

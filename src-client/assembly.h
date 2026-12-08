@@ -53,8 +53,10 @@ typedef struct {
     // Sparse assembly-local block storage.
     AssemblyBlockMap blocks;
 
-    Mesh mesh;
-    GPUMesh gpuMesh;
+    VoxelMesh mesh;
+
+    GPUMesh opaqueGpuMesh;
+    GPUMesh translucentGpuMesh;
 
     b3BodyId physicsBody;
 

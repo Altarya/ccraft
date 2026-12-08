@@ -642,7 +642,7 @@ fail:
 static bool buildAssemblyRegionMesh(
     const AssemblyBlockMap *blockMap,
     const AssemblyRegionKey *region,
-    Mesh *out
+    VoxelMesh *out
 ) {
     if (!blockMap || !region || !out)
         return false;
@@ -659,32 +659,38 @@ static bool buildAssemblyRegionMesh(
      */
     Block blocks[CORNER_PADDED_VOLUME] = {0};
 
+    int64_t baseX = region->x * CORNER_SIZE;
+    int64_t baseY = region->y * CORNER_SIZE;
+    int64_t baseZ = region->z * CORNER_SIZE;
+
     for (c_each(it, AssemblyBlockMap, *blockMap)) {
         const AssemblyBlockKey *key = &it.ref->first;
 
-        if (floorDivCorner(key->x) != region->x ||
-            floorDivCorner(key->y) != region->y ||
-            floorDivCorner(key->z) != region->z)
-            continue;
-
-        int64_t baseX = region->x * CORNER_SIZE;
-        int64_t baseY = region->y * CORNER_SIZE;
-        int64_t baseZ = region->z * CORNER_SIZE;
+        int64_t x = key->x - baseX;
+        int64_t y = key->y - baseY;
+        int64_t z = key->z - baseZ;
 
         /*
-         * Since the key belongs to this region, each difference
-         * is guaranteed to be in [0, CORNER_SIZE - 1].
-         */
-        int x = (int)(key->x - baseX);
-        int y = (int)(key->y - baseY);
-        int z = (int)(key->z - baseZ);
+        * Include the one-block border around this region.
+        * These blocks are used for visibility tests only.
+        */
+        if (
+            x < -1 || x > CORNER_SIZE ||
+            y < -1 || y > CORNER_SIZE ||
+            z < -1 || z > CORNER_SIZE
+        )
+            continue;
 
         Block block = it.ref->second;
 
         if (!validBlock(block))
             return false;
 
-        blocks[CORNER_BLOCK_INDEX(x, y, z)] = block;
+        blocks[CORNER_INDEX(
+            (int)x + CORNER_PAD,
+            (int)y + CORNER_PAD,
+            (int)z + CORNER_PAD
+        )] = block;
     }
 
     return voxelBuildMeshFromBlocks(blocks, out);
@@ -827,8 +833,11 @@ VoxelAssembly *voxelAssemblyInit(uint64_t id)
     assembly->id = id;
     assembly->blocks = AssemblyBlockMap_init();
 
-    assembly->gpuMesh.vertexBuffer.idx = UINT16_MAX;
-    assembly->gpuMesh.indexBuffer.idx = UINT16_MAX;
+    assembly->opaqueGpuMesh.vertexBuffer.idx = UINT16_MAX;
+    assembly->opaqueGpuMesh.indexBuffer.idx = UINT16_MAX;
+
+    assembly->translucentGpuMesh.vertexBuffer.idx = UINT16_MAX;
+    assembly->translucentGpuMesh.indexBuffer.idx = UINT16_MAX;
 
     assembly->physicsBody = b3_nullBodyId;
 
@@ -848,8 +857,10 @@ void voxelAssemblyDestroy(VoxelAssembly *assembly)
 
     physicsDestroyBody(assembly->physicsBody);
 
-    rendererDestroyMesh(&assembly->gpuMesh);
-    primitiveDestroy(&assembly->mesh);
+    rendererDestroyMesh(&assembly->opaqueGpuMesh);
+    rendererDestroyMesh(&assembly->translucentGpuMesh);
+
+    voxelMeshDestroy(&assembly->mesh);
 
     AssemblyBlockMap_drop(&assembly->blocks);
 
@@ -1043,29 +1054,33 @@ bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly)
         }
     }
 
-    Mesh generated = {0};
+    VoxelMesh generated = {0};
 
     for (size_t i = 0; i < uniqueCount; ++i) {
-        Mesh regionMesh = {0};
+        VoxelMesh regionMesh = {0};
 
         if (!buildAssemblyRegionMesh(
             &assembly->blocks,
             &regions[i],
             &regionMesh
         )) {
-            SDL_free(regionMesh.vertices);
-            SDL_free(regionMesh.indices);
+            voxelMeshDestroy(&regionMesh);
             goto fail;
         }
 
-        bool appended = appendAssemblyRegionMesh(
-            &generated,
-            &regionMesh,
-            &regions[i]
-        );
+        bool appended =
+            appendAssemblyRegionMesh(
+                &generated.opaque,
+                &regionMesh.opaque,
+                &regions[i]
+            ) &&
+            appendAssemblyRegionMesh(
+                &generated.translucent,
+                &regionMesh.translucent,
+                &regions[i]
+            );
 
-        SDL_free(regionMesh.vertices);
-        SDL_free(regionMesh.indices);
+        voxelMeshDestroy(&regionMesh);
 
         if (!appended)
             goto fail;
@@ -1074,37 +1089,56 @@ bool voxelAssemblyRebuildMesh(VoxelAssembly *assembly)
     SDL_free(regions);
     regions = NULL;
 
-    GPUMesh generatedGpu = {0};
+    GPUMesh generatedOpaqueGPU = {0};
+    GPUMesh generatedTranslucentGPU = {0};
 
-    generatedGpu.vertexBuffer.idx = UINT16_MAX;
-    generatedGpu.indexBuffer.idx = UINT16_MAX;
+    generatedOpaqueGPU.vertexBuffer.idx = UINT16_MAX;
+    generatedOpaqueGPU.indexBuffer.idx = UINT16_MAX;
 
-    if (generated.indexCount > 0) {
-        if (!rendererUploadMesh(&generatedGpu, &generated)) {
-            rendererDestroyMesh(&generatedGpu);
-            goto fail;
+    generatedTranslucentGPU.vertexBuffer.idx = UINT16_MAX;
+    generatedTranslucentGPU.indexBuffer.idx = UINT16_MAX;
+
+    if (generated.opaque.indexCount > 0) {
+        if (!rendererUploadMesh(
+            &generatedOpaqueGPU,
+            &generated.opaque
+        )) {
+            goto upload_fail;
         }
     }
 
-    /*
-     * The new CPU and GPU meshes are ready. Replace the old meshes
-     * only now, so a failed rebuild leaves the old assembly visible.
-     */
-    primitiveDestroy(&assembly->mesh);
-    rendererDestroyMesh(&assembly->gpuMesh);
+    if (generated.translucent.indexCount > 0) {
+        if (!rendererUploadMesh(
+            &generatedTranslucentGPU,
+            &generated.translucent
+        )) {
+            goto upload_fail;
+        }
+    }
+
+    /* Both replacements are ready. Swap them atomically. */
+    voxelMeshDestroy(&assembly->mesh);
+
+    rendererDestroyMesh(&assembly->opaqueGpuMesh);
+    rendererDestroyMesh(&assembly->translucentGpuMesh);
 
     assembly->mesh = generated;
-    assembly->gpuMesh = generatedGpu;
+
+    assembly->opaqueGpuMesh = generatedOpaqueGPU;
+    assembly->translucentGpuMesh = generatedTranslucentGPU;
 
     assembly->dirty = false;
     assembly->gpuDirty = false;
 
     return true;
 
-fail:
+    upload_fail:
+    rendererDestroyMesh(&generatedOpaqueGPU);
+    rendererDestroyMesh(&generatedTranslucentGPU);
+
+    fail:
     SDL_free(regions);
-    SDL_free(generated.vertices);
-    SDL_free(generated.indices);
+    voxelMeshDestroy(&generated);
 
     return false;
 }
@@ -1118,35 +1152,47 @@ bool voxelAssemblyRebuildGPU(VoxelAssembly *assembly)
     if (!assembly)
         return false;
 
-    if (assembly->mesh.vertexCount == 0 ||
-        assembly->mesh.indexCount == 0) {
-        rendererDestroyMesh(&assembly->gpuMesh);
+    GPUMesh newOpaqueGPU = {0};
+    GPUMesh newTranslucentGPU = {0};
 
-        assembly->gpuMesh.vertexBuffer.idx = UINT16_MAX;
-        assembly->gpuMesh.indexBuffer.idx = UINT16_MAX;
-        assembly->gpuMesh.indexCount = 0;
+    newOpaqueGPU.vertexBuffer.idx = UINT16_MAX;
+    newOpaqueGPU.indexBuffer.idx = UINT16_MAX;
 
-        assembly->gpuDirty = false;
+    newTranslucentGPU.vertexBuffer.idx = UINT16_MAX;
+    newTranslucentGPU.indexBuffer.idx = UINT16_MAX;
 
-        return true;
+    if (assembly->mesh.opaque.indexCount > 0) {
+        if (!rendererUploadMesh(
+            &newOpaqueGPU,
+            &assembly->mesh.opaque
+        )) {
+            goto fail;
+        }
     }
 
-    GPUMesh newGpuMesh = {0};
-
-    newGpuMesh.vertexBuffer.idx = UINT16_MAX;
-    newGpuMesh.indexBuffer.idx = UINT16_MAX;
-
-    if (!rendererUploadMesh(&newGpuMesh, &assembly->mesh)) {
-        rendererDestroyMesh(&newGpuMesh);
-        return false;
+    if (assembly->mesh.translucent.indexCount > 0) {
+        if (!rendererUploadMesh(
+            &newTranslucentGPU,
+            &assembly->mesh.translucent
+        )) {
+            goto fail;
+        }
     }
 
-    rendererDestroyMesh(&assembly->gpuMesh);
-    assembly->gpuMesh = newGpuMesh;
+    rendererDestroyMesh(&assembly->opaqueGpuMesh);
+    rendererDestroyMesh(&assembly->translucentGpuMesh);
+
+    assembly->opaqueGpuMesh = newOpaqueGPU;
+    assembly->translucentGpuMesh = newTranslucentGPU;
 
     assembly->gpuDirty = false;
 
     return true;
+
+fail:
+    rendererDestroyMesh(&newOpaqueGPU);
+    rendererDestroyMesh(&newTranslucentGPU);
+    return false;
 }
 
 // --------------------------------------------------
