@@ -224,29 +224,40 @@ static bool reserveIndices(GeometryBuilder *builder, uint32_t additional)
 }
 
 static void getFaceUV(
-    GeometryPoint point,
+    GeometryPoint p,
     GeometryPoint normal,
     float *u,
     float *v
 ) {
-    float ax = fabsf(normal.x);
-    float ay = fabsf(normal.y);
-    float az = fabsf(normal.z);
-
-    if (ax >= ay && ax >= az) {
-        // X-facing: use Z and Y.
-        *u = point.z;
-        *v = point.y;
+    if (normal.x < -0.5f) {
+        // -X
+        *u = -p.z;
+        *v = p.y;
     }
-    else if (ay >= ax && ay >= az) {
-        // Y-facing: use X and Z.
-        *u = point.x;
-        *v = point.z;
+    else if (normal.x > 0.5f) {
+        // +X
+        *u = p.z;
+        *v = p.y;
+    }
+    else if (normal.y < -0.5f) {
+        // -Y
+        *u = p.x;
+        *v = -p.z;
+    }
+    else if (normal.y > 0.5f) {
+        // +Y
+        *u = p.x;
+        *v = p.z;
+    }
+    else if (normal.z < -0.5f) {
+        // -Z
+        *u = p.x;
+        *v = p.y;
     }
     else {
-        // Z-facing: use X and Y.
-        *u = point.x;
-        *v = point.y;
+        // +Z
+        *u = -p.x;
+        *v = p.y;
     }
 }
 
