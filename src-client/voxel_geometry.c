@@ -11,16 +11,43 @@
     ((uint16_t)(type) | ((uint16_t)(rotation) << 8))
 
 typedef struct {
+    float x, y, z;
+} GeometryPoint;
+
+typedef struct FluidQuadList FluidQuadList;
+
+typedef struct {
+    GeometryPoint a, b, c, d, inside;
+    VoxelAtlasRect texture;
+
+    float r, g, blue, alpha;
+
+    int32_t plane;
+    int32_t u0, u1;
+    int32_t v0, v1;
+
+    uint8_t axis;
+    int8_t side;
+
+    bool mergeable;
+    bool consumed;
+} FluidQuad;
+
+struct FluidQuadList {
+    FluidQuad *items;
+    uint32_t count;
+    uint32_t capacity;
+};
+
+typedef struct {
     Mesh mesh;
     uint32_t vertexCapacity;
     uint32_t indexCapacity;
     float alpha;
     bool failed;
-} GeometryBuilder;
 
-typedef struct {
-    float x, y, z;
-} GeometryPoint;
+    FluidQuadList *fluidQuads;
+} GeometryBuilder;
 
 enum {
     BOX_FACE_BOTTOM = 1u << 0,
@@ -3011,7 +3038,7 @@ static float fluidVertexHeight(
     return count ? total / (float)count : 0.0f;
 }
 
-static void addFluidOrientedQuad(
+static void addFluidOrientedQuadImmediate(
     GeometryBuilder *builder,
     GeometryPoint a,
     GeometryPoint b,
@@ -3076,6 +3103,543 @@ static void addFluidOrientedQuad(
         vertex->atlasWidth = texture.width;
         vertex->atlasHeight = texture.height;
     }
+}
+
+#define FLUID_GREEDY_UNITS 400
+#define FLUID_GREEDY_TILE  40
+
+static bool reserveFluidQuads(
+    FluidQuadList *list,
+    uint32_t additional
+) {
+    if (additional > UINT32_MAX - list->count)
+        return false;
+
+    uint32_t required = list->count + additional;
+
+    if (required <= list->capacity)
+        return true;
+
+    uint32_t capacity = list->capacity ? list->capacity : 256;
+
+    while (capacity < required) {
+        if (capacity > UINT32_MAX / 2) {
+            capacity = required;
+            break;
+        }
+
+        capacity *= 2;
+    }
+
+    FluidQuad *items = realloc(
+        list->items,
+        (size_t)capacity * sizeof(FluidQuad)
+    );
+
+    if (!items)
+        return false;
+
+    list->items = items;
+    list->capacity = capacity;
+
+    return true;
+}
+
+static int32_t fluidQuantize(float value)
+{
+    return (int32_t)lroundf(value * FLUID_GREEDY_UNITS);
+}
+
+static bool fluidClassifyQuad(
+    FluidQuad *quad
+) {
+    GeometryPoint p[4] = {
+        quad->a, quad->b, quad->c, quad->d
+    };
+
+    const float epsilon = 0.00001f;
+
+    int axis = -1;
+
+    for (int a = 0; a < 3; ++a) {
+        float value;
+
+        if (a == 0) value = p[0].x;
+        else if (a == 1) value = p[0].y;
+        else value = p[0].z;
+
+        bool planar = true;
+
+        for (int i = 1; i < 4; ++i) {
+            float other = a == 0 ? p[i].x :
+                          a == 1 ? p[i].y : p[i].z;
+
+            if (fabsf(other - value) > epsilon) {
+                planar = false;
+                break;
+            }
+        }
+
+        if (planar) {
+            axis = a;
+            break;
+        }
+    }
+
+    if (axis < 0)
+        return false;
+
+    float u[4], v[4];
+
+    for (int i = 0; i < 4; ++i) {
+        if (axis == 0) {
+            u[i] = p[i].z;
+            v[i] = p[i].y;
+        }
+        else if (axis == 1) {
+            u[i] = p[i].x;
+            v[i] = p[i].z;
+        }
+        else {
+            u[i] = p[i].x;
+            v[i] = p[i].y;
+        }
+    }
+
+    float minU = u[0], maxU = u[0];
+    float minV = v[0], maxV = v[0];
+
+    for (int i = 1; i < 4; ++i) {
+        minU = fminf(minU, u[i]);
+        maxU = fmaxf(maxU, u[i]);
+        minV = fminf(minV, v[i]);
+        maxV = fmaxf(maxV, v[i]);
+    }
+
+    int32_t u0 = fluidQuantize(minU);
+    int32_t u1 = fluidQuantize(maxU);
+    int32_t v0 = fluidQuantize(minV);
+    int32_t v1 = fluidQuantize(maxV);
+
+    // Only merge complete 0.1 x 0.1 tiles.
+    if (
+        u1 - u0 != FLUID_GREEDY_TILE ||
+        v1 - v0 != FLUID_GREEDY_TILE
+    ) {
+        return false;
+    }
+
+    // Make sure all four rectangle corners exist.
+    uint8_t cornerMask = 0;
+
+    for (int i = 0; i < 4; ++i) {
+        bool highU = fabsf(u[i] - maxU) < epsilon;
+        bool highV = fabsf(v[i] - maxV) < epsilon;
+
+        int bit = (highV ? 2 : 0) | (highU ? 1 : 0);
+        cornerMask |= (uint8_t)(1u << bit);
+    }
+
+    if (cornerMask != 0x0F)
+        return false;
+
+    GeometryPoint ab = subtractPoint(p[1], p[0]);
+    GeometryPoint ac = subtractPoint(p[2], p[0]);
+
+    GeometryPoint normal = crossPoint(ab, ac);
+
+    GeometryPoint center = point(
+        (p[0].x + p[1].x + p[2].x + p[3].x) * 0.25f,
+        (p[0].y + p[1].y + p[2].y + p[3].y) * 0.25f,
+        (p[0].z + p[1].z + p[2].z + p[3].z) * 0.25f
+    );
+
+    GeometryPoint towardInside = subtractPoint(quad->inside, center);
+
+    if (dotPoint(normal, towardInside) > 0.0f)
+        normal = point(-normal.x, -normal.y, -normal.z);
+
+    float normalComponent = axis == 0 ? normal.x :
+                            axis == 1 ? normal.y : normal.z;
+
+    quad->axis = (uint8_t)axis;
+    quad->side = normalComponent >= 0.0f ? 1 : -1;
+
+    float plane = axis == 0 ? p[0].x :
+                  axis == 1 ? p[0].y : p[0].z;
+
+    quad->plane = fluidQuantize(plane);
+    quad->u0 = u0;
+    quad->u1 = u1;
+    quad->v0 = v0;
+    quad->v1 = v1;
+
+    return true;
+}
+
+static void addFluidOrientedQuad(
+    GeometryBuilder *builder,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    GeometryPoint d,
+    GeometryPoint inside,
+    float r,
+    float g,
+    float blue,
+    VoxelAtlasRect texture
+) {
+    if (!builder->fluidQuads) {
+        addFluidOrientedQuadImmediate(
+            builder, a, b, c, d, inside,
+            r, g, blue, texture
+        );
+        return;
+    }
+
+    FluidQuadList *list = builder->fluidQuads;
+
+    if (!reserveFluidQuads(list, 1)) {
+        builder->failed = true;
+        return;
+    }
+
+    FluidQuad quad = {
+        .a = a,
+        .b = b,
+        .c = c,
+        .d = d,
+        .inside = inside,
+
+        .texture = texture,
+
+        .r = r,
+        .g = g,
+        .blue = blue,
+        .alpha = builder->alpha
+    };
+
+    quad.mergeable = fluidClassifyQuad(&quad);
+
+    list->items[list->count++] = quad;
+}
+
+static int fluidCompareFloat(float a, float b)
+{
+    return (a > b) - (a < b);
+}
+
+static int fluidCompareGroup(
+    const FluidQuad *a,
+    const FluidQuad *b
+) {
+    #define CMP_FIELD(field) \
+        do { \
+            int c = (a->field > b->field) - \
+                    (a->field < b->field); \
+            if (c) return c; \
+        } while (0)
+
+    #define CMP_FLOAT(field) \
+        do { \
+            int c = fluidCompareFloat(a->field, b->field); \
+            if (c) return c; \
+        } while (0)
+
+    CMP_FIELD(axis);
+    CMP_FIELD(side);
+    CMP_FIELD(plane);
+
+    CMP_FLOAT(alpha);
+    CMP_FLOAT(r);
+    CMP_FLOAT(g);
+    CMP_FLOAT(blue);
+
+    CMP_FLOAT(texture.u);
+    CMP_FLOAT(texture.v);
+    CMP_FLOAT(texture.width);
+    CMP_FLOAT(texture.height);
+
+    return 0;
+
+    #undef CMP_FIELD
+    #undef CMP_FLOAT
+}
+
+static int fluidQuadCompare(const void *lhs, const void *rhs)
+{
+    const FluidQuad *a = lhs;
+    const FluidQuad *b = rhs;
+
+    int c = fluidCompareGroup(a, b);
+    if (c) return c;
+
+    if (a->v0 != b->v0)
+        return (a->v0 > b->v0) - (a->v0 < b->v0);
+
+    if (a->u0 != b->u0)
+        return (a->u0 > b->u0) - (a->u0 < b->u0);
+
+    return (b->mergeable > a->mergeable) -
+           (b->mergeable < a->mergeable);
+}
+
+static FluidQuad *fluidFindTile(
+    FluidQuadList *list,
+    const FluidQuad *reference,
+    int32_t u,
+    int32_t v
+) {
+    uint32_t low = 0;
+    uint32_t high = list->count;
+
+    // Lower-bound search.
+    while (low < high) {
+        uint32_t mid = low + (high - low) / 2;
+        FluidQuad *q = &list->items[mid];
+
+        int c = fluidCompareGroup(q, reference);
+
+        if (!c) {
+            if (q->v0 != v)
+                c = (q->v0 > v) - (q->v0 < v);
+            else
+                c = (q->u0 > u) - (q->u0 < u);
+        }
+
+        if (c < 0)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+
+    for (uint32_t i = low; i < list->count; ++i) {
+        FluidQuad *q = &list->items[i];
+
+        if (
+            fluidCompareGroup(q, reference) != 0 ||
+            q->v0 != v ||
+            q->u0 != u
+        ) {
+            break;
+        }
+
+        if (
+            q->mergeable &&
+            !q->consumed &&
+            q->u1 - q->u0 == FLUID_GREEDY_TILE &&
+            q->v1 - q->v0 == FLUID_GREEDY_TILE
+        ) {
+            return q;
+        }
+    }
+
+    return NULL;
+}
+
+static void emitGreedyFluidRectangle(
+    GeometryBuilder *builder,
+    const FluidQuad *source,
+    int32_t u0,
+    int32_t v0,
+    int32_t u1,
+    int32_t v1
+) {
+    float plane = (float)source->plane / FLUID_GREEDY_UNITS;
+
+    float aU = (float)u0 / FLUID_GREEDY_UNITS;
+    float bU = (float)u1 / FLUID_GREEDY_UNITS;
+    float aV = (float)v0 / FLUID_GREEDY_UNITS;
+    float bV = (float)v1 / FLUID_GREEDY_UNITS;
+
+    GeometryPoint a, b, c, d;
+    GeometryPoint normal;
+
+    switch (source->axis) {
+        case 0: // X-facing, U=Z, V=Y
+            if (source->side < 0) {
+                a = point(plane, aV, aU);
+                b = point(plane, aV, bU);
+                c = point(plane, bV, bU);
+                d = point(plane, bV, aU);
+                normal = point(-1, 0, 0);
+            } else {
+                a = point(plane, aV, aU);
+                b = point(plane, bV, aU);
+                c = point(plane, bV, bU);
+                d = point(plane, aV, bU);
+                normal = point(1, 0, 0);
+            }
+            break;
+
+        case 1: // Y-facing, U=X, V=Z
+            if (source->side < 0) {
+                a = point(aU, plane, aV);
+                b = point(bU, plane, aV);
+                c = point(bU, plane, bV);
+                d = point(aU, plane, bV);
+                normal = point(0, -1, 0);
+            } else {
+                a = point(aU, plane, aV);
+                b = point(aU, plane, bV);
+                c = point(bU, plane, bV);
+                d = point(bU, plane, aV);
+                normal = point(0, 1, 0);
+            }
+            break;
+
+        default: // Z-facing, U=X, V=Y
+            if (source->side < 0) {
+                a = point(aU, aV, plane);
+                b = point(aU, bV, plane);
+                c = point(bU, bV, plane);
+                d = point(bU, aV, plane);
+                normal = point(0, 0, -1);
+            } else {
+                a = point(aU, aV, plane);
+                b = point(bU, aV, plane);
+                c = point(bU, bV, plane);
+                d = point(aU, bV, plane);
+                normal = point(0, 0, 1);
+            }
+            break;
+    }
+
+    GeometryPoint center = point(
+        (a.x + b.x + c.x + d.x) * 0.25f,
+        (a.y + b.y + c.y + d.y) * 0.25f,
+        (a.z + b.z + c.z + d.z) * 0.25f
+    );
+
+    GeometryPoint inside = point(
+        center.x - normal.x * 0.05f,
+        center.y - normal.y * 0.05f,
+        center.z - normal.z * 0.05f
+    );
+
+    builder->alpha = source->alpha;
+
+    addFluidOrientedQuadImmediate(
+        builder,
+        a, b, c, d,
+        inside,
+        source->r,
+        source->g,
+        source->blue,
+        source->texture
+    );
+}
+
+static bool buildGreedyFluidMesh(
+    GeometryBuilder *builder,
+    FluidQuadList *list
+) {
+    if (!list->count)
+        return true;
+
+    qsort(
+        list->items,
+        list->count,
+        sizeof(FluidQuad),
+        fluidQuadCompare
+    );
+
+    for (uint32_t i = 0; i < list->count; ++i) {
+        FluidQuad *base = &list->items[i];
+
+        if (base->consumed)
+            continue;
+
+        if (!base->mergeable) {
+            builder->alpha = base->alpha;
+
+            addFluidOrientedQuadImmediate(
+                builder,
+                base->a, base->b, base->c, base->d,
+                base->inside,
+                base->r, base->g, base->blue,
+                base->texture
+            );
+
+            base->consumed = true;
+
+            if (builder->failed)
+                return false;
+
+            continue;
+        }
+
+        int width = 1;
+        int height = 1;
+
+        // Expand horizontally.
+        while (true) {
+            FluidQuad *next = fluidFindTile(
+                list,
+                base,
+                base->u0 + width * FLUID_GREEDY_TILE,
+                base->v0
+            );
+
+            if (!next)
+                break;
+
+            ++width;
+        }
+
+        // Expand vertically while every tile in the row exists.
+        while (true) {
+            bool completeRow = true;
+
+            for (int x = 0; x < width; ++x) {
+                FluidQuad *next = fluidFindTile(
+                    list,
+                    base,
+                    base->u0 + x * FLUID_GREEDY_TILE,
+                    base->v0 + height * FLUID_GREEDY_TILE
+                );
+
+                if (!next) {
+                    completeRow = false;
+                    break;
+                }
+            }
+
+            if (!completeRow)
+                break;
+
+            ++height;
+        }
+
+        // Consume the merged tiles.
+        for (int y = 0; y < height; ++y) {
+            for (int x = 0; x < width; ++x) {
+                FluidQuad *tile = fluidFindTile(
+                    list,
+                    base,
+                    base->u0 + x * FLUID_GREEDY_TILE,
+                    base->v0 + y * FLUID_GREEDY_TILE
+                );
+
+                if (tile)
+                    tile->consumed = true;
+            }
+        }
+
+        emitGreedyFluidRectangle(
+            builder,
+            base,
+            base->u0,
+            base->v0,
+            base->u0 + width * FLUID_GREEDY_TILE,
+            base->v0 + height * FLUID_GREEDY_TILE
+        );
+
+        if (builder->failed)
+            return false;
+    }
+
+    return true;
 }
 
 static bool fluidNeighborMatches(
@@ -3760,8 +4324,11 @@ bool voxelBuildMeshFromBlocksAndFluids(
         return false;
     }
 
+    FluidQuadList fluidQuads = {0};
+
     GeometryBuilder fluidBuilder = {
-        .alpha = 1.0f
+        .alpha = 1.0f,
+        .fluidQuads = &fluidQuads
     };
 
     FluidFaceCache faceCache = {0};
@@ -3830,6 +4397,14 @@ bool voxelBuildMeshFromBlocksAndFluids(
         }
     }
 
+    if (!buildGreedyFluidMesh(&fluidBuilder, &fluidQuads))
+        goto fail;
+
+    SDL_free(fluidQuads.items);
+    fluidQuads.items = NULL;
+    fluidQuads.count = 0;
+    fluidQuads.capacity = 0;
+
     /*
      * Merge fluid geometry into the translucent render mesh.
      * Existing solid translucent geometry remains intact.
@@ -3859,6 +4434,7 @@ bool voxelBuildMeshFromBlocksAndFluids(
     return true;
 
 fail:
+    SDL_free(fluidQuads.items);
     voxelGeometryDestroy(&fluidBuilder.mesh);
     voxelMeshDestroy(out);
 
