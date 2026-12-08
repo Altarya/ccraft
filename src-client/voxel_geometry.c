@@ -3103,83 +3103,286 @@ typedef struct {
 
 static FluidOcclusionCacheEntry fluidOcclusionCache[FLUID_OCCLUSION_CACHE_SIZE];
 
-static bool fluidNeighborOccludesSide(
-    Block neighbor,
-    VoxelFace face
+#define FLUID_FACE_CACHE_CAPACITY 512
+
+typedef enum {
+    FLUID_SIDE_NEG_X = 0,
+    FLUID_SIDE_POS_X,
+    FLUID_SIDE_NEG_Z,
+    FLUID_SIDE_POS_Z,
+    FLUID_SIDE_COUNT
+} FluidSide;
+
+typedef struct {
+    uint32_t key;
+    bool valid;
+
+    // Each face is a 10x10 mask:
+    // [vertical coordinate][horizontal coordinate].
+    uint8_t faces[FLUID_SIDE_COUNT][
+        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+    ];
+} FluidFaceCacheEntry;
+
+typedef struct {
+    FluidFaceCacheEntry entries[FLUID_FACE_CACHE_CAPACITY];
+} FluidFaceCache;
+
+static const uint8_t *fluidGetOcclusionMask(
+    FluidFaceCache *cache,
+    Block block,
+    FluidSide face,
+    uint8_t fallback[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE]
 ) {
+    const int grid = VOXEL_FLUID_GRID_SIZE;
+    const size_t maskSize = grid * grid;
+
     if (
-        neighbor.type <= BLOCK_AIR ||
-        neighbor.type >= BLOCK_TYPE_COUNT ||
-        !voxelGetMaterial((BlockType)neighbor.type)->occludesOpaque
+        block.type <= BLOCK_AIR ||
+        block.type >= BLOCK_TYPE_COUNT ||
+        !voxelGetMaterial((BlockType)block.type)->occludesOpaque
     ) {
-        return false;
+        memset(fallback, 0, maskSize);
+        return fallback;
     }
 
-    uint32_t key = 0;
-    memcpy(&key, &neighbor, sizeof(neighbor));
+    uint32_t key;
+    memcpy(&key, &block, sizeof(key));
 
-    uint32_t index = (key * 2654435761u) % FLUID_OCCLUSION_CACHE_SIZE;
+    uint32_t index =
+        (key * 2654435761u) & (FLUID_FACE_CACHE_CAPACITY - 1);
 
-    FluidOcclusionCacheEntry *entry = &fluidOcclusionCache[index];
+    FluidFaceCacheEntry *entry = NULL;
 
-    if (!entry->valid || memcmp(&entry->block, &neighbor, sizeof(Block)) != 0) {
-        VoxelFluidSpace space;
+    // Open-addressed lookup.
+    for (uint32_t probe = 0; probe < FLUID_FACE_CACHE_CAPACITY; ++probe) {
+        FluidFaceCacheEntry *candidate =
+            &cache->entries[(index + probe) & (FLUID_FACE_CACHE_CAPACITY - 1)];
 
-        if (!voxelBuildFluidSpace(neighbor, &space))
-            return false;
-
-        const int grid = VOXEL_FLUID_GRID_SIZE;
-
-        for (int f = 0; f < VOXEL_FACE_COUNT; ++f) {
-            bool covered = true;
-
-            for (int a = 0; a < grid && covered; ++a) {
-                for (int b = 0; b < grid; ++b) {
-                    bool solid = false;
-
-                    switch ((VoxelFace)f) {
-                        case VOXEL_FACE_NEG_X:
-                            solid = voxelFluidSpaceIsSolid(&space, 0, a, b);
-                            break;
-                        case VOXEL_FACE_POS_X:
-                            solid = voxelFluidSpaceIsSolid(&space, grid - 1, a, b);
-                            break;
-                        case VOXEL_FACE_NEG_Y:
-                            solid = voxelFluidSpaceIsSolid(&space, a, 0, b);
-                            break;
-                        case VOXEL_FACE_POS_Y:
-                            solid = voxelFluidSpaceIsSolid(&space, a, grid - 1, b);
-                            break;
-                        case VOXEL_FACE_NEG_Z:
-                            solid = voxelFluidSpaceIsSolid(&space, a, b, 0);
-                            break;
-                        case VOXEL_FACE_POS_Z:
-                            solid = voxelFluidSpaceIsSolid(&space, a, b, grid - 1);
-                            break;
-                        default:
-                            solid = false;
-                            break;
-                    }
-
-                    if (!solid) {
-                        covered = false;
-                        break;
-                    }
-                }
-            }
-
-            entry->faces[f] = covered;
+        if (candidate->valid && candidate->key == key) {
+            entry = candidate;
+            break;
         }
 
-        entry->block = neighbor;
-        entry->valid = 1;
+        if (!candidate->valid) {
+            entry = candidate;
+            break;
+        }
     }
 
-    return entry->faces[face] != 0;
+    // Cache full: calculate into the caller's temporary buffer.
+    bool useFallback = false;
+
+    if (!entry) {
+        useFallback = true;
+    } else if (!entry->valid) {
+        VoxelFluidSpace space;
+
+        if (!voxelBuildFluidSpace(block, &space)) {
+            memset(fallback, 0, maskSize);
+            return fallback;
+        }
+
+        for (int side = 0; side < FLUID_SIDE_COUNT; ++side) {
+            for (int j = 0; j < grid; ++j) {
+                for (int i = 0; i < grid; ++i) {
+                    bool solid = false;
+
+                    switch ((FluidSide)side) {
+                        case FLUID_SIDE_NEG_X:
+                            solid = voxelFluidSpaceIsSolid(
+                                &space, 0, j, i
+                            );
+                            break;
+
+                        case FLUID_SIDE_POS_X:
+                            solid = voxelFluidSpaceIsSolid(
+                                &space, grid - 1, j, i
+                            );
+                            break;
+
+                        case FLUID_SIDE_NEG_Z:
+                            solid = voxelFluidSpaceIsSolid(
+                                &space, i, j, 0
+                            );
+                            break;
+
+                        case FLUID_SIDE_POS_Z:
+                            solid = voxelFluidSpaceIsSolid(
+                                &space, i, j, grid - 1
+                            );
+                            break;
+
+                        default:
+                            break;
+                    }
+
+                    entry->faces[side][j * grid + i] = solid ? 1 : 0;
+                }
+            }
+        }
+
+        entry->key = key;
+        entry->valid = true;
+    }
+
+    if (useFallback) {
+        VoxelFluidSpace space;
+
+        if (!voxelBuildFluidSpace(block, &space)) {
+            memset(fallback, 0, maskSize);
+            return fallback;
+        }
+
+        for (int j = 0; j < grid; ++j) {
+            for (int i = 0; i < grid; ++i) {
+                bool solid = false;
+
+                switch (face) {
+                    case FLUID_SIDE_NEG_X:
+                        solid = voxelFluidSpaceIsSolid(&space, 0, j, i);
+                        break;
+                    case FLUID_SIDE_POS_X:
+                        solid = voxelFluidSpaceIsSolid(&space, grid - 1, j, i);
+                        break;
+                    case FLUID_SIDE_NEG_Z:
+                        solid = voxelFluidSpaceIsSolid(&space, i, j, 0);
+                        break;
+                    case FLUID_SIDE_POS_Z:
+                        solid = voxelFluidSpaceIsSolid(&space, i, j, grid - 1);
+                        break;
+                    default:
+                        break;
+                }
+
+                fallback[j * grid + i] = solid ? 1 : 0;
+            }
+        }
+
+        return fallback;
+    }
+
+    return entry->faces[face];
+}
+
+static void addFluidSideBand(
+    GeometryBuilder *builder,
+    FluidSide side,
+    int cellX,
+    int cellY,
+    int cellZ,
+    float t0,
+    float t1,
+    float bottom0,
+    float bottom1,
+    float top0,
+    float top1,
+    int verticalBand,
+    float r,
+    float g,
+    float blue,
+    VoxelAtlasRect texture
+) {
+    const float invGrid = 1.0f / (float)VOXEL_FLUID_GRID_SIZE;
+
+    float bandBottom = (float)verticalBand * invGrid;
+    float bandTop = (float)(verticalBand + 1) * invGrid;
+
+    float lo0 = fmaxf(bottom0, bandBottom);
+    float hi0 = fminf(top0, bandTop);
+
+    float lo1 = fmaxf(bottom1, bandBottom);
+    float hi1 = fminf(top1, bandTop);
+
+    // Collapse an endpoint when the fluid doesn't reach this band.
+    if (hi0 < lo0) {
+        float edge = top0 <= bandBottom ? bandBottom : bandTop;
+        lo0 = hi0 = edge;
+    }
+
+    if (hi1 < lo1) {
+        float edge = top1 <= bandBottom ? bandBottom : bandTop;
+        lo1 = hi1 = edge;
+    }
+
+    if (
+        hi0 - lo0 <= 0.00001f &&
+        hi1 - lo1 <= 0.00001f
+    ) {
+        return;
+    }
+
+    GeometryPoint a, b, c, d, inside;
+
+    switch (side) {
+        case FLUID_SIDE_NEG_X:
+            a = point(cellX, cellY + lo0, cellZ + t0);
+            b = point(cellX, cellY + lo1, cellZ + t1);
+            c = point(cellX, cellY + hi1, cellZ + t1);
+            d = point(cellX, cellY + hi0, cellZ + t0);
+
+            inside = point(
+                cellX + 0.05f,
+                cellY + (lo0 + hi0 + lo1 + hi1) * 0.25f,
+                cellZ + (t0 + t1) * 0.5f
+            );
+            break;
+
+        case FLUID_SIDE_POS_X:
+            a = point(cellX + 1.0f, cellY + lo1, cellZ + t1);
+            b = point(cellX + 1.0f, cellY + lo0, cellZ + t0);
+            c = point(cellX + 1.0f, cellY + hi0, cellZ + t0);
+            d = point(cellX + 1.0f, cellY + hi1, cellZ + t1);
+
+            inside = point(
+                cellX + 0.95f,
+                cellY + (lo0 + hi0 + lo1 + hi1) * 0.25f,
+                cellZ + (t0 + t1) * 0.5f
+            );
+            break;
+
+        case FLUID_SIDE_NEG_Z:
+            a = point(cellX + t1, cellY + lo1, cellZ);
+            b = point(cellX + t0, cellY + lo0, cellZ);
+            c = point(cellX + t0, cellY + hi0, cellZ);
+            d = point(cellX + t1, cellY + hi1, cellZ);
+
+            inside = point(
+                cellX + (t0 + t1) * 0.5f,
+                cellY + (lo0 + hi0 + lo1 + hi1) * 0.25f,
+                cellZ + 0.05f
+            );
+            break;
+
+        case FLUID_SIDE_POS_Z:
+            a = point(cellX + t0, cellY + lo0, cellZ + 1.0f);
+            b = point(cellX + t1, cellY + lo1, cellZ + 1.0f);
+            c = point(cellX + t1, cellY + hi1, cellZ + 1.0f);
+            d = point(cellX + t0, cellY + hi0, cellZ + 1.0f);
+
+            inside = point(
+                cellX + (t0 + t1) * 0.5f,
+                cellY + (lo0 + hi0 + lo1 + hi1) * 0.25f,
+                cellZ + 0.95f
+            );
+            break;
+
+        default:
+            return;
+    }
+
+    addFluidOrientedQuad(
+        builder,
+        a, b, c, d,
+        inside,
+        r, g, blue,
+        texture
+    );
 }
 
 static bool buildFluidCellSurface(
     GeometryBuilder *builder,
+    FluidFaceCache *faceCache,
     const Block blocks[CORNER_PADDED_VOLUME],
     const FluidCell fluids[CORNER_PADDED_VOLUME],
     const VoxelFluidOccupancy *occupancy,
@@ -3396,103 +3599,129 @@ static bool buildFluidCellSurface(
     }
 
     /*
-     * Boundary walls. Adjacent cells containing the same fluid
-     * share a continuous volume, so don't emit internal walls.
-     */
+    * Boundary walls.
+    *
+    * Each side is divided into a 10x10 grid. The neighboring block's
+    * face mask determines which individual sections need rendering.
+    */
+
+    const Block neighborNegX =
+        blocks[CORNER_BLOCK_INDEX(cellX - 1, cellY, cellZ)];
+
+    const Block neighborPosX =
+        blocks[CORNER_BLOCK_INDEX(cellX + 1, cellY, cellZ)];
+
+    const Block neighborNegZ =
+        blocks[CORNER_BLOCK_INDEX(cellX, cellY, cellZ - 1)];
+
+    const Block neighborPosZ =
+        blocks[CORNER_BLOCK_INDEX(cellX, cellY, cellZ + 1)];
+
+    uint8_t fallback[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE];
+
+    const uint8_t *maskNegX = fluidGetOcclusionMask(
+        faceCache, neighborNegX, FLUID_SIDE_POS_X, fallback
+    );
+
+    uint8_t fallbackPosX[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE];
+
+    const uint8_t *maskPosX = fluidGetOcclusionMask(
+        faceCache, neighborPosX, FLUID_SIDE_NEG_X, fallbackPosX
+    );
+
+    uint8_t fallbackNegZ[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE];
+
+    const uint8_t *maskNegZ = fluidGetOcclusionMask(
+        faceCache, neighborNegZ, FLUID_SIDE_POS_Z, fallbackNegZ
+    );
+
+    uint8_t fallbackPosZ[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE];
+
+    const uint8_t *maskPosZ = fluidGetOcclusionMask(
+        faceCache, neighborPosZ, FLUID_SIDE_NEG_Z, fallbackPosZ
+    );
+
     for (int i = 0; i < VOXEL_FLUID_GRID_SIZE; ++i) {
         float t0 = (float)i * invGrid;
         float t1 = (float)(i + 1) * invGrid;
 
-        /* -X */
-        if (
-            !hasFluidNegX &&
-            !fluidNeighborOccludesSide(blocks[CORNER_BLOCK_INDEX(cellX + 1, cellY, cellZ)], VOXEL_FACE_NEG_X)
-        ) {
-            float h0 = fluidVertexHeight(top, 0, i);
-            float h1 = fluidVertexHeight(top, 0, i + 1);
-            float b0 = fluidVertexHeight(bottom, 0, i);
-            float b1 = fluidVertexHeight(bottom, 0, i + 1);
+        float hNegX0 = fluidVertexHeight(top, 0, i);
+        float hNegX1 = fluidVertexHeight(top, 0, i + 1);
+        float bNegX0 = fluidVertexHeight(bottom, 0, i);
+        float bNegX1 = fluidVertexHeight(bottom, 0, i + 1);
 
-            addFluidOrientedQuad(
-                builder,
-                point(cellX, cellY + b0, cellZ + t0),
-                point(cellX, cellY + b1, cellZ + t1),
-                point(cellX, cellY + h1, cellZ + t1),
-                point(cellX, cellY + h0, cellZ + t0),
-                point(cellX + 0.05f, cellY + 0.5f, cellZ + (t0 + t1) * 0.5f),
-                r, g, blue,
-                texture
-            );
+        float hPosX0 = fluidVertexHeight(top, VOXEL_FLUID_GRID_SIZE, i);
+        float hPosX1 = fluidVertexHeight(top, VOXEL_FLUID_GRID_SIZE, i + 1);
+        float bPosX0 = fluidVertexHeight(bottom, VOXEL_FLUID_GRID_SIZE, i);
+        float bPosX1 = fluidVertexHeight(bottom, VOXEL_FLUID_GRID_SIZE, i + 1);
+
+        float hNegZ0 = fluidVertexHeight(top, i, 0);
+        float hNegZ1 = fluidVertexHeight(top, i + 1, 0);
+        float bNegZ0 = fluidVertexHeight(bottom, i, 0);
+        float bNegZ1 = fluidVertexHeight(bottom, i + 1, 0);
+
+        float hPosZ0 = fluidVertexHeight(top, i, VOXEL_FLUID_GRID_SIZE);
+        float hPosZ1 = fluidVertexHeight(top, i + 1, VOXEL_FLUID_GRID_SIZE);
+        float bPosZ0 = fluidVertexHeight(bottom, i, VOXEL_FLUID_GRID_SIZE);
+        float bPosZ1 = fluidVertexHeight(bottom, i + 1, VOXEL_FLUID_GRID_SIZE);
+
+        for (int j = 0; j < VOXEL_FLUID_GRID_SIZE; ++j) {
+            int maskIndex = j * VOXEL_FLUID_GRID_SIZE + i;
+
+            float bandBottom = (float)j * invGrid;
+            float bandTop = (float)(j + 1) * invGrid;
+
+            if (!hasFluidNegX && !maskNegX[maskIndex]) {
+                addFluidSideBand(
+                    builder, FLUID_SIDE_NEG_X,
+                    cellX, cellY, cellZ,
+                    t0, t1,
+                    bNegX0, bNegX1,
+                    hNegX0, hNegX1,
+                    j,
+                    r, g, blue, texture
+                );
+            }
+
+            if (!hasFluidPosX && !maskPosX[maskIndex]) {
+                addFluidSideBand(
+                    builder, FLUID_SIDE_POS_X,
+                    cellX, cellY, cellZ,
+                    t0, t1,
+                    bPosX0, bPosX1,
+                    hPosX0, hPosX1,
+                    j,
+                    r, g, blue, texture
+                );
+            }
+
+            if (!hasFluidNegZ && !maskNegZ[maskIndex]) {
+                addFluidSideBand(
+                    builder, FLUID_SIDE_NEG_Z,
+                    cellX, cellY, cellZ,
+                    t0, t1,
+                    bNegZ0, bNegZ1,
+                    hNegZ0, hNegZ1,
+                    j,
+                    r, g, blue, texture
+                );
+            }
+
+            if (!hasFluidPosZ && !maskPosZ[maskIndex]) {
+                addFluidSideBand(
+                    builder, FLUID_SIDE_POS_Z,
+                    cellX, cellY, cellZ,
+                    t0, t1,
+                    bPosZ0, bPosZ1,
+                    hPosZ0, hPosZ1,
+                    j,
+                    r, g, blue, texture
+                );
+            }
+
+            if (builder->failed)
+                return false;
         }
-
-        /* +X */
-        if (
-            !hasFluidPosX &&
-            !fluidNeighborOccludesSide(blocks[CORNER_BLOCK_INDEX(cellX + 1, cellY, cellZ)], VOXEL_FACE_POS_X)
-        ) {
-            float h0 = fluidVertexHeight(top, VOXEL_FLUID_GRID_SIZE, i);
-            float h1 = fluidVertexHeight(top, VOXEL_FLUID_GRID_SIZE, i + 1);
-            float b0 = fluidVertexHeight(bottom, VOXEL_FLUID_GRID_SIZE, i);
-            float b1 = fluidVertexHeight(bottom, VOXEL_FLUID_GRID_SIZE, i + 1);
-
-            addFluidOrientedQuad(
-                builder,
-                point(cellX + 1.0f, cellY + b1, cellZ + t1),
-                point(cellX + 1.0f, cellY + b0, cellZ + t0),
-                point(cellX + 1.0f, cellY + h0, cellZ + t0),
-                point(cellX + 1.0f, cellY + h1, cellZ + t1),
-                point(cellX + 0.95f, cellY + 0.5f, cellZ + (t0 + t1) * 0.5f),
-                r, g, blue,
-                texture
-            );
-        }
-
-        /* -Z */
-        if (
-            !hasFluidNegZ &&
-            !fluidNeighborOccludesSide(blocks[CORNER_BLOCK_INDEX(cellX + 1, cellY, cellZ)], VOXEL_FACE_NEG_Z)
-        ) {
-            float h0 = fluidVertexHeight(top, i, 0);
-            float h1 = fluidVertexHeight(top, i + 1, 0);
-            float b0 = fluidVertexHeight(bottom, i, 0);
-            float b1 = fluidVertexHeight(bottom, i + 1, 0);
-
-            addFluidOrientedQuad(
-                builder,
-                point(cellX + t1, cellY + b1, cellZ),
-                point(cellX + t0, cellY + b0, cellZ),
-                point(cellX + t0, cellY + h0, cellZ),
-                point(cellX + t1, cellY + h1, cellZ),
-                point(cellX + (t0 + t1) * 0.5f, cellY + 0.5f, cellZ + 0.05f),
-                r, g, blue,
-                texture
-            );
-        }
-
-        /* +Z */
-        if (
-            !hasFluidPosZ &&
-            !fluidNeighborOccludesSide(blocks[CORNER_BLOCK_INDEX(cellX + 1, cellY, cellZ)], VOXEL_FACE_POS_Z)
-        ) {
-            float h0 = fluidVertexHeight(top, i, VOXEL_FLUID_GRID_SIZE);
-            float h1 = fluidVertexHeight(top, i + 1, VOXEL_FLUID_GRID_SIZE);
-            float b0 = fluidVertexHeight(bottom, i, VOXEL_FLUID_GRID_SIZE);
-            float b1 = fluidVertexHeight(bottom, i + 1, VOXEL_FLUID_GRID_SIZE);
-
-            addFluidOrientedQuad(
-                builder,
-                point(cellX + t0, cellY + b0, cellZ + 1.0f),
-                point(cellX + t1, cellY + b1, cellZ + 1.0f),
-                point(cellX + t1, cellY + h1, cellZ + 1.0f),
-                point(cellX + t0, cellY + h0, cellZ + 1.0f),
-                point(cellX + (t0 + t1) * 0.5f, cellY + 0.5f, cellZ + 0.95f),
-                r, g, blue,
-                texture
-            );
-        }
-
-        if (builder->failed)
-            return false;
     }
 
     return true;
@@ -3534,6 +3763,8 @@ bool voxelBuildMeshFromBlocksAndFluids(
     GeometryBuilder fluidBuilder = {
         .alpha = 1.0f
     };
+
+    FluidFaceCache faceCache = {0};
 
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
@@ -3581,6 +3812,7 @@ bool voxelBuildMeshFromBlocksAndFluids(
 
                 if (!buildFluidCellSurface(
                     &fluidBuilder,
+                    &faceCache,
                     blocks,
                     fluids,
                     &occupancy,
