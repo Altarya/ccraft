@@ -2878,3 +2878,53 @@ bool voxelBuildFluidOccupancy(
      */
     return remaining == 0;
 }
+
+bool voxelBuildFluidCellOccupancy(
+    Block block,
+    FluidCell fluid,
+    VoxelFluidSpace *space,
+    VoxelFluidOccupancy *occupancy
+) {
+    if (!space || !occupancy)
+        return false;
+
+    memset(occupancy, 0, sizeof(*occupancy));
+
+    /*
+     * Always calculate the solid-space mask, even when the
+     * fluid cell is empty. Callers can use the space mask to
+     * determine where a fluid surface is allowed to exist.
+     */
+    if (!voxelBuildFluidSpace(block, space))
+        return false;
+
+    if (voxelFluidIsEmpty(fluid))
+        return true;
+
+    if (
+        fluid.type >= FLUID_TYPE_COUNT ||
+        fluid.amount > FLUID_MAX_AMOUNT
+    ) {
+        return false;
+    }
+
+    const FluidDefinition *definition =
+        voxelFluidGetDefinition((FluidType)fluid.type);
+
+    if (!definition)
+        return false;
+
+    /*
+     * A fluid cell cannot contain more volume than its
+     * remaining space. Never silently discard excess fluid.
+     */
+    if (fluid.amount > space->capacity)
+        return false;
+
+    return voxelBuildFluidOccupancy(
+        space,
+        fluid.amount,
+        definition->flowY,
+        occupancy
+    );
+}

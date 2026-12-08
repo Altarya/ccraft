@@ -1636,12 +1636,8 @@ static uint8_t getGeneratedTerrainBlock(
 ) {
     uint8_t blockType;
 
-    if (worldY > terrainHeight) {
-        if (worldY <= TERRAIN_SEA_LEVEL)
-            return BLOCK_WATER;
-
+    if (worldY > terrainHeight)
         return BLOCK_AIR;
-    }
 
     bool beach =
         terrainHeight <= TERRAIN_SEA_LEVEL + TERRAIN_BEACH_DEPTH;
@@ -1768,16 +1764,22 @@ static void terrainShapeExposedBlock(
 static bool generateTerrainBlocks(
     TerrainWorkerContext *context,
     Block *blocks,
+    FluidCell *fluids,
     int64_t globalCornerX,
     int64_t globalCornerY,
-    int64_t globalCornerZ
+    int64_t globalCornerZ,
+    bool *outHasFluids
 ) {
-    if (!context || !context->perlinNode || !blocks)
+    if (!context || !context->perlinNode || !blocks || !fluids)
         return false;
+
+    if (outHasFluids)
+        *outHasFluids = false;
 
     void *generator = context->perlinNode;
 
     bool hasBlocks = false;
+    bool hasFluids = false;
 
     const int64_t baseWorldX =
         globalCornerX * CORNER_SIZE;
@@ -1938,32 +1940,44 @@ static bool generateTerrainBlocks(
                     (BlockType)blockType
                 );
 
-                /*
-                 * Keep the uppermost water layer as a
-                 * bottom-anchored half-height slab.
-                 */
+                FluidCell generatedFluid = {0};
+
                 if (
-                    blockType == BLOCK_WATER &&
-                    worldY == TERRAIN_SEA_LEVEL
+                    worldY > height &&
+                    worldY <= TERRAIN_SEA_LEVEL
                 ) {
-                    generatedBlock.shape = BLOCK_SHAPE_SLAB;
-                    generatedBlock.height =
-                        BLOCK_MAX_DIMENSION / 2;
+                    generatedFluid = (FluidCell) {
+                        .amount = worldY == TERRAIN_SEA_LEVEL
+                            ? FLUID_MAX_AMOUNT / 2
+                            : FLUID_MAX_AMOUNT,
+
+                        .type = FLUID_WATER,
+
+                        .flags = worldY == TERRAIN_SEA_LEVEL
+                            ? FLUID_FLAG_SOURCE
+                            : 0
+                    };
                 }
 
-                blocks[CORNER_INDEX(
+                size_t index = CORNER_INDEX(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
                     z + CORNER_PAD
-                )] = generatedBlock;
+                );
+
+                blocks[index] = generatedBlock;
+                fluids[index] = generatedFluid;
 
                 if (
-                    blockType != BLOCK_AIR &&
                     x >= 0 && x < CORNER_SIZE &&
                     y >= 0 && y < CORNER_SIZE &&
                     z >= 0 && z < CORNER_SIZE
                 ) {
-                    hasBlocks = true;
+                    if (blockType != BLOCK_AIR)
+                        hasBlocks = true;
+
+                    if (!voxelFluidIsEmpty(generatedFluid))
+                        hasFluids = true;
                 }
             }
         }
@@ -1986,6 +2000,9 @@ static bool generateTerrainBlocks(
     }
 
     terrainNoiseBatchDestroy(&noiseBatch);
+
+    if (outHasFluids)
+        *outHasFluids = hasFluids;
 
     return hasBlocks;
 }
