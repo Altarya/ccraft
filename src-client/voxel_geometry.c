@@ -2362,80 +2362,381 @@ bool voxelBuildCollisionFromBlocks(
     );
 }
 
-uint16_t voxelBlockSolidVolume(Block block)
-{
-    if (block.type == BLOCK_AIR)
-        return 0;
+/*
+ * Test a ray against one triangle using the Moller-Trumbore algorithm.
+ *
+ * The ray direction is expected to be one of the positive coordinate
+ * axes. t is the distance along that ray.
+ */
+static bool fluidRayTriangle(
+    GeometryPoint origin,
+    GeometryPoint direction,
+    GeometryPoint a,
+    GeometryPoint b,
+    GeometryPoint c,
+    float *outT
+) {
+    const float epsilon = 0.000001f;
 
+    GeometryPoint edge1 = subtractPoint(b, a);
+    GeometryPoint edge2 = subtractPoint(c, a);
+
+    GeometryPoint p = crossPoint(direction, edge2);
+
+    float determinant = dotPoint(edge1, p);
+
+    if (fabsf(determinant) < epsilon)
+        return false;
+
+    float inverseDeterminant = 1.0f / determinant;
+
+    GeometryPoint tvec = subtractPoint(origin, a);
+
+    float u = dotPoint(tvec, p) * inverseDeterminant;
+
+    if (u < -epsilon || u > 1.0f + epsilon)
+        return false;
+
+    GeometryPoint q = crossPoint(tvec, edge1);
+
+    float v = dotPoint(direction, q) * inverseDeterminant;
+
+    if (
+        v < -epsilon ||
+        u + v > 1.0f + epsilon
+    ) {
+        return false;
+    }
+
+    float t = dotPoint(edge2, q) * inverseDeterminant;
+
+    if (t <= epsilon)
+        return false;
+
+    *outT = t;
+    return true;
+}
+
+/*
+ * Count unique intersections between a ray and the block mesh.
+ *
+ * Some of the generated shapes contain coincident triangles. In
+ * particular, the corner slope builder emits overlapping faces.
+ * Counting unique intersection distances prevents those duplicate
+ * triangles from corrupting the inside/outside test.
+ */
+static bool fluidRayIntersectionParity(
+    const VoxelGeometry *geometry,
+    GeometryPoint origin,
+    GeometryPoint direction,
+    bool *inside
+) {
+    enum {
+        MAX_INTERSECTIONS = 128
+    };
+
+    float intersections[MAX_INTERSECTIONS];
+    uint32_t intersectionCount = 0;
+
+    for (
+        uint32_t i = 0;
+        i + 2 < geometry->indexCount;
+        i += 3
+    ) {
+        uint32_t ia = geometry->indices[i];
+        uint32_t ib = geometry->indices[i + 1];
+        uint32_t ic = geometry->indices[i + 2];
+
+        if (
+            ia >= geometry->vertexCount ||
+            ib >= geometry->vertexCount ||
+            ic >= geometry->vertexCount
+        ) {
+            return false;
+        }
+
+        const Vertex3D *va = &geometry->vertices[ia];
+        const Vertex3D *vb = &geometry->vertices[ib];
+        const Vertex3D *vc = &geometry->vertices[ic];
+
+        GeometryPoint a = point(va->x, va->y, va->z);
+        GeometryPoint b = point(vb->x, vb->y, vb->z);
+        GeometryPoint c = point(vc->x, vc->y, vc->z);
+
+        float t;
+
+        if (!fluidRayTriangle(
+            origin,
+            direction,
+            a, b, c,
+            &t
+        )) {
+            continue;
+        }
+
+        if (intersectionCount >= MAX_INTERSECTIONS)
+            return false;
+
+        intersections[intersectionCount++] = t;
+    }
+
+    /*
+     * Sort the small intersection list.
+     * Insertion sort is sufficient here and avoids qsort overhead.
+     */
+    for (uint32_t i = 1; i < intersectionCount; ++i) {
+        float value = intersections[i];
+        uint32_t j = i;
+
+        while (j > 0 && intersections[j - 1] > value) {
+            intersections[j] = intersections[j - 1];
+            --j;
+        }
+
+        intersections[j] = value;
+    }
+
+    /*
+     * Merge coincident intersections. A ray passing through a shared
+     * triangle edge or overlapping face should count as one crossing.
+     */
+    uint32_t uniqueCount = 0;
+
+    for (uint32_t i = 0; i < intersectionCount; ++i) {
+        if (
+            uniqueCount == 0 ||
+            fabsf(
+                intersections[i] -
+                intersections[uniqueCount - 1]
+            ) > 0.0001f
+        ) {
+            intersections[uniqueCount++] = intersections[i];
+        }
+    }
+
+    *inside = (uniqueCount & 1u) != 0;
+    return true;
+}
+
+/*
+ * Use three independent ray directions and majority voting.
+ *
+ * This makes the result less sensitive to a ray passing exactly
+ * through a triangle edge or vertex.
+ */
+static bool fluidPointInsideGeometry(
+    const VoxelGeometry *geometry,
+    GeometryPoint p,
+    bool *inside
+) {
+    static const GeometryPoint directions[3] = {
+        { 1.0f, 0.0f, 0.0f },
+        { 0.0f, 1.0f, 0.0f },
+        { 0.0f, 0.0f, 1.0f }
+    };
+
+    unsigned int insideVotes = 0;
+
+    for (int i = 0; i < 3; ++i) {
+        bool result;
+
+        if (!fluidRayIntersectionParity(
+            geometry,
+            p,
+            directions[i],
+            &result
+        )) {
+            return false;
+        }
+
+        insideVotes += result ? 1u : 0u;
+    }
+
+    *inside = insideVotes >= 2;
+    return true;
+}
+
+static void fluidSpaceSetSolid(
+    VoxelFluidSpace *space,
+    uint8_t x,
+    uint8_t y,
+    uint8_t z
+) {
+    uint32_t index =
+        (uint32_t)x +
+        (uint32_t)y * VOXEL_FLUID_GRID_SIZE +
+        (uint32_t)z *
+            VOXEL_FLUID_GRID_SIZE *
+            VOXEL_FLUID_GRID_SIZE;
+
+    space->solid[index >> 3] |=
+        (uint8_t)(1u << (index & 7u));
+}
+
+bool voxelFluidSpaceIsSolid(
+    const VoxelFluidSpace *space,
+    uint8_t x,
+    uint8_t y,
+    uint8_t z
+) {
+    if (
+        !space ||
+        x >= VOXEL_FLUID_GRID_SIZE ||
+        y >= VOXEL_FLUID_GRID_SIZE ||
+        z >= VOXEL_FLUID_GRID_SIZE
+    ) {
+        return true;
+    }
+
+    uint32_t index =
+        (uint32_t)x +
+        (uint32_t)y * VOXEL_FLUID_GRID_SIZE +
+        (uint32_t)z *
+            VOXEL_FLUID_GRID_SIZE *
+            VOXEL_FLUID_GRID_SIZE;
+
+    return (
+        space->solid[index >> 3] &
+        (uint8_t)(1u << (index & 7u))
+    ) != 0;
+}
+
+bool voxelBuildFluidSpace(
+    Block block,
+    VoxelFluidSpace *out
+) {
+    if (!out)
+        return false;
+
+    memset(out, 0, sizeof(*out));
+    out->capacity = FLUID_MAX_AMOUNT;
+
+    /*
+     * Air has no solid geometry.
+     */
+    if (block.type == BLOCK_AIR)
+        return true;
+
+    /*
+     * Invalid blocks are treated as completely obstructing.
+     */
     if (
         block.type >= BLOCK_TYPE_COUNT ||
         block.shape >= BLOCK_SHAPE_COUNT ||
+        block.rotation >= BLOCK_ROT_COUNT ||
         block.width > BLOCK_MAX_DIMENSION ||
         block.height > BLOCK_MAX_DIMENSION ||
         block.depth > BLOCK_MAX_DIMENSION
     ) {
-        /* Invalid blocks are treated as fully obstructing. */
-        return FLUID_MAX_AMOUNT;
-    }
-
-    if (
-        block.width == 0 ||
-        block.height == 0 ||
-        block.depth == 0
-    ) {
-        return 0;
+        memset(out->solid, 0xFF, sizeof(out->solid));
+        out->capacity = 0;
+        return false;
     }
 
     /*
-     * Dimensions are tenths of a voxel.
-     *
-     * Multiplying all three dimensions directly produces
-     * thousandths of a voxel.
+     * Crosses are decorative planes rather than solid volumes.
+     * Fluids can occupy the entire cell around them.
      */
-    uint32_t volume =
-        (uint32_t)block.width *
-        (uint32_t)block.height *
-        (uint32_t)block.depth;
+    if (block.shape == BLOCK_SHAPE_CROSS)
+        return true;
 
-    switch ((BlockShape)block.shape) {
-        case BLOCK_SHAPE_CUBE:
-        case BLOCK_SHAPE_SLAB:
-            break;
+    VoxelGeometry geometry = {0};
 
-        case BLOCK_SHAPE_RAMP:
-            /* Triangular prism: half of its bounding prism. */
-            volume = (volume + 1u) / 2u;
-            break;
-
-        case BLOCK_SHAPE_CORNER_SLOPE:
-        case BLOCK_SHAPE_PYRAMID_SLOPE:
-            /* Tetrahedral/pyramidal volume: one third. */
-            volume = (volume + 1u) / 3u;
-            break;
-
-        case BLOCK_SHAPE_CROSS:
-            /*
-             * Crosses are decorative, non-collidable geometry.
-             * They occupy no meaningful fluid volume.
-             */
-            volume = 0;
-            break;
-
-        default:
-            return FLUID_MAX_AMOUNT;
+    if (!voxelBuildBlockGeometry(block, &geometry)) {
+        memset(out->solid, 0xFF, sizeof(out->solid));
+        out->capacity = 0;
+        return false;
     }
 
-    if (volume > FLUID_MAX_AMOUNT)
-        volume = FLUID_MAX_AMOUNT;
+    /*
+     * Shapes with zero dimensions produce no geometry.
+     */
+    if (
+        geometry.vertexCount == 0 ||
+        geometry.indexCount == 0
+    ) {
+        voxelGeometryDestroy(&geometry);
+        return true;
+    }
 
-    return (uint16_t)volume;
+    uint16_t solidCount = 0;
+
+    for (uint8_t z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
+        for (uint8_t y = 0; y < VOXEL_FLUID_GRID_SIZE; ++y) {
+            for (uint8_t x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+                uint32_t hash =
+                    (uint32_t)x * 0x8DA6B343u ^
+                    (uint32_t)y * 0xD8163841u ^
+                    (uint32_t)z * 0xCB1AB31Fu;
+
+                hash ^= hash >> 16;
+                hash *= 0x7FEB352Du;
+                hash ^= hash >> 15;
+                hash *= 0x846CA68Bu;
+                hash ^= hash >> 16;
+
+                float jitterX =
+                    ((float)(hash & 0xFFu) / 255.0f - 0.5f) * 0.0002f;
+                float jitterY =
+                    ((float)((hash >> 8) & 0xFFu) / 255.0f - 0.5f) * 0.0002f;
+                float jitterZ =
+                    ((float)((hash >> 16) & 0xFFu) / 255.0f - 0.5f) * 0.0002f;
+
+                GeometryPoint sample = point(
+                    ((float)x + 0.5f) / VOXEL_FLUID_GRID_SIZE + jitterX,
+                    ((float)y + 0.5f) / VOXEL_FLUID_GRID_SIZE + jitterY,
+                    ((float)z + 0.5f) / VOXEL_FLUID_GRID_SIZE + jitterZ
+                );
+
+                bool solid;
+
+                if (!fluidPointInsideGeometry(
+                    &geometry,
+                    sample,
+                    &solid
+                )) {
+                    voxelGeometryDestroy(&geometry);
+
+                    memset(out->solid, 0xFF, sizeof(out->solid));
+                    out->capacity = 0;
+                    return false;
+                }
+
+                if (solid) {
+                    fluidSpaceSetSolid(out, x, y, z);
+                    ++solidCount;
+                }
+            }
+        }
+    }
+
+    voxelGeometryDestroy(&geometry);
+
+    out->capacity = (uint16_t)(
+        FLUID_MAX_AMOUNT - solidCount
+    );
+
+    return true;
+}
+
+uint16_t voxelBlockSolidVolume(Block block)
+{
+    VoxelFluidSpace space;
+
+    if (!voxelBuildFluidSpace(block, &space))
+        return FLUID_MAX_AMOUNT;
+
+    return (uint16_t)(
+        FLUID_MAX_AMOUNT - space.capacity
+    );
 }
 
 uint16_t voxelBlockFluidCapacity(Block block)
 {
-    uint16_t solidVolume = voxelBlockSolidVolume(block);
+    VoxelFluidSpace space;
 
-    return (uint16_t)(
-        FLUID_MAX_AMOUNT - solidVolume
-    );
+    if (!voxelBuildFluidSpace(block, &space))
+        return 0;
+
+    return space.capacity;
 }

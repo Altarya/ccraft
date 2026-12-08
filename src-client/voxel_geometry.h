@@ -45,6 +45,27 @@ typedef struct {
     VoxelAtlasRect textures[VOXEL_FACE_COUNT];
 } VoxelMaterial;
 
+#define VOXEL_FLUID_GRID_SIZE  BLOCK_UNITS_PER_VOXEL
+#define VOXEL_FLUID_SAMPLE_COUNT \
+    (VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE)
+#define VOXEL_FLUID_SPACE_BYTES \
+    ((VOXEL_FLUID_SAMPLE_COUNT + 7) / 8)
+
+typedef struct {
+    /*
+     * One bit per 0.1 x 0.1 x 0.1 sub-cell.
+     * Set means solid; clear means available for fluid.
+     *
+     * Layout: x + y*10 + z*100
+     */
+    uint8_t solid[VOXEL_FLUID_SPACE_BYTES];
+
+    /* Number of available sub-cells, in thousandths of a voxel. */
+    uint16_t capacity;
+} VoxelFluidSpace;
+
+bool voxelBuildFluidSpace(Block block, VoxelFluidSpace *out);
+bool voxelFluidSpaceIsSolid(const VoxelFluidSpace *space, uint8_t x, uint8_t y, uint8_t z);
 const VoxelMaterial *voxelGetMaterial(BlockType type);
 bool voxelSetMaterialOpacity(BlockType type, float opacity);
 bool voxelSetMaterialFaceTexture(BlockType type, VoxelFace face, VoxelAtlasRect rect);
