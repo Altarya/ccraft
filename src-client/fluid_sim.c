@@ -933,6 +933,18 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
             );
         }
 
+        /*
+        * Preserve cells that weren't processed this step.
+        * Otherwise the active queue loses everything beyond
+        * FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP.
+        */
+        for (size_t i = processCount; i < activeCells.count; ++i) {
+            fluidCoordListPush(
+                &nextCells,
+                activeCells.items[i]
+            );
+        }
+
         fluidCoordListSortUnique(&nextCells);
         fluidCompactDirtyCorners();
         fluidCoordListSortUnique(&dirtyCorners);
