@@ -423,6 +423,13 @@ static bool fluidPlanMove(
     if (sourceCapacity == 0)
         return false;
 
+    /*
+    * Never simulate a cell containing more fluid than its
+    * block geometry can accommodate.
+    */
+    if (source->fluid.amount > sourceCapacity)
+        return false;
+
     uint32_t available = source->fluid.amount;
 
     /*
@@ -636,7 +643,8 @@ static bool fluidApplyMove(
 
     if (
         capacity == 0 ||
-        target.fluid.amount + move->amount > capacity
+        target.fluid.amount > capacity ||
+        move->amount > capacity - target.fluid.amount
     ) {
         return false;
     }

@@ -1947,6 +1947,15 @@ static bool generateTerrainBlocks(
 
                 FluidCell generatedFluid = {0};
 
+                size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                blocks[index] = generatedBlock;
+                fluids[index] = generatedFluid;
+
                 if (
                     worldY > height &&
                     worldY <= TERRAIN_SEA_LEVEL
@@ -1964,7 +1973,7 @@ static bool generateTerrainBlocks(
                     };
                 }
 
-                size_t index = CORNER_INDEX(
+                index = CORNER_INDEX(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
                     z + CORNER_PAD
@@ -2000,6 +2009,74 @@ static bool generateTerrainBlocks(
                     y,
                     z
                 );
+            }
+        }
+    }
+
+    /*
+    * Third pass: populate water after all terrain blocks have
+    * their final shapes. This allows water to occupy the
+    * remaining volume inside slabs and other partial blocks.
+    */
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                const int64_t worldY = baseWorldY + y;
+
+                if (worldY > TERRAIN_SEA_LEVEL)
+                    continue;
+
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                const int64_t height = heights[
+                    (size_t)(z + CORNER_PAD) *
+                        TERRAIN_NOISE_GRID_SIZE +
+                    (size_t)(x + CORNER_PAD)
+                ];
+
+                /*
+                * Only cells at or above the terrain surface
+                * can contain ocean water.
+                */
+                if (worldY < height)
+                    continue;
+
+                Block block = blocks[index];
+
+                uint16_t capacity = voxelBlockFluidCapacity(block);
+
+                if (capacity == 0)
+                    continue;
+
+                uint16_t amount = capacity;
+
+                /*
+                * The ocean surface is half-filled. For partial
+                * blocks, use half of their available capacity.
+                */
+                bool source = worldY == TERRAIN_SEA_LEVEL;
+
+                if (source)
+                    amount = capacity / 2;
+
+                if (amount == 0)
+                    continue;
+
+                fluids[index] = (FluidCell) {
+                    .amount = amount,
+                    .type = FLUID_WATER,
+                    .flags = source ? FLUID_FLAG_SOURCE : 0
+                };
+
+                if (x >= 0 && x < CORNER_SIZE &&
+                    y >= 0 && y < CORNER_SIZE &&
+                    z >= 0 && z < CORNER_SIZE) {
+                    hasFluids = true;
+                }
             }
         }
     }
