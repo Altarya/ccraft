@@ -369,6 +369,38 @@ bool voxelAtlasInit(void)
         typeSource[type] = sourceIndex;
     }
 
+    for (int type = FLUID_WATER; type < FLUID_TYPE_COUNT; ++type) {
+        const VoxelFluidMaterial *material =
+            voxelGetFluidMaterial((FluidType)type);
+
+        if (!material || !material->texturePath)
+            continue;
+
+        int sourceIndex = -1;
+
+        for (uint32_t i = 0; i < sourceCount; ++i) {
+            if (SDL_strcmp(
+                sources[i].path,
+                material->texturePath
+            ) == 0) {
+                sourceIndex = (int)i;
+                break;
+            }
+        }
+
+        if (sourceIndex < 0) {
+            if (sourceCount >= VOXEL_ATLAS_MAX_SOURCES)
+                return false;
+
+            sourceIndex = (int)sourceCount;
+
+            sources[sourceCount].path = material->texturePath;
+            ++sourceCount;
+        }
+
+        fluidSource[type] = sourceIndex;
+    }
+
     uint32_t tileCount = 1; /* Tile zero is white. */
 
     for (uint32_t i = 0; i < sourceCount; ++i) {
@@ -403,38 +435,6 @@ bool voxelAtlasInit(void)
 
         sources[i].firstTile = tileCount;
         tileCount += sources[i].tileCount;
-    }
-
-    for (int type = FLUID_WATER; type < FLUID_TYPE_COUNT; ++type) {
-        const VoxelFluidMaterial *material =
-            voxelGetFluidMaterial((FluidType)type);
-
-        if (!material || !material->texturePath)
-            continue;
-
-        int sourceIndex = -1;
-
-        for (uint32_t i = 0; i < sourceCount; ++i) {
-            if (SDL_strcmp(
-                sources[i].path,
-                material->texturePath
-            ) == 0) {
-                sourceIndex = (int)i;
-                break;
-            }
-        }
-
-        if (sourceIndex < 0) {
-            if (sourceCount >= VOXEL_ATLAS_MAX_SOURCES)
-                return false;
-
-            sourceIndex = (int)sourceCount;
-
-            sources[sourceCount].path = material->texturePath;
-            ++sourceCount;
-        }
-
-        fluidSource[type] = sourceIndex;
     }
 
     /*
