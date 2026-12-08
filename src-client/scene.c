@@ -108,7 +108,6 @@ static Block getSelectedBlock(void) {
     block.shape = (uint8_t)selectedBlockShape;
 
     block.height = (uint8_t)selectedBlockHeight;
-    block.rise = (uint8_t)selectedBlockHeight;
 
     /*
      * The default ramp rises toward +X.
@@ -1722,9 +1721,13 @@ static void terrainShapeExposedBlock(
     block->shape = BLOCK_SHAPE_SLAB;
     block->height = BLOCK_MAX_DIMENSION / 2;
 
-    block->inverted = (
+    block->rotation = (
+        block->rotation & BLOCK_ROT_YAW_MASK
+    ) | (
         aboveSolid && !belowSolid
-    ) ? 1 : 0;
+            ? BLOCK_ROT_FLIP_Y_MASK
+            : 0
+    );
 }
 
 // --------------------------------------------------
@@ -1915,7 +1918,6 @@ static bool generateTerrainBlocks(
                     generatedBlock.shape = BLOCK_SHAPE_SLAB;
                     generatedBlock.height =
                         BLOCK_MAX_DIMENSION / 2;
-                    generatedBlock.inverted = 0;
                 }
 
                 blocks[CORNER_INDEX(
@@ -4887,9 +4889,7 @@ static bool setTerrainBlock(
         block.rotation >= BLOCK_ROT_COUNT ||
         block.width > BLOCK_MAX_DIMENSION ||
         block.height > BLOCK_MAX_DIMENSION ||
-        block.depth > BLOCK_MAX_DIMENSION ||
-        block.rise > BLOCK_MAX_DIMENSION ||
-        block.inverted > 1) {
+        block.depth > BLOCK_MAX_DIMENSION) {
         return false;
     }
 

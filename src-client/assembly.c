@@ -118,9 +118,7 @@ static bool validBlock(Block block)
 
     if (block.width > BLOCK_MAX_DIMENSION ||
         block.height > BLOCK_MAX_DIMENSION ||
-        block.depth > BLOCK_MAX_DIMENSION ||
-        block.rise > BLOCK_MAX_DIMENSION ||
-        block.inverted > 1)
+        block.depth > BLOCK_MAX_DIMENSION)
         return false;
 
     return true;

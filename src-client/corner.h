@@ -78,47 +78,69 @@ typedef enum {
     BLOCK_ROT_90,
     BLOCK_ROT_180,
     BLOCK_ROT_270,
+
+    // Vertical flip combined with each horizontal rotation.
+    BLOCK_ROT_FLIP_Y_0 = 4,
+    BLOCK_ROT_FLIP_Y_90,
+    BLOCK_ROT_FLIP_Y_180,
+    BLOCK_ROT_FLIP_Y_270,
+
     BLOCK_ROT_COUNT
 } BlockRotation;
 
+#define BLOCK_ROT_YAW_MASK    0x03u
+#define BLOCK_ROT_FLIP_Y_MASK 0x04u
+
 /*
- * A block instance.
+ * Compact block representation.
  *
- * width, height and depth are measured in tenths of a voxel.
+ * Total: 21 bits of data, stored in a 32-bit allocation unit.
  *
- * For example:
- *   10, 10, 10 = full voxel
- *   10,  5, 10 = half-height slab
- *    5,  5, 10 = half-width, half-height slab
- *
- * rise controls the vertical rise of ramp and slope shapes.
- *
- * All dimensions are bounded to 0..10.
+ * type:     3 bits
+ * shape:    3 bits
+ * width:    4 bits
+ * height:   4 bits
+ * depth:    4 bits
+ * rotation: 3 bits
+ * reserved: 11 bits
  */
 typedef struct {
-    uint8_t type;
-    uint8_t shape;
+    unsigned int type     : 3;
+    unsigned int shape    : 3;
 
-    uint8_t width;
-    uint8_t height;
-    uint8_t depth;
+    unsigned int width    : 4;
+    unsigned int height   : 4;
+    unsigned int depth    : 4;
 
-    uint8_t rise;
+    unsigned int rotation : 3;
 
-    uint8_t rotation;
-    uint8_t inverted;
+    unsigned int reserved : 11;
 } Block;
 
-static inline Block voxelBlockCreate(BlockType type) {
+_Static_assert(sizeof(Block) == 4,
+    "Block must occupy exactly 4 bytes");
+
+static inline BlockRotation blockYawRotation(Block block)
+{
+    return (BlockRotation)(block.rotation & BLOCK_ROT_YAW_MASK);
+}
+
+static inline bool blockIsFlipped(Block block)
+{
+    return (block.rotation & BLOCK_ROT_FLIP_Y_MASK) != 0;
+}
+
+static inline Block voxelBlockCreate(BlockType type)
+{
     return (Block) {
-        .type = (uint8_t)type,
+        .type = (unsigned int)type,
         .shape = BLOCK_SHAPE_CUBE,
+
         .width = BLOCK_UNITS_PER_VOXEL,
         .height = BLOCK_UNITS_PER_VOXEL,
         .depth = BLOCK_UNITS_PER_VOXEL,
-        .rise = BLOCK_UNITS_PER_VOXEL,
-        .rotation = BLOCK_ROT_0,
-        .inverted = 0
+
+        .rotation = BLOCK_ROT_0
     };
 }
 

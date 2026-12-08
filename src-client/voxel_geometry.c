@@ -840,9 +840,7 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
         block.rotation >= BLOCK_ROT_COUNT ||
         block.width > BLOCK_MAX_DIMENSION ||
         block.height > BLOCK_MAX_DIMENSION ||
-        block.depth > BLOCK_MAX_DIMENSION ||
-        block.rise > BLOCK_MAX_DIMENSION ||
-        block.inverted > 1)
+        block.depth > BLOCK_MAX_DIMENSION)
         return false;
 
     if (block.width == 0 || block.depth == 0)
@@ -861,7 +859,7 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
     float width = (float)block.width / BLOCK_UNITS_PER_VOXEL;
     float height = (float)block.height / BLOCK_UNITS_PER_VOXEL;
     float depth = (float)block.depth / BLOCK_UNITS_PER_VOXEL;
-    float rise = (float)block.rise / BLOCK_UNITS_PER_VOXEL;
+    float rise = height;
 
     /*
      * Center the footprint within the voxel.
@@ -889,20 +887,15 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
             if (height <= 0.0f)
                 break;
 
-            float y0 = block.inverted ? 1.0f - height : 0.0f;
-            float y1 = block.inverted ? 1.0f : height;
-
             addBoxMasked(
                 &builder,
-                x0, y0, z0,
-                x1, y1, z1,
+                x0, 0.0f, z0,
+                x1, height, z1,
                 r, g, blue,
                 slabFaceMask
             );
             break;
         }
-
-
         case BLOCK_SHAPE_RAMP:
             if (rise > 0.0f) {
                 buildRamp(
@@ -914,7 +907,6 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
                 );
             }
             break;
-
         case BLOCK_SHAPE_CROSS:
             if (height > 0.0f) {
                 buildCross(
@@ -926,7 +918,6 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
                 );
             }
             break;
-
         case BLOCK_SHAPE_CORNER_SLOPE:
             if (rise > 0.0f) {
                 buildCornerSlope(
@@ -938,7 +929,6 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
                 );
             }
             break;
-
         case BLOCK_SHAPE_PYRAMID_SLOPE:
             if (rise > 0.0f) {
                 buildPyramidSlope(
@@ -950,7 +940,6 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
                 );
             }
             break;
-
         default:
             builder.failed = true;
             break;
@@ -961,26 +950,31 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
         return false;
     }
 
-        /*
-     * Rotate all generated vertices after constructing the shape.
-     * UVs are projected after rotation so that every face uses
-     * the same orientation as the greedy cube mesher.
-     */
+    bool flipped = blockIsFlipped(block);
+    BlockRotation yaw = blockYawRotation(block);
+
     for (uint32_t i = 0; i < builder.mesh.vertexCount; ++i) {
         Vertex3D *v = &builder.mesh.vertices[i];
 
-        GeometryPoint rotated = transformPoint(
-            point(v->x, v->y, v->z),
-            (BlockRotation)block.rotation
+        GeometryPoint position = point(
+            v->x,
+            flipped ? 1.0f - v->y : v->y,
+            v->z
         );
+
+        GeometryPoint rotated = transformPoint(position, yaw);
 
         v->x = rotated.x;
+        v->y = rotated.y;
         v->z = rotated.z;
 
-        GeometryPoint normal = rotateDirection(
-            point(v->nx, v->ny, v->nz),
-            (BlockRotation)block.rotation
+        GeometryPoint normal = point(
+            v->nx,
+            flipped ? -v->ny : v->ny,
+            v->nz
         );
+
+        normal = rotateDirection(normal, yaw);
 
         v->nx = normal.x;
         v->ny = normal.y;
@@ -1078,8 +1072,8 @@ static bool slabFaceOccludedBySlab(
     int neighborDepth = neighbor.depth;
 
     if (
-        current.rotation == BLOCK_ROT_90 ||
-        current.rotation == BLOCK_ROT_270
+        blockYawRotation(current) == BLOCK_ROT_90 ||
+        blockYawRotation(current) == BLOCK_ROT_270
     ) {
         int temporary = currentWidth;
         currentWidth = currentDepth;
@@ -1087,8 +1081,8 @@ static bool slabFaceOccludedBySlab(
     }
 
     if (
-        neighbor.rotation == BLOCK_ROT_90 ||
-        neighbor.rotation == BLOCK_ROT_270
+        blockYawRotation(neighbor) == BLOCK_ROT_90 ||
+        blockYawRotation(neighbor) == BLOCK_ROT_270
     ) {
         int temporary = neighborWidth;
         neighborWidth = neighborDepth;
@@ -1118,22 +1112,19 @@ static bool slabFaceOccludedBySlab(
         }
     }
 
-    /*
-     * Determine each slab's vertical interval in its cell.
-     */
-    int currentBottom = current.inverted
+    int currentBottom = blockIsFlipped(current)
         ? BLOCK_MAX_DIMENSION - current.height
         : 0;
 
-    int currentTop = current.inverted
+    int currentTop = blockIsFlipped(current)
         ? BLOCK_MAX_DIMENSION
         : current.height;
 
-    int neighborBottom = neighbor.inverted
+    int neighborBottom = blockIsFlipped(neighbor)
         ? BLOCK_MAX_DIMENSION - neighbor.height
         : 0;
 
-    int neighborTop = neighbor.inverted
+    int neighborTop = blockIsFlipped(neighbor)
         ? BLOCK_MAX_DIMENSION
         : neighbor.height;
 
@@ -1215,8 +1206,8 @@ static uint8_t getSlabFaceMask(
      * Rotation swaps the X and Z footprint dimensions.
      */
     if (
-        block.rotation == BLOCK_ROT_90 ||
-        block.rotation == BLOCK_ROT_270
+        blockYawRotation(block) == BLOCK_ROT_90 ||
+        blockYawRotation(block) == BLOCK_ROT_270
     ) {
         int temporary = width;
         width = depth;
@@ -1267,11 +1258,11 @@ static uint8_t getSlabFaceMask(
         }
     }
 
-    int y0 = block.inverted
+    int y0 = blockIsFlipped(block)
         ? BLOCK_MAX_DIMENSION - block.height
         : 0;
 
-    int y1 = block.inverted
+    int y1 = blockIsFlipped(block)
         ? BLOCK_MAX_DIMENSION
         : block.height;
 
@@ -1852,12 +1843,6 @@ static void buildGreedySlabTopFaces(
     bool collidableOnly
 ) {
     uint16_t mask[CORNER_SIZE * CORNER_SIZE];
-
-    /*
-     * A slab's top face can occur at any of ten vertical
-     * offsets within its cell. Process each offset separately
-     * so faces at different heights are never merged.
-     */
     for (int y = 0; y < CORNER_SIZE; ++y) {
         for (
             int topOffset = 1;
@@ -1865,14 +1850,6 @@ static void buildGreedySlabTopFaces(
             ++topOffset
         ) {
             memset(mask, 0, sizeof(mask));
-
-            /*
-             * Construct the visibility mask.
-             *
-             * Each entry contains:
-             *   - block type in the low byte
-             *   - texture rotation in bits 8-9
-             */
             for (int z = 0; z < CORNER_SIZE; ++z) {
                 for (int x = 0; x < CORNER_SIZE; ++x) {
                     Block block = blocks[
@@ -1898,7 +1875,7 @@ static void buildGreedySlabTopFaces(
                     if (collidableOnly && !material->collidable)
                         continue;
 
-                    int blockTopOffset = block.inverted
+                    int blockTopOffset = blockIsFlipped(block)
                         ? BLOCK_MAX_DIMENSION
                         : block.height;
 

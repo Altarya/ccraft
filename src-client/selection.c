@@ -798,9 +798,7 @@ static bool sameBlock(const Block *a, const Block *b) {
         a->width == b->width &&
         a->height == b->height &&
         a->depth == b->depth &&
-        a->rise == b->rise &&
-        a->rotation == b->rotation &&
-        a->inverted == b->inverted;
+        a->rotation == b->rotation;
 }
 
 static bool sameSelection(const VoxelRayHit *a, const VoxelRayHit *b) {
