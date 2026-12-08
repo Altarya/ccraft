@@ -5783,17 +5783,8 @@ static void inputGame(void *_event) {
                 event->motion.y
             };
 
-            mouse.delta[0] = mathshortClampFloat(
-                event->motion.xrel,
-                -100.0f,
-                100.0f
-            );
-
-            mouse.delta[1] = mathshortClampFloat(
-                event->motion.yrel,
-                -100.0f,
-                100.0f
-            );
+            mouse.delta[0] += event->motion.xrel;
+            mouse.delta[1] += event->motion.yrel;
 
             glm_vec2_copy(pos, mouse.position);
 

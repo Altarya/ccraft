@@ -60,14 +60,11 @@ struct Camera createCamera(float fov, uint64_t frameDelta, float sensitivity) {
 void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _height) {
     float dt = (float)frameDelta / 1000000000.0f;
 
-    // Apply mouse input first.
-    if (self->controlEnabled && dt > 0.0f) {
-        float mouseMov =
-            (float)frameDelta /
-            (self->sensitivity * 100000.0f);
+    if (self->controlEnabled) {
+        const float mouseSensitivity = self->sensitivity * 0.006f;
 
-        self->pitch -= mouse.delta[1] / mouseMov;
-        self->yaw -= mouse.delta[0] / mouseMov;
+        self->yaw -= mouse.delta[0] * mouseSensitivity;
+        self->pitch -= mouse.delta[1] * mouseSensitivity;
     }
 
     self->pitch = mathshortClampFloat(
