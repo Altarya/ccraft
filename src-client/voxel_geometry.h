@@ -28,5 +28,6 @@ typedef struct {
 } VoxelMaterial;
 
 const VoxelMaterial *voxelGetMaterial(BlockType type);
+bool voxelSetMaterialOpacity(BlockType type, float opacity);
 
 #endif

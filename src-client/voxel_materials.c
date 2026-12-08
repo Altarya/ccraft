@@ -1,6 +1,6 @@
 #include "voxel_geometry.h"
 
-static const VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
+static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
     [BLOCK_AIR] = {
         .opacity = 0.0f,
         .translucent = true,
@@ -64,4 +64,17 @@ const VoxelMaterial *voxelGetMaterial(BlockType type)
         return &materials[BLOCK_AIR];
 
     return &materials[type];
+}
+
+bool voxelSetMaterialOpacity(BlockType type, float opacity)
+{
+    if (type <= BLOCK_AIR || type >= BLOCK_TYPE_COUNT)
+        return false;
+
+    /* Reject NaN and values outside the valid alpha range. */
+    if (!(opacity >= 0.0f && opacity <= 1.0f))
+        return false;
+
+    materials[type].opacity = opacity;
+    return true;
 }

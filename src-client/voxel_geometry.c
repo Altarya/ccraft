@@ -13,6 +13,16 @@ typedef struct {
     float x, y, z;
 } GeometryPoint;
 
+enum {
+    BOX_FACE_BOTTOM = 1u << 0,
+    BOX_FACE_TOP    = 1u << 1,
+    BOX_FACE_NEG_X  = 1u << 2,
+    BOX_FACE_POS_X  = 1u << 3,
+    BOX_FACE_NEG_Z  = 1u << 4,
+    BOX_FACE_POS_Z  = 1u << 5,
+    BOX_FACE_ALL    = (1u << 6) - 1u
+};
+
 static GeometryPoint point(float x, float y, float z)
 {
     return (GeometryPoint){ x, y, z };
@@ -371,11 +381,12 @@ static GeometryPoint transformPoint(
     return rotatePoint(p, rotation);
 }
 
-static void addBox(
+static void addBoxMasked(
     GeometryBuilder *builder,
     float x0, float y0, float z0,
     float x1, float y1, float z1,
-    float r, float g, float blue
+    float r, float g, float blue,
+    uint8_t faceMask
 ) {
     GeometryPoint p000 = point(x0, y0, z0);
     GeometryPoint p001 = point(x0, y0, z1);
@@ -392,38 +403,61 @@ static void addBox(
         (z0 + z1) * 0.5f
     );
 
-    /* Bottom */
-    addOrientedQuad(
-        builder, p000, p100, p101, p001,
-        inside, r, g, blue
-    );
+    if (faceMask & BOX_FACE_BOTTOM) {
+        addOrientedQuad(
+            builder, p000, p100, p101, p001,
+            inside, r, g, blue
+        );
+    }
 
-    /* Top */
-    addOrientedQuad(
-        builder, p010, p011, p111, p110,
-        inside, r, g, blue
-    );
+    if (faceMask & BOX_FACE_TOP) {
+        addOrientedQuad(
+            builder, p010, p011, p111, p110,
+            inside, r, g, blue
+        );
+    }
 
-    /* Front and back */
-    addOrientedQuad(
-        builder, p000, p001, p011, p010,
-        inside, r, g, blue
-    );
+    if (faceMask & BOX_FACE_NEG_X) {
+        addOrientedQuad(
+            builder, p000, p001, p011, p010,
+            inside, r, g, blue
+        );
+    }
 
-    addOrientedQuad(
-        builder, p100, p110, p111, p101,
-        inside, r, g, blue
-    );
+    if (faceMask & BOX_FACE_POS_X) {
+        addOrientedQuad(
+            builder, p100, p110, p111, p101,
+            inside, r, g, blue
+        );
+    }
 
-    /* Left and right */
-    addOrientedQuad(
-        builder, p000, p010, p110, p100,
-        inside, r, g, blue
-    );
+    if (faceMask & BOX_FACE_NEG_Z) {
+        addOrientedQuad(
+            builder, p000, p010, p110, p100,
+            inside, r, g, blue
+        );
+    }
 
-    addOrientedQuad(
-        builder, p001, p101, p111, p011,
-        inside, r, g, blue
+    if (faceMask & BOX_FACE_POS_Z) {
+        addOrientedQuad(
+            builder, p001, p101, p111, p011,
+            inside, r, g, blue
+        );
+    }
+}
+
+static void addBox(
+    GeometryBuilder *builder,
+    float x0, float y0, float z0,
+    float x1, float y1, float z1,
+    float r, float g, float blue
+) {
+    addBoxMasked(
+        builder,
+        x0, y0, z0,
+        x1, y1, z1,
+        r, g, blue,
+        BOX_FACE_ALL
     );
 }
 
@@ -624,8 +658,7 @@ void voxelGeometryDestroy(VoxelGeometry *geometry)
     memset(geometry, 0, sizeof(*geometry));
 }
 
-bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
-{
+static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uint8_t slabFaceMask) {
     if (!out)
         return false;
 
@@ -690,11 +723,12 @@ bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
             float y0 = block.inverted ? 1.0f - height : 0.0f;
             float y1 = block.inverted ? 1.0f : height;
 
-            addBox(
+            addBoxMasked(
                 &builder,
                 x0, y0, z0,
                 x1, y1, z1,
-                r, g, blue
+                r, g, blue,
+                slabFaceMask
             );
             break;
         }
@@ -787,6 +821,15 @@ bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
     return true;
 }
 
+bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
+{
+    return voxelBuildBlockGeometryInternal(
+        block,
+        out,
+        BOX_FACE_ALL
+    );
+}
+
 bool voxelBlockHasCollision(Block block)
 {
     if (
@@ -817,6 +860,93 @@ static bool isFullOccludingCube(Block block)
 {
     return isFullCube(block) &&
         voxelGetMaterial((BlockType)block.type)->occludesOpaque;
+}
+
+static uint8_t getSlabFaceMask(
+    const Block blocks[CORNER_PADDED_VOLUME],
+    Block block,
+    int x, int y, int z
+) {
+    uint8_t mask = BOX_FACE_ALL;
+
+    int width = block.width;
+    int depth = block.depth;
+
+    /*
+     * Rotation swaps the X and Z footprint dimensions.
+     */
+    if (
+        block.rotation == BLOCK_ROT_90 ||
+        block.rotation == BLOCK_ROT_270
+    ) {
+        int temporary = width;
+        width = depth;
+        depth = temporary;
+    }
+
+    /*
+     * Only faces that actually reach a voxel boundary can
+     * be covered by a neighboring voxel.
+     */
+    if (width == BLOCK_MAX_DIMENSION) {
+        Block neighbor = blocks[
+            CORNER_BLOCK_INDEX(x - 1, y, z)
+        ];
+
+        if (isFullOccludingCube(neighbor))
+            mask &= ~BOX_FACE_NEG_X;
+
+        neighbor = blocks[
+            CORNER_BLOCK_INDEX(x + 1, y, z)
+        ];
+
+        if (isFullOccludingCube(neighbor))
+            mask &= ~BOX_FACE_POS_X;
+    }
+
+    if (depth == BLOCK_MAX_DIMENSION) {
+        Block neighbor = blocks[
+            CORNER_BLOCK_INDEX(x, y, z - 1)
+        ];
+
+        if (isFullOccludingCube(neighbor))
+            mask &= ~BOX_FACE_NEG_Z;
+
+        neighbor = blocks[
+            CORNER_BLOCK_INDEX(x, y, z + 1)
+        ];
+
+        if (isFullOccludingCube(neighbor))
+            mask &= ~BOX_FACE_POS_Z;
+    }
+
+    int y0 = block.inverted
+        ? BLOCK_MAX_DIMENSION - block.height
+        : 0;
+
+    int y1 = block.inverted
+        ? BLOCK_MAX_DIMENSION
+        : block.height;
+
+    if (y0 == 0) {
+        Block neighbor = blocks[
+            CORNER_BLOCK_INDEX(x, y - 1, z)
+        ];
+
+        if (isFullOccludingCube(neighbor))
+            mask &= ~BOX_FACE_BOTTOM;
+    }
+
+    if (y1 == BLOCK_MAX_DIMENSION) {
+        Block neighbor = blocks[
+            CORNER_BLOCK_INDEX(x, y + 1, z)
+        ];
+
+        if (isFullOccludingCube(neighbor))
+            mask &= ~BOX_FACE_TOP;
+    }
+
+    return mask;
 }
 
 /*
@@ -1369,12 +1499,6 @@ bool voxelBuildMeshFromBlocks(
     if (opaque.failed || translucent.failed)
         goto fail;
 
-    /*
-     * Process partial blocks, custom shapes, and translucent blocks.
-     *
-     * Each block is generated once and appended to the appropriate
-     * batch according to its material configuration.
-     */
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
@@ -1399,8 +1523,23 @@ bool voxelBuildMeshFromBlocks(
 
                 VoxelGeometry geometry = {0};
 
-                if (!voxelBuildBlockGeometry(block, &geometry))
+                uint8_t faceMask = BOX_FACE_ALL;
+
+                if (block.shape == BLOCK_SHAPE_SLAB) {
+                    faceMask = getSlabFaceMask(
+                        blocks,
+                        block,
+                        x, y, z
+                    );
+                }
+
+                if (!voxelBuildBlockGeometryInternal(
+                    block,
+                    &geometry,
+                    faceMask
+                )) {
                     goto fail;
+                }
 
                 bool success = appendMesh(
                     destination,
