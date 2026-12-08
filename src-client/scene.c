@@ -97,42 +97,65 @@ static int thrownCubeCount = 0;
 #define BLOCK_INTERACTION_RANGE 8.0f
 
 int selectedBlockType = BLOCK_GRASS;
+int selectedBlockWidth = BLOCK_MAX_DIMENSION;
 int selectedBlockHeight = BLOCK_MAX_DIMENSION;
+int selectedBlockDepth = BLOCK_MAX_DIMENSION;
 int selectedBlockShape = BLOCK_SHAPE_CUBE;
 
-static Block getSelectedBlock(void) {
+static BlockRotation getPlacementRotation(
+    const VoxelRayHit *hit
+) {
+    /*
+     * Camera direction points away from the player.
+     * Use the opposite direction to orient shapes toward them.
+     */
+    float towardPlayerX = -camera.direction[0];
+    float towardPlayerZ = -camera.direction[2];
+
+    BlockRotation rotation;
+
+    /*
+     * Choose the nearest horizontal cardinal direction.
+     */
+    if (fabsf(towardPlayerX) >= fabsf(towardPlayerZ)) {
+        rotation = towardPlayerX >= 0.0f
+            ? BLOCK_ROT_180
+            : BLOCK_ROT_0;
+    }
+    else {
+        rotation = towardPlayerZ >= 0.0f
+            ? BLOCK_ROT_270
+            : BLOCK_ROT_90;
+    }
+
+    /*
+     * Looking at the underside of a block means the
+     * new block should be vertically inverted.
+     *
+     * This works for slabs, ramps, crosses and slopes.
+     */
+    if (hit && hit->hit && hit->hitNormal[1] < -0.5f) {
+        rotation = (BlockRotation)(
+            rotation | BLOCK_ROT_FLIP_Y_MASK
+        );
+    }
+
+    return rotation;
+}
+
+static Block getSelectedBlock(const VoxelRayHit *hit) {
     Block block = voxelBlockCreate(
         (BlockType)selectedBlockType
     );
 
     block.shape = (uint8_t)selectedBlockShape;
 
+    block.width = (uint8_t)selectedBlockWidth;
     block.height = (uint8_t)selectedBlockHeight;
+    block.depth = (uint8_t)selectedBlockDepth;
 
-    /*
-     * The default ramp rises toward +X.
-     * Rotate it so its raised end faces the player.
-     *
-     * camera.direction points away from the player,
-     * toward the direction they are looking.
-     */
-    if (
-        block.shape == BLOCK_SHAPE_RAMP ||
-        block.shape == BLOCK_SHAPE_CORNER_SLOPE
-    ) {
-        float towardPlayerX = -camera.direction[0];
-        float towardPlayerZ = -camera.direction[2];
-
-        if (fabsf(towardPlayerX) >= fabsf(towardPlayerZ)) {
-            block.rotation = towardPlayerX >= 0.0f
-                ? BLOCK_ROT_180
-                : BLOCK_ROT_0;
-        }
-        else {
-            block.rotation = towardPlayerZ >= 0.0f
-                ? BLOCK_ROT_270
-                : BLOCK_ROT_90;
-        }
+    if (block.shape != BLOCK_SHAPE_CUBE) {
+        block.rotation = (uint8_t)getPlacementRotation(hit);
     }
 
     return block;
@@ -5053,7 +5076,7 @@ static bool placeTargetedBlock(
     if (!hit || !hit->hit)
         return false;
 
-    Block selectedBlock = getSelectedBlock();
+    Block selectedBlock = getSelectedBlock(hit);
 
     int64_t targetX = hit->x + hit->normalX;
     int64_t targetY = hit->y + hit->normalY;
@@ -5721,21 +5744,23 @@ static void inputGame(void *_event) {
             const bool *mouseKeys = SDL_GetKeyboardState(NULL);
 
             bool shiftHeld =
-                mouseKeys[SDL_SCANCODE_LSHIFT] ||
-                mouseKeys[SDL_SCANCODE_RSHIFT];
+                mouseKeys[SDL_SCANCODE_LSHIFT];
 
             bool altHeld =
-                mouseKeys[SDL_SCANCODE_LALT] ||
-                mouseKeys[SDL_SCANCODE_RALT];
+                mouseKeys[SDL_SCANCODE_LALT];
 
-            if (altHeld) {
-                selectedBlockShape = (
-                    selectedBlockShape +
-                    direction +
-                    BLOCK_SHAPE_COUNT
-                ) % BLOCK_SHAPE_COUNT;
+            bool ctrlHeld =
+                mouseKeys[SDL_SCANCODE_LCTRL];
+
+            if (ctrlHeld && shiftHeld) {
+                selectedBlockDepth += direction;
+
+                if (selectedBlockDepth < 1)
+                    selectedBlockDepth = 1;
+
+                if (selectedBlockDepth > BLOCK_MAX_DIMENSION)
+                    selectedBlockDepth = BLOCK_MAX_DIMENSION;
             }
-
             else if (shiftHeld) {
                 selectedBlockHeight += direction;
 
@@ -5745,8 +5770,25 @@ static void inputGame(void *_event) {
                 if (selectedBlockHeight > BLOCK_MAX_DIMENSION)
                     selectedBlockHeight = BLOCK_MAX_DIMENSION;
             }
+            else if (ctrlHeld) {
+                selectedBlockWidth += direction;
 
+                if (selectedBlockWidth < 1)
+                    selectedBlockWidth = 1;
+
+                if (selectedBlockWidth > BLOCK_MAX_DIMENSION)
+                    selectedBlockWidth = BLOCK_MAX_DIMENSION;
+            }
+            else if (altHeld) {
+                /* Alt: shape */
+                selectedBlockShape = (
+                    selectedBlockShape +
+                    direction +
+                    BLOCK_SHAPE_COUNT
+                ) % BLOCK_SHAPE_COUNT;
+            }
             else {
+                /* No modifier: material */
                 const int blockCount = BLOCK_TYPE_COUNT - 1;
 
                 int selected = selectedBlockType - 1;

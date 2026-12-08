@@ -18,7 +18,9 @@ typedef struct {
 extern gameStateList gameState;
 extern gameScene gameSceneList[3];
 extern int selectedBlockType;
+extern int selectedBlockWidth;
 extern int selectedBlockHeight;
+extern int selectedBlockDepth;
 extern int selectedBlockShape;
 
 void setupScenes();
