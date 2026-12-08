@@ -105,7 +105,7 @@ static VoxelFace getFaceFromNormal(GeometryPoint normal)
 
 static void getBlockColor(BlockType type, float *r, float *g, float *b)
 {
-    switch (type) {
+    /*switch (type) {
         case BLOCK_GRASS:
             *r = 0.31f; *g = 0.70f; *b = 0.23f;
             break;
@@ -133,7 +133,8 @@ static void getBlockColor(BlockType type, float *r, float *g, float *b)
         default:
             *r = 1.0f; *g = 1.0f; *b = 1.0f;
             break;
-    }
+    }*/
+    *r = 1.0f; *g = 1.0f; *b = 1.0f;
 }
 
 static bool reserveGeometry(GeometryBuilder *builder, uint32_t additional)
@@ -222,6 +223,32 @@ static bool reserveIndices(GeometryBuilder *builder, uint32_t additional)
     return true;
 }
 
+static void getFaceUV(
+    GeometryPoint point,
+    GeometryPoint normal,
+    float *u,
+    float *v
+) {
+    float ax = fabsf(normal.x);
+    float ay = fabsf(normal.y);
+    float az = fabsf(normal.z);
+
+    if (ax >= ay && ax >= az) {
+        // X-facing: use Z and Y.
+        *u = point.z;
+        *v = point.y;
+    }
+    else if (ay >= ax && ay >= az) {
+        // Y-facing: use X and Z.
+        *u = point.x;
+        *v = point.z;
+    }
+    else {
+        // Z-facing: use X and Y.
+        *u = point.x;
+        *v = point.y;
+    }
+}
 
 static void addTriangle(
     GeometryBuilder *builder,
@@ -252,9 +279,13 @@ static void addTriangle(
     GeometryPoint points[3] = { a, b, c };
 
     for (int i = 0; i < 3; ++i) {
-        Vertex3D *v = &builder->mesh.vertices[base + i];
+        float u, v;
 
-        *v = (Vertex3D){
+        getFaceUV(points[i], normal, &u, &v);
+
+        Vertex3D *vertex = &builder->mesh.vertices[base + i];
+
+        *vertex = (Vertex3D){
             .x = points[i].x,
             .y = points[i].y,
             .z = points[i].z,
@@ -263,8 +294,8 @@ static void addTriangle(
             .ny = normal.y,
             .nz = normal.z,
 
-            .u = points[i].x,
-            .v = points[i].z,
+            .u = u,
+            .v = v,
 
             .r = r,
             .g = g,
