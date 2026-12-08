@@ -1420,7 +1420,8 @@ static void buildGreedyCubeFaces(
 
 static void buildGreedySlabTopFaces(
     GeometryBuilder *builder,
-    const Block blocks[CORNER_PADDED_VOLUME]
+    const Block blocks[CORNER_PADDED_VOLUME],
+    bool translucentBatch
 ) {
     uint8_t mask[CORNER_SIZE * CORNER_SIZE];
 
@@ -1452,6 +1453,12 @@ static void buildGreedySlabTopFaces(
                     ) {
                         continue;
                     }
+
+                    const VoxelMaterial *material =
+                        voxelGetMaterial((BlockType)block.type);
+
+                    if (material->translucent != translucentBatch)
+                        continue;
 
                     int blockTopOffset = block.inverted
                         ? BLOCK_MAX_DIMENSION
@@ -1677,8 +1684,8 @@ bool voxelBuildMeshFromBlocks(
      */
     buildGreedyCubeFaces(&opaque, blocks, false);
     buildGreedyCubeFaces(&translucent, blocks, true);
-    buildGreedySlabTopFaces(&opaque, blocks);
-    buildGreedySlabTopFaces(&translucent, blocks);
+    buildGreedySlabTopFaces(&opaque, blocks, false);
+    buildGreedySlabTopFaces(&translucent, blocks, true);
 
     if (opaque.failed || translucent.failed)
         goto fail;
