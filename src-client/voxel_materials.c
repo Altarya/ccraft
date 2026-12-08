@@ -76,15 +76,6 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .randomTextureRotationMask = VOXEL_RANDOM_ALL_FACES,
     },
 
-    [BLOCK_WATER] = {
-        .opacity = 0.45f,
-        .translucent = true,
-        .occludesOpaque = false,
-        .collidable = false,
-        .textureScale = 1.0f,
-        .texturePath = "resources/textures/blocks/water.png",
-    },
-
     [BLOCK_CLOUD] = {
         .opacity = 0.65f,
         .translucent = true,

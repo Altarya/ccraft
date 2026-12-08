@@ -65,9 +65,14 @@ bool voxelRebuildCorner(Corner *corner)
 
     VoxelMesh generated = {0};
 
-    if (!voxelBuildMeshFromBlocks(corner->blocks, &generated, true))
+    if (!voxelBuildMeshFromBlocksAndFluids(
+        corner->blocks,
+        corner->fluids,
+        &generated,
+        true
+    )) {
         return false;
-
+    }
     GPUMesh generatedOpaqueGPU = {0};
     GPUMesh generatedTranslucentGPU = {0};
 
@@ -307,6 +312,7 @@ bool voxelCornerSetFluid(
     if (!voxelFluidIsEmpty(fluid)) corner->hasFluids = true;
     corner->fluidDirty = true;
     ++corner->fluidRevision;
+    corner->dirty = true;
 
     if (voxelFluidIsEmpty(fluid))
         voxelCornerReleaseFluidsIfEmpty(corner);

@@ -8,7 +8,6 @@ vec3 blockPalette[BLOCK_TYPE_COUNT] = {
     [BLOCK_DIRT]  = { 120,  80,  45 },
     [BLOCK_STONE] = { 130, 130, 135 },
     [BLOCK_SAND]  = { 220, 200, 130 },
-    [BLOCK_WATER] = {  50, 110, 220 },
     [BLOCK_CLOUD] = { 255, 255, 255 },
 };
 

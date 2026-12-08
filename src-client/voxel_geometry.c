@@ -131,10 +131,6 @@ static void getBlockColor(BlockType type, float *r, float *g, float *b)
             *r = 0.86f; *g = 0.78f; *b = 0.51f;
             break;
 
-        case BLOCK_WATER:
-            *r = 0.20f; *g = 0.43f; *b = 0.86f;
-            break;
-
         case BLOCK_CLOUD:
             *r = 0.90f; *g = 0.93f; *b = 0.98f;
             break;

@@ -2809,8 +2809,10 @@ static void processTerrainMeshQueue(size_t maxSubmissions)
                 .z = coord.z
             },
             corner->blockRevision,
+            corner->fluidRevision,
             terrainWorldEpoch,
             corner->blocks,
+            corner->fluids,
             highPriority
         );
 
@@ -2935,6 +2937,7 @@ static void processTerrainMeshResults(double budgetMilliseconds)
 
         if (
             result.revision != corner->blockRevision ||
+            result.fluidRevision != corner->fluidRevision ||
             !corner->dirty
         ) {
             terrainMeshResultDestroy(&result);

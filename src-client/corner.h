@@ -59,7 +59,6 @@ typedef enum {
     BLOCK_DIRT,
     BLOCK_STONE,
     BLOCK_SAND,
-    BLOCK_WATER,
     BLOCK_CLOUD,
     BLOCK_TYPE_COUNT
 } BlockType;

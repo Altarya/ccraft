@@ -73,8 +73,8 @@ bool voxelSetMaterialOpacity(BlockType type, float opacity);
 bool voxelSetMaterialFaceTexture(BlockType type, VoxelFace face, VoxelAtlasRect rect);
 bool voxelSetMaterialFaceRotation(BlockType type, VoxelFace face, uint8_t quarterTurns);
 bool voxelSetMaterialFaceRandomRotation(BlockType type, VoxelFace face, bool enabled);
-
 uint16_t voxelBlockSolidVolume(Block block);
 uint16_t voxelBlockFluidCapacity(Block block);
+bool voxelBuildMeshFromBlocksAndFluids(const Block blocks[CORNER_PADDED_VOLUME], const FluidCell fluids[CORNER_PADDED_VOLUME], VoxelMesh *out, bool buildCollisionMesh);
 
 #endif

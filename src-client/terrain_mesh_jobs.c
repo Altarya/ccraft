@@ -10,6 +10,8 @@ static void freeJob(TerrainMeshJob *job)
         return;
 
     SDL_free(job->blocks);
+    SDL_free(job->fluids);
+
     SDL_memset(job, 0, sizeof(*job));
 }
 
@@ -70,21 +72,28 @@ static bool pushJob(
         return false;
 
     if (highPriority) {
-        *read = (*read + TERRAIN_MESH_JOB_CAPACITY - 1)
-            % TERRAIN_MESH_JOB_CAPACITY;
+        *read = (
+            *read + TERRAIN_MESH_JOB_CAPACITY - 1
+        ) % TERRAIN_MESH_JOB_CAPACITY;
 
         queue[*read] = job;
     }
     else {
         queue[*write] = job;
 
-        *write = (*write + 1) % TERRAIN_MESH_JOB_CAPACITY;
+        *write = (
+            *write + 1
+        ) % TERRAIN_MESH_JOB_CAPACITY;
     }
 
     ++(*count);
+
     return true;
 }
 
+/*
+ * Collision jobs never contain fluid data.
+ */
 static bool enqueueBackgroundCollision(
     TerrainMeshJobs *jobs,
     const TerrainMeshJob *source
@@ -106,7 +115,8 @@ static bool enqueueBackgroundCollision(
         .coord = source->coord,
         .revision = source->revision,
         .worldEpoch = source->worldEpoch,
-        .blocks = snapshot
+        .blocks = snapshot,
+        .fluids = NULL
     };
 
     SDL_LockMutex(jobs->mutex);
@@ -137,20 +147,12 @@ static bool enqueueBackgroundCollision(
     );
 
     SDL_SignalCondition(jobs->collisionCondition);
+
     SDL_UnlockMutex(jobs->mutex);
 
     return true;
 }
 
-/*
- * Render worker:
- *
- * 1. Take a render job.
- * 2. Build render geometry.
- * 3. Publish the render result.
- * 4. Enqueue collision work.
- * 5. Immediately become available for another render job.
- */
 static int SDLCALL terrainMeshWorker(void *userdata)
 {
     TerrainMeshJobs *jobs = userdata;
@@ -161,7 +163,10 @@ static int SDLCALL terrainMeshWorker(void *userdata)
         SDL_LockMutex(jobs->mutex);
 
         while (jobs->running && jobs->jobCount == 0) {
-            SDL_WaitCondition(jobs->jobCondition, jobs->mutex);
+            SDL_WaitCondition(
+                jobs->jobCondition,
+                jobs->mutex
+            );
         }
 
         if (!jobs->running) {
@@ -178,7 +183,8 @@ static int SDLCALL terrainMeshWorker(void *userdata)
         );
 
         jobs->jobRead =
-            (jobs->jobRead + 1) % TERRAIN_MESH_JOB_CAPACITY;
+            (jobs->jobRead + 1) %
+            TERRAIN_MESH_JOB_CAPACITY;
 
         --jobs->jobCount;
 
@@ -187,20 +193,28 @@ static int SDLCALL terrainMeshWorker(void *userdata)
         TerrainMeshResult result = {
             .coord = job.coord,
             .revision = job.revision,
+            .fluidRevision = job.fluidRevision,
             .worldEpoch = job.worldEpoch,
             .collisionOnly = false
         };
 
         if (job.blocks) {
-            result.success = voxelBuildMeshFromBlocks(
-                job.blocks,
-                &result.mesh,
-                false
-            );
+            /*
+             * Implemented in voxel_geometry.c:
+             *
+             * Solid geometry and fluid geometry are generated
+             * into the same VoxelMesh. Collision remains empty.
+             */
+            result.success =
+                voxelBuildMeshFromBlocksAndFluids(
+                    job.blocks,
+                    job.fluids,
+                    &result.mesh,
+                    false
+                );
 
-            if (result.success) {
+            if (result.success)
                 enqueueBackgroundCollision(jobs, &job);
-            }
         }
 
         bool published = publishResult(jobs, &result);
@@ -215,12 +229,6 @@ static int SDLCALL terrainMeshWorker(void *userdata)
     return 0;
 }
 
-/*
- * Dedicated collision worker.
- *
- * It never occupies a render worker and cannot delay render
- * job scheduling.
- */
 static int SDLCALL terrainCollisionWorker(void *userdata)
 {
     TerrainMeshJobs *jobs = userdata;
@@ -327,7 +335,11 @@ bool terrainMeshJobsInit(
 
     jobs->running = true;
 
-    for (int i = 0; i < TERRAIN_MESH_MAX_COLLISION_WORKERS; ++i) {
+    for (
+        int i = 0;
+        i < TERRAIN_MESH_MAX_COLLISION_WORKERS;
+        ++i
+    ) {
         jobs->collisionThreads[i] = SDL_CreateThread(
             terrainCollisionWorker,
             "Terrain Collision Worker",
@@ -340,9 +352,6 @@ bool terrainMeshJobsInit(
         ++jobs->collisionThreadCount;
     }
 
-    /*
-     * Start render workers.
-     */
     for (int i = 0; i < workerCount; ++i) {
         jobs->threads[i] = SDL_CreateThread(
             terrainMeshWorker,
@@ -390,7 +399,11 @@ fail:
 
     for (int i = 0; i < jobs->collisionThreadCount; ++i) {
         if (jobs->collisionThreads[i]) {
-            SDL_WaitThread(jobs->collisionThreads[i], NULL);
+            SDL_WaitThread(
+                jobs->collisionThreads[i],
+                NULL
+            );
+
             jobs->collisionThreads[i] = NULL;
         }
     }
@@ -424,40 +437,54 @@ bool terrainMeshJobsSubmit(
     TerrainMeshJobs *jobs,
     TerrainMeshCoord coord,
     uint64_t revision,
+    uint64_t fluidRevision,
     uint64_t worldEpoch,
     const Block *blocks,
+    const FluidCell *fluids,
     bool highPriority
 ) {
     if (!jobs || !jobs->initialized)
         return false;
 
-    const size_t snapshotSize =
+    const size_t blockBytes =
         CORNER_PADDED_VOLUME * sizeof(Block);
 
-    Block *renderSnapshot = blocks
-        ? SDL_malloc(snapshotSize)
+    const size_t fluidBytes =
+        CORNER_PADDED_VOLUME * sizeof(FluidCell);
+
+    Block *renderBlocks = blocks
+        ? SDL_malloc(blockBytes)
         : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
 
-    Block *collisionSnapshot = NULL;
+    FluidCell *renderFluids = fluids
+        ? SDL_malloc(fluidBytes)
+        : NULL;
 
-    if (!renderSnapshot)
-        return false;
+    Block *collisionBlocks = NULL;
+
+    if (!renderBlocks)
+        goto fail;
 
     if (blocks)
-        SDL_memcpy(renderSnapshot, blocks, snapshotSize);
+        SDL_memcpy(renderBlocks, blocks, blockBytes);
 
-    if (highPriority) {
-        collisionSnapshot = blocks
-        ? SDL_malloc(snapshotSize)
-        : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
+    if (fluids) {
+        if (!renderFluids)
+            goto fail;
 
-    if (!collisionSnapshot) {
-        SDL_free(renderSnapshot);
-        return false;
+        SDL_memcpy(renderFluids, fluids, fluidBytes);
     }
 
-    if (blocks)
-        SDL_memcpy(collisionSnapshot, blocks, snapshotSize);
+    if (highPriority) {
+        collisionBlocks = blocks
+            ? SDL_malloc(blockBytes)
+            : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
+
+        if (!collisionBlocks)
+            goto fail;
+
+        if (blocks)
+            SDL_memcpy(collisionBlocks, blocks, blockBytes);
     }
 
     SDL_LockMutex(jobs->mutex);
@@ -471,18 +498,16 @@ bool terrainMeshJobsSubmit(
         )
     ) {
         SDL_UnlockMutex(jobs->mutex);
-
-        SDL_free(renderSnapshot);
-        SDL_free(collisionSnapshot);
-
-        return false;
+        goto fail;
     }
 
     TerrainMeshJob renderJob = {
         .coord = coord,
         .revision = revision,
+        .fluidRevision = fluidRevision,
         .worldEpoch = worldEpoch,
-        .blocks = renderSnapshot
+        .blocks = renderBlocks,
+        .fluids = renderFluids
     };
 
     if (!pushJob(
@@ -494,17 +519,19 @@ bool terrainMeshJobsSubmit(
         highPriority
     )) {
         SDL_UnlockMutex(jobs->mutex);
-        SDL_free(renderSnapshot);
-        SDL_free(collisionSnapshot);
-        return false;
+        goto fail;
     }
+
+    renderBlocks = NULL;
+    renderFluids = NULL;
 
     if (highPriority) {
         TerrainMeshJob collisionJob = {
             .coord = coord,
             .revision = revision,
             .worldEpoch = worldEpoch,
-            .blocks = collisionSnapshot
+            .blocks = collisionBlocks,
+            .fluids = NULL
         };
 
         pushJob(
@@ -516,6 +543,8 @@ bool terrainMeshJobsSubmit(
             true
         );
 
+        collisionBlocks = NULL;
+
         SDL_SignalCondition(jobs->collisionCondition);
     }
 
@@ -524,6 +553,13 @@ bool terrainMeshJobsSubmit(
     SDL_UnlockMutex(jobs->mutex);
 
     return true;
+
+fail:
+    SDL_free(renderBlocks);
+    SDL_free(renderFluids);
+    SDL_free(collisionBlocks);
+
+    return false;
 }
 
 bool terrainMeshJobsPoll(
@@ -588,12 +624,15 @@ void terrainMeshJobsShutdown(TerrainMeshJobs *jobs)
 
     for (int i = 0; i < jobs->collisionThreadCount; ++i) {
         if (jobs->collisionThreads[i]) {
-            SDL_WaitThread(jobs->collisionThreads[i], NULL);
+            SDL_WaitThread(
+                jobs->collisionThreads[i],
+                NULL
+            );
+
             jobs->collisionThreads[i] = NULL;
         }
     }
 
-    /* Free pending render jobs. */
     for (size_t i = 0; i < jobs->jobCount; ++i) {
         size_t index =
             (jobs->jobRead + i) %
@@ -602,7 +641,6 @@ void terrainMeshJobsShutdown(TerrainMeshJobs *jobs)
         freeJob(&jobs->jobs[index]);
     }
 
-    /* Free pending collision jobs. */
     for (size_t i = 0; i < jobs->collisionCount; ++i) {
         size_t index =
             (jobs->collisionRead + i) %
@@ -611,7 +649,6 @@ void terrainMeshJobsShutdown(TerrainMeshJobs *jobs)
         freeJob(&jobs->collisionJobs[index]);
     }
 
-    /* Free unconsumed results. */
     for (size_t i = 0; i < jobs->resultCount; ++i) {
         size_t index =
             (jobs->resultRead + i) %
