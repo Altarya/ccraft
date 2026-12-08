@@ -128,7 +128,7 @@ static inline Block voxelBlockCreate(BlockType type) {
 typedef struct {
     uint8_t x, y, z;
 
-    Block blocks[CORNER_PADDED_VOLUME];
+    Block blocks[CORNER_PADDED_VOLUME]; // MUST BE ELIMINATED
 
     VoxelMesh mesh;
 

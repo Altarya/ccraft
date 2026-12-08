@@ -1924,8 +1924,14 @@ static bool generateTerrainBlocks(
                     z + CORNER_PAD
                 )] = generatedBlock;
 
-                if (blockType != BLOCK_AIR)
+                if (
+                    blockType != BLOCK_AIR &&
+                    x >= 0 && x < CORNER_SIZE &&
+                    y >= 0 && y < CORNER_SIZE &&
+                    z >= 0 && z < CORNER_SIZE
+                ) {
                     hasBlocks = true;
+                }
             }
         }
     }
@@ -3183,6 +3189,9 @@ static void applyTerrainResult(TerrainResult *result) {
             voxelMeshDestroy(&corner->mesh);
 
             corner->mesh = result->mesh;
+            //this is retarded as fuck
+            primitiveDestroy(&corner->mesh.opaque);
+            primitiveDestroy(&corner->mesh.translucent);
             SDL_memset(&result->mesh, 0, sizeof(result->mesh));
 
             corner->opaqueGpuMesh = generatedOpaqueGPU;
@@ -5548,8 +5557,8 @@ static void gameRender(void) {
 
             if (!corner ||
                 (
-                    corner->mesh.opaque.indexCount == 0 &&
-                    corner->mesh.translucent.indexCount == 0
+                    corner->opaqueGpuMesh.indexCount == 0 &&
+                    corner->translucentGpuMesh.indexCount == 0
                 )
             ) {
                 continue;

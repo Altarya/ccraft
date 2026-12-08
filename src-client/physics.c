@@ -699,12 +699,10 @@ b3BodyId physicsCreateStaticMesh(
 }
 
 void physicsDestroyStaticMesh(b3BodyId bodyId, b3MeshData *meshData) {
-    // Destroy the shape/body before its referenced mesh data.
-    if (b3Body_IsValid(bodyId))
-        b3DestroyBody(bodyId);
-
     if (meshData)
         b3DestroyMesh(meshData);
+    if (b3Body_IsValid(bodyId))
+        b3DestroyBody(bodyId);
 }
 
 b3BodyId physicsCreateDynamicCompoundBoxes(b3Pos position, const PhysicsBox *boxes, size_t boxCount, float gravityScale) {
