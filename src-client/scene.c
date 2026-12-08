@@ -15,6 +15,7 @@
 #include "voxel_geometry.h"
 #include "terrain_mesh_jobs.h"
 #include "voxel_atlas.h"
+#include "fluid_sim.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -3254,6 +3255,15 @@ static void applyTerrainResult(TerrainResult *result)
     corner->fluidDirty = result->hasFluids;
     corner->collisionDirty = true;
 
+    if (result->hasFluids) {
+        fluidSimulationActivateCorner(
+            corner,
+            result->coord.x,
+            result->coord.y,
+            result->coord.z
+        );
+    }
+
     if (result->meshReady) {
         GPUMesh generatedOpaqueGPU = {0};
         GPUMesh generatedTranslucentGPU = {0};
@@ -5406,12 +5416,6 @@ static void gameUnload(void) {
     SDL_CaptureMouse(false);
 
     selectionDestroy(&voxelSelection);
-
-    /*
-     * Workers must finish before the world is destroyed.
-     * They never hold Corner pointers, but their results
-     * still need to be released before world teardown.
-     */
     terrainMeshJobsShutdown(&terrainMeshJobs);
 
     ++terrainWorldEpoch;
@@ -5420,6 +5424,8 @@ static void gameUnload(void) {
     terrainMeshQueueShutdown();
     terrainCollisionQueueShutdown();
     terrainNoiseShutdown();
+
+    fluidSimulationReset();
 
     if (theWorldInitialized) {
         voxelWorldDestroy(&theWorld);
@@ -5942,6 +5948,33 @@ static void gameTick(void) {
     playerInput.jumpPressed = false;
 
     float dt = (float)frameDelta / 1000000000.0f;
+
+    fluidSimulationUpdate(&theWorld, dt);
+
+    int64_t fluidCornerX;
+    int64_t fluidCornerY;
+    int64_t fluidCornerZ;
+
+    while (fluidSimulationPopDirtyCorner(
+        &fluidCornerX,
+        &fluidCornerY,
+        &fluidCornerZ
+    )) {
+        Corner *corner = findTerrainCorner((TerrainCoord) {
+            .x = fluidCornerX,
+            .y = fluidCornerY,
+            .z = fluidCornerZ
+        });
+
+        if (corner) {
+            queueTerrainCornerMesh(
+                corner,
+                fluidCornerX,
+                fluidCornerY,
+                fluidCornerZ
+            );
+        }
+    }
 
     if (camera.isAttached) {
         float targetEyeHeight = player.crouching ? 0.1f : 0.7f;
