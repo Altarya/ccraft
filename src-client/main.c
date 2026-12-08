@@ -197,8 +197,6 @@ int main(int32_t _argc, char** _argv) {
                 case LOADING:
                     glm_vec3_add(cube_rotation, (float[3]){0.0f, -0.005f, 0.0f}, cube_rotation);
 
-                    cube_position[1] = 4.0f;
-
                     transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
 
                     rendererDrawMesh(&cubeGPU, basicProgram, GAME_VIEW, cube_transform, &testTexture);
@@ -207,6 +205,7 @@ int main(int32_t _argc, char** _argv) {
                 break;
 
                 case INGAME:
+                    updateCamera(&camera, frameDelta, width, height);
                     voxelWorldProcessDirtyAssemblies(&theWorld, 4);
                     physicsUpdate((float)frameDelta/1000000000.0f);
                     gameSceneList[INGAME].render();
@@ -221,8 +220,6 @@ int main(int32_t _argc, char** _argv) {
             bgfx_set_view_transform(GUI_VIEW, &camera.hud[0][0], &camera.hudproj[0][0]);
 
             debugLoop();
-
-            updateCamera(&camera, frameDelta, width, height);
 
             updateRmlUi(RmlContext);
 
