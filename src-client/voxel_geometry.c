@@ -3025,7 +3025,8 @@ static void addFluidOrientedQuad(
     GeometryPoint inside,
     float r,
     float g,
-    float blue
+    float blue,
+    VoxelAtlasRect texture
 ) {
     uint32_t firstVertex = builder->mesh.vertexCount;
 
@@ -3036,10 +3037,6 @@ static void addFluidOrientedQuad(
         r, g, blue
     );
 
-    /*
-     * The fluid currently uses the first atlas tile.
-     * Override atlas dimensions on the newly emitted vertices.
-     */
     for (
         uint32_t i = firstVertex;
         i < builder->mesh.vertexCount;
@@ -3047,10 +3044,10 @@ static void addFluidOrientedQuad(
     ) {
         Vertex3D *vertex = &builder->mesh.vertices[i];
 
-        vertex->atlasU = 0.0f;
-        vertex->atlasV = 0.0f;
-        vertex->atlasWidth = 1.0f / 16.0f;
-        vertex->atlasHeight = 1.0f / 16.0f;
+        vertex->atlasU = texture.u;
+        vertex->atlasV = texture.v;
+        vertex->atlasWidth = texture.width;
+        vertex->atlasHeight = texture.height;
     }
 }
 
@@ -3085,6 +3082,7 @@ static bool buildFluidCellSurface(
     const Block blocks[CORNER_PADDED_VOLUME],
     const FluidCell fluids[CORNER_PADDED_VOLUME],
     const VoxelFluidOccupancy *occupancy,
+    const VoxelFluidMaterial *material,
     int cellX,
     int cellY,
     int cellZ,
@@ -3109,9 +3107,13 @@ static bool buildFluidCellSurface(
     if (!anyFluid)
         return true;
 
-    const float r = 0.20f;
-    const float g = 0.52f;
-    const float blue = 0.90f;
+    const float r = 1.0f;
+    const float g = 1.0f;
+    const float blue = 1.0f;
+
+    builder->alpha = material->opacity;
+
+    const VoxelAtlasRect texture = material->texture;
 
     const float invGrid =
         1.0f / (float)VOXEL_FLUID_GRID_SIZE;
@@ -3219,7 +3221,8 @@ static bool buildFluidCellSurface(
                     builder,
                     a, b, c, d,
                     inside,
-                    r, g, blue
+                    r, g, blue,
+                    texture
                 );
 
                 if (builder->failed)
@@ -3279,9 +3282,10 @@ static bool buildFluidCellSurface(
 
                 addFluidOrientedQuad(
                     builder,
-                    d, c, b, a,
+                    a, b, c, d,
                     inside,
-                    r, g, blue
+                    r, g, blue,
+                    texture
                 );
 
                 if (builder->failed)
@@ -3315,7 +3319,8 @@ static bool buildFluidCellSurface(
                 point(cellX, cellY + h1, cellZ + t1),
                 point(cellX, cellY + h0, cellZ + t0),
                 point(cellX + 0.05f, cellY + 0.5f, cellZ + (t0 + t1) * 0.5f),
-                r, g, blue
+                r, g, blue,
+                texture
             );
         }
 
@@ -3336,7 +3341,8 @@ static bool buildFluidCellSurface(
                 point(cellX + 1.0f, cellY + h0, cellZ + t0),
                 point(cellX + 1.0f, cellY + h1, cellZ + t1),
                 point(cellX + 0.95f, cellY + 0.5f, cellZ + (t0 + t1) * 0.5f),
-                r, g, blue
+                r, g, blue,
+                texture
             );
         }
 
@@ -3357,7 +3363,8 @@ static bool buildFluidCellSurface(
                 point(cellX + t0, cellY + h0, cellZ),
                 point(cellX + t1, cellY + h1, cellZ),
                 point(cellX + (t0 + t1) * 0.5f, cellY + 0.5f, cellZ + 0.05f),
-                r, g, blue
+                r, g, blue,
+                texture
             );
         }
 
@@ -3378,7 +3385,8 @@ static bool buildFluidCellSurface(
                 point(cellX + t1, cellY + h1, cellZ + 1.0f),
                 point(cellX + t0, cellY + h0, cellZ + 1.0f),
                 point(cellX + (t0 + t1) * 0.5f, cellY + 0.5f, cellZ + 0.95f),
-                r, g, blue
+                r, g, blue,
+                texture
             );
         }
 
@@ -3423,7 +3431,7 @@ bool voxelBuildMeshFromBlocksAndFluids(
     }
 
     GeometryBuilder fluidBuilder = {
-        .alpha = 0.72f
+        .alpha = 1.0f
     };
 
     for (int z = 0; z < CORNER_SIZE; ++z) {
@@ -3447,7 +3455,10 @@ bool voxelBuildMeshFromBlocksAndFluids(
                 const FluidDefinition *definition =
                     voxelFluidGetDefinition((FluidType)fluid.type);
 
-                if (!definition)
+                const VoxelFluidMaterial *material =
+                    voxelGetFluidMaterial((FluidType)fluid.type);
+
+                if (!definition || !material)
                     goto fail;
 
                 VoxelFluidSpace space;
@@ -3472,6 +3483,7 @@ bool voxelBuildMeshFromBlocksAndFluids(
                     blocks,
                     fluids,
                     &occupancy,
+                    material,
                     x, y, z,
                     (FluidType)fluid.type,
                     definition->gaseous

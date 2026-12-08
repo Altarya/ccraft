@@ -175,3 +175,48 @@ bool voxelSetMaterialFaceRandomRotation(
 
     return true;
 }
+
+static VoxelFluidMaterial fluidMaterials[FLUID_TYPE_COUNT] = {
+    [FLUID_NONE] = {
+        .texturePath = NULL,
+        .opacity = 0.0f
+    },
+
+    [FLUID_WATER] = {
+        .texturePath = "resources/textures/fluids/water.png",
+        .opacity = 0.72f
+    },
+
+    [FLUID_STEAM] = {
+        .texturePath = "resources/textures/fluids/steam.png",
+        .opacity = 0.42f
+    }
+};
+
+const VoxelFluidMaterial *voxelGetFluidMaterial(FluidType type)
+{
+    if (type <= FLUID_NONE || type >= FLUID_TYPE_COUNT)
+        return &fluidMaterials[FLUID_NONE];
+
+    return &fluidMaterials[type];
+}
+
+bool voxelSetFluidMaterialTexture(FluidType type, VoxelAtlasRect rect)
+{
+    if (type <= FLUID_NONE || type >= FLUID_TYPE_COUNT)
+        return false;
+
+    if (
+        !(rect.u >= 0.0f && rect.u <= 1.0f) ||
+        !(rect.v >= 0.0f && rect.v <= 1.0f) ||
+        !(rect.width > 0.0f && rect.width <= 1.0f) ||
+        !(rect.height > 0.0f && rect.height <= 1.0f) ||
+        rect.u + rect.width > 1.0f ||
+        rect.v + rect.height > 1.0f
+    ) {
+        return false;
+    }
+
+    fluidMaterials[type].texture = rect;
+    return true;
+}

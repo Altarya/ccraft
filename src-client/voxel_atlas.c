@@ -250,6 +250,71 @@ static void destroySources(
     }
 }
 
+#define VOXEL_ATLAS_MAX_SOURCES \
+        (BLOCK_TYPE_COUNT + FLUID_TYPE_COUNT)
+
+static bool makeFallbackFluidTexture(
+    AtlasSource *source,
+    FluidType type
+) {
+    if (!source)
+        return false;
+
+    const size_t pixelCount =
+        VOXEL_TILE_SIZE * VOXEL_TILE_SIZE;
+
+    uint8_t *pixels = SDL_malloc(pixelCount * 4);
+
+    if (!pixels)
+        return false;
+
+    for (int y = 0; y < VOXEL_TILE_SIZE; ++y) {
+        for (int x = 0; x < VOXEL_TILE_SIZE; ++x) {
+            const unsigned int hash =
+                (unsigned int)(x * 374761393u) ^
+                (unsigned int)(y * 668265263u);
+
+            const unsigned int variation =
+                (hash ^ (hash >> 13)) & 7u;
+
+            const size_t index =
+                ((size_t)y * VOXEL_TILE_SIZE + x) * 4;
+
+            if (type == FLUID_WATER) {
+                /*
+                 * Subtle blue variation, with a mostly opaque
+                 * texture. The fluid material controls blending.
+                 */
+                pixels[index + 0] = (uint8_t)(35 + variation);
+                pixels[index + 1] = (uint8_t)(115 + variation * 2);
+                pixels[index + 2] = (uint8_t)(205 + variation);
+                pixels[index + 3] = 255;
+            } else {
+                /*
+                 * Pale, slightly varied steam texture.
+                 */
+                pixels[index + 0] = (uint8_t)(205 + variation * 2);
+                pixels[index + 1] = (uint8_t)(215 + variation * 2);
+                pixels[index + 2] = 225;
+                pixels[index + 3] = 255;
+            }
+        }
+    }
+
+    source->pixels = pixels;
+    source->width = VOXEL_TILE_SIZE;
+    source->height = VOXEL_TILE_SIZE;
+    source->tileCount = 1;
+    source->valid = true;
+
+    SDL_Log(
+        "Using procedural fallback texture for fluid type %d.",
+        (int)type
+    );
+
+    return true;
+}
+
 bool voxelAtlasInit(void)
 {
     if (atlasInitialized)
@@ -257,12 +322,16 @@ bool voxelAtlasInit(void)
 
     SDL_Log("Building voxel texture atlas...");
 
-    AtlasSource sources[BLOCK_TYPE_COUNT] = {0};
+    AtlasSource sources[VOXEL_ATLAS_MAX_SOURCES] = {0};
 
     int typeSource[BLOCK_TYPE_COUNT];
+    int fluidSource[FLUID_TYPE_COUNT];
 
     for (int i = 0; i < BLOCK_TYPE_COUNT; ++i)
         typeSource[i] = -1;
+
+    for (int i = 0; i < FLUID_TYPE_COUNT; ++i)
+        fluidSource[i] = -1;
 
     uint32_t sourceCount = 0;
 
@@ -300,25 +369,72 @@ bool voxelAtlasInit(void)
         typeSource[type] = sourceIndex;
     }
 
-    /*
-     * Load each unique source image.
-     */
     uint32_t tileCount = 1; /* Tile zero is white. */
 
     for (uint32_t i = 0; i < sourceCount; ++i) {
-        if (!loadSource(&sources[i]))
+        if (!loadSource(&sources[i])) {
+            bool isFluidSource = false;
+            FluidType fallbackType = FLUID_NONE;
+
+            for (int type = FLUID_WATER; type < FLUID_TYPE_COUNT; ++type) {
+                if (fluidSource[type] == (int)i) {
+                    isFluidSource = true;
+                    fallbackType = (FluidType)type;
+                    break;
+                }
+            }
+
+            if (
+                isFluidSource &&
+                !makeFallbackFluidTexture(&sources[i], fallbackType)
+            ) {
+                destroySources(sources, sourceCount);
+                return false;
+            }
+        }
+
+        if (!sources[i].valid)
             continue;
 
-        if (
-            sources[i].tileCount >
-            UINT32_MAX - tileCount
-        ) {
+        if (sources[i].tileCount > UINT32_MAX - tileCount) {
             destroySources(sources, sourceCount);
             return false;
         }
 
         sources[i].firstTile = tileCount;
         tileCount += sources[i].tileCount;
+    }
+
+    for (int type = FLUID_WATER; type < FLUID_TYPE_COUNT; ++type) {
+        const VoxelFluidMaterial *material =
+            voxelGetFluidMaterial((FluidType)type);
+
+        if (!material || !material->texturePath)
+            continue;
+
+        int sourceIndex = -1;
+
+        for (uint32_t i = 0; i < sourceCount; ++i) {
+            if (SDL_strcmp(
+                sources[i].path,
+                material->texturePath
+            ) == 0) {
+                sourceIndex = (int)i;
+                break;
+            }
+        }
+
+        if (sourceIndex < 0) {
+            if (sourceCount >= VOXEL_ATLAS_MAX_SOURCES)
+                return false;
+
+            sourceIndex = (int)sourceCount;
+
+            sources[sourceCount].path = material->texturePath;
+            ++sourceCount;
+        }
+
+        fluidSource[type] = sourceIndex;
     }
 
     /*
@@ -477,6 +593,30 @@ bool voxelAtlasInit(void)
                 rect
             );
         }
+    }
+
+    for (int type = FLUID_WATER; type < FLUID_TYPE_COUNT; ++type) {
+        const int sourceIndex = fluidSource[type];
+
+        if (sourceIndex < 0)
+            continue;
+
+        AtlasSource *source = &sources[sourceIndex];
+
+        if (!source->valid || source->tileCount == 0)
+            continue;
+
+        const VoxelAtlasRect rect = getTileRect(
+            source->firstTile,
+            atlasWidth,
+            atlasHeight,
+            columns
+        );
+
+        voxelSetFluidMaterialTexture(
+            (FluidType)type,
+            rect
+        );
     }
 
     /*

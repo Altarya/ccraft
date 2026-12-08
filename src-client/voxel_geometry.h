@@ -45,6 +45,15 @@ typedef struct {
     VoxelAtlasRect textures[VOXEL_FACE_COUNT];
 } VoxelMaterial;
 
+typedef struct {
+    const char *texturePath;
+    float opacity;
+    VoxelAtlasRect texture;
+} VoxelFluidMaterial;
+
+const VoxelFluidMaterial *voxelGetFluidMaterial(FluidType type);
+bool voxelSetFluidMaterialTexture(FluidType type, VoxelAtlasRect rect);
+
 #define VOXEL_FLUID_GRID_SIZE  BLOCK_UNITS_PER_VOXEL
 #define VOXEL_FLUID_SAMPLE_COUNT \
     (VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE)
