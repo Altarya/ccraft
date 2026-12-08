@@ -1189,6 +1189,9 @@ static bool blockTopFaceOccluded(
         return false;
     }
 
+    if (!isFullCube(neighbor))
+        return false;
+
     const VoxelMaterial *currentMaterial =
         voxelGetMaterial((BlockType)current.type);
 
@@ -1199,8 +1202,7 @@ static bool blockTopFaceOccluded(
         return true;
 
     return currentMaterial->translucent &&
-        neighborMaterial->translucent &&
-        neighbor.shape == BLOCK_SHAPE_SLAB;
+        neighborMaterial->translucent;
 }
 
 static uint8_t getSlabFaceMask(
@@ -1269,28 +1271,31 @@ static uint8_t getSlabFaceMask(
         }
     }
 
-    int y0 = blockIsFlipped(block)
-        ? BLOCK_MAX_DIMENSION - block.height
-        : 0;
+    bool flipped = blockIsFlipped(block);
 
-    int y1 = blockIsFlipped(block)
-        ? BLOCK_MAX_DIMENSION
-        : block.height;
-
-    if (y0 == 0) {
+if (flipped) {
+    if (blockTopFaceOccluded(blocks, x, y, z))
+        mask &= ~BOX_FACE_BOTTOM;
+    } else {
+        /*
+        * Normal slabs have their top at their local height.
+        */
         Block neighbor = blocks[
-            CORNER_BLOCK_INDEX(x, y - 1, z)
+            CORNER_BLOCK_INDEX(x, y + 1, z)
         ];
 
-        if (isFullOccludingCube(neighbor))
-            mask &= ~BOX_FACE_BOTTOM;
-    }
+        if (
+            block.height == BLOCK_MAX_DIMENSION &&
+            blockTopFaceOccluded(blocks, x, y, z)
+        ) {
+            mask &= ~BOX_FACE_TOP;
+        }
 
-    if (
-        y1 == BLOCK_MAX_DIMENSION &&
-        blockTopFaceOccluded(blocks, x, y, z)
-    ) {
-        mask &= ~BOX_FACE_TOP;
+        if (isFullOccludingCube(blocks[
+            CORNER_BLOCK_INDEX(x, y - 1, z)
+        ])) {
+            mask &= ~BOX_FACE_BOTTOM;
+        }
     }
 
     return mask;
@@ -1899,7 +1904,11 @@ static void buildGreedySlabTopFaces(
                         x, y, z
                     );
 
-                    if (!(faceMask & BOX_FACE_TOP))
+                    uint8_t topFace = blockIsFlipped(block)
+                        ? BOX_FACE_BOTTOM
+                        : BOX_FACE_TOP;
+
+                    if (!(faceMask & topFace))
                         continue;
 
                     uint8_t textureRotation =
@@ -2196,7 +2205,11 @@ static bool voxelBuildMeshInternal(
                     block.width == BLOCK_MAX_DIMENSION &&
                     block.depth == BLOCK_MAX_DIMENSION
                 ) {
-                    faceMask &= ~BOX_FACE_TOP;
+                    faceMask &= ~(
+                        blockIsFlipped(block)
+                            ? BOX_FACE_BOTTOM
+                            : BOX_FACE_TOP
+                    );
                 }
 
                 if (!voxelBuildBlockGeometryInternal(
