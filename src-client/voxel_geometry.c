@@ -1000,6 +1000,17 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
         v->atlasHeight = atlasRect.height;
     }
 
+    if (flipped) {
+        for (uint32_t i = 0; i < builder.mesh.indexCount; i += 3) {
+            uint32_t temp = builder.mesh.indices[i + 1];
+
+            builder.mesh.indices[i + 1] =
+                builder.mesh.indices[i + 2];
+
+            builder.mesh.indices[i + 2] = temp;
+        }
+    }
+
     *out = builder.mesh;
     return true;
 }
