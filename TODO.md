@@ -97,6 +97,4 @@
 - "Blackjack mode" you spawn naked, a cyberpony, in a random place... good luck!
 - Ennervation
 - Taint
-
-
-# HOLY SHIT THERE IS A MEMORY LEAK IN THE TERRAINGEN CODE SOMEWHERE FUCK OH GOD NEED TO FIX IT FUCK
+- Seasons

@@ -174,7 +174,7 @@ int main(int32_t _argc, char** _argv) {
             gameSceneList[gameState].tick();
 
             bgfx_set_view_clear(GAME_VIEW, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
-            bgfx_set_view_clear(GAME_EFFECTS_VIEW, 0, 0x5994FFFF, 1.0f, 0);
+            bgfx_set_view_clear(GAME_EFFECTS_VIEW, BGFX_CLEAR_NONE, 0x5994FFFF, 1.0f, 0);
             bgfx_set_view_clear(GUI_VIEW, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
             bgfx_set_view_rect(GAME_VIEW, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);
