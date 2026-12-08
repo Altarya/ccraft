@@ -5,6 +5,7 @@
 #include "prims.h"
 #include "renderer.h"
 #include "physics.h"
+#include "fluid.h"
 
 /*
  * A corner contains 32x32x32 blocks.
@@ -151,6 +152,7 @@ typedef struct {
     uint8_t x, y, z;
 
     Block *blocks;
+    FluidCell *fluids;
 
     VoxelMesh mesh;
 
@@ -162,6 +164,7 @@ typedef struct {
 
     uint64_t blockRevision;
     uint64_t meshRevision;
+    uint64_t fluidRevision;
 
     bool dirty;
     bool meshQueued;
@@ -172,6 +175,8 @@ typedef struct {
     bool collisionQueued;
 
     bool hasBlocks;
+    bool hasFluids;
+    bool fluidDirty;
 } Corner;
 
 Corner *voxelCornerInit(void);
@@ -180,5 +185,9 @@ bool voxelRebuildCorner(Corner *corner);
 bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition);
 bool voxelCornerEnsureBlockStorage(Corner *corner);
 void voxelCornerReleaseIfEmpty(Corner *corner);
+bool voxelCornerEnsureFluidStorage(Corner *corner);
+FluidCell voxelCornerGetFluid(const Corner *corner, int x, int y, int z);
+bool voxelCornerSetFluid(Corner *corner, int x, int y, int z, FluidCell fluid);
+void voxelCornerReleaseFluidsIfEmpty(Corner *corner);
 
 #endif

@@ -26,6 +26,11 @@ Corner *voxelCornerInit(void)
     corner->meshRevision = 0;
     corner->meshInFlight = false;
 
+    corner->fluids = NULL;
+    corner->hasFluids = false;
+    corner->fluidDirty = false;
+    corner->fluidRevision = 1;
+
     CUC++;
 
     return corner;
@@ -45,7 +50,10 @@ void voxelCornerDestroy(Corner *corner)
     rendererDestroyMesh(&corner->translucentGpuMesh);
     voxelMeshDestroy(&corner->mesh);
     SDL_free(corner->blocks);
+    SDL_free(corner->fluids);
+
     corner->blocks = NULL;
+    corner->fluids = NULL;
 
     SDL_free(corner);
 }
@@ -205,4 +213,121 @@ void voxelCornerReleaseIfEmpty(Corner *corner)
     SDL_free(corner->blocks);
     corner->blocks = NULL;
     corner->hasBlocks = false;
+}
+
+
+bool voxelCornerEnsureFluidStorage(Corner *corner)
+{
+    if (!corner)
+        return false;
+
+    if (corner->fluids)
+        return true;
+
+    corner->fluids = SDL_calloc(
+        CORNER_PADDED_VOLUME,
+        sizeof(FluidCell)
+    );
+
+    return corner->fluids != NULL;
+}
+
+FluidCell voxelCornerGetFluid(
+    const Corner *corner,
+    int x,
+    int y,
+    int z
+) {
+    if (
+        !corner ||
+        !corner->fluids ||
+        x < 0 || x >= CORNER_SIZE ||
+        y < 0 || y >= CORNER_SIZE ||
+        z < 0 || z >= CORNER_SIZE
+    ) {
+        return (FluidCell){0};
+    }
+
+    return corner->fluids[
+        CORNER_BLOCK_INDEX(x, y, z)
+    ];
+}
+
+bool voxelCornerSetFluid(
+    Corner *corner,
+    int x,
+    int y,
+    int z,
+    FluidCell fluid
+) {
+    if (
+        !corner ||
+        x < 0 || x >= CORNER_SIZE ||
+        y < 0 || y >= CORNER_SIZE ||
+        z < 0 || z >= CORNER_SIZE
+    ) {
+        return false;
+    }
+
+    if (fluid.amount > FLUID_MAX_AMOUNT)
+        return false;
+
+    if (fluid.amount == 0 || fluid.type == FLUID_NONE) {
+        fluid = (FluidCell){0};
+    }
+    else if (
+        fluid.type >= FLUID_TYPE_COUNT ||
+        !voxelFluidGetDefinition((FluidType)fluid.type)
+    ) {
+        return false;
+    }
+
+    if (!corner->fluids) {
+        if (voxelFluidIsEmpty(fluid))
+            return true;
+
+        if (!voxelCornerEnsureFluidStorage(corner))
+            return false;
+    }
+
+    size_t index = CORNER_BLOCK_INDEX(x, y, z);
+
+    FluidCell previous = corner->fluids[index];
+
+    if (
+        previous.amount == fluid.amount &&
+        previous.type == fluid.type &&
+        previous.flags == fluid.flags
+    ) {
+        return true;
+    }
+
+    corner->fluids[index] = fluid;
+
+    if (!voxelFluidIsEmpty(fluid)) corner->hasFluids = true;
+    corner->fluidDirty = true;
+    ++corner->fluidRevision;
+
+    if (voxelFluidIsEmpty(fluid))
+        voxelCornerReleaseFluidsIfEmpty(corner);
+
+    return true;
+}
+
+void voxelCornerReleaseFluidsIfEmpty(Corner *corner)
+{
+    if (!corner || !corner->fluids)
+        return;
+
+    for (size_t i = 0; i < CORNER_PADDED_VOLUME; ++i) {
+        if (!voxelFluidIsEmpty(corner->fluids[i]))
+            return;
+    }
+
+    SDL_free(corner->fluids);
+    corner->fluids = NULL;
+
+    corner->hasFluids = false;
+    corner->fluidDirty = true;
+    ++corner->fluidRevision;
 }
