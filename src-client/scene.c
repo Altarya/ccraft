@@ -2802,7 +2802,6 @@ static void processTerrainMeshResults(double budgetMilliseconds)
         if (result.collisionOnly) {
             if (
                 result.revision != corner->blockRevision ||
-                corner->dirty ||
                 !corner->collisionDirty
             ) {
                 terrainMeshResultDestroy(&result);
@@ -2936,12 +2935,6 @@ static void processTerrainMeshResults(double budgetMilliseconds)
         corner->meshRevision = result.revision;
         corner->dirty = false;
 
-        /*
-         * Collision is still pending. The worker will publish
-         * its separate collision result after this render result.
-         */
-        corner->collisionDirty = true;
-
         terrainMeshResultDestroy(&result);
 
 check_budget:
@@ -2985,26 +2978,6 @@ static void rebuildAllDirtyTerrainCollisions(void) {
 
             if (!corner->collisionDirty)
                 continue;
-
-            if (corner->dirty) {
-                int64_t globalX =
-                    district->x * DISTRICT_CORNER_COUNT + corner->x;
-
-                int64_t globalY =
-                    district->y * DISTRICT_CORNER_COUNT + corner->y;
-
-                int64_t globalZ =
-                    district->z * DISTRICT_CORNER_COUNT + corner->z;
-
-                queueTerrainCornerMesh(
-                    corner,
-                    globalX,
-                    globalY,
-                    globalZ
-                );
-
-                continue;
-            }
 
             int64_t globalX =
                 district->x * DISTRICT_CORNER_COUNT + corner->x;
@@ -3065,17 +3038,6 @@ static void processTerrainCollisionQueue(size_t maxRebuilds) {
 
         if (!corner->collisionDirty)
             continue;
-
-        if (corner->dirty) {
-            queueTerrainCornerMesh(
-                corner,
-                coord.x,
-                coord.y,
-                coord.z
-            );
-
-            continue;
-        }
 
         ++rebuilt;
 

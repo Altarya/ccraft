@@ -1,15 +1,11 @@
 #ifndef TERRAIN_MESH_JOBS_H
 #define TERRAIN_MESH_JOBS_H
 
-#include <SDL3/SDL.h>
-#include <stdint.h>
-#include <stdbool.h>
-
 #include "corner.h"
 
-#define TERRAIN_MESH_JOB_CAPACITY    128
-#define TERRAIN_MESH_RESULT_CAPACITY  64
-#define TERRAIN_MESH_MAX_WORKERS       4
+#define TERRAIN_MESH_JOB_CAPACITY       128
+#define TERRAIN_MESH_RESULT_CAPACITY     64
+#define TERRAIN_MESH_MAX_WORKERS          8
 
 typedef struct {
     int64_t x;
@@ -34,18 +30,33 @@ typedef struct {
 } TerrainMeshResult;
 
 typedef struct {
+    /* Render workers. */
     SDL_Thread *threads[TERRAIN_MESH_MAX_WORKERS];
     int threadCount;
 
+    /* Dedicated collision worker. */
+    SDL_Thread *collisionThread;
+
     SDL_Mutex *mutex;
+
     SDL_Condition *jobCondition;
+    SDL_Condition *collisionCondition;
+    SDL_Condition *collisionSpaceCondition;
     SDL_Condition *resultSpaceCondition;
 
+    /* Render jobs. */
     TerrainMeshJob jobs[TERRAIN_MESH_JOB_CAPACITY];
     size_t jobRead;
     size_t jobWrite;
     size_t jobCount;
 
+    /* Lower-priority collision jobs. */
+    TerrainMeshJob collisionJobs[TERRAIN_MESH_JOB_CAPACITY];
+    size_t collisionRead;
+    size_t collisionWrite;
+    size_t collisionCount;
+
+    /* Completed results. */
     TerrainMeshResult results[TERRAIN_MESH_RESULT_CAPACITY];
     size_t resultRead;
     size_t resultWrite;

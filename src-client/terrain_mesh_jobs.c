@@ -58,6 +58,60 @@ static bool publishResult(
     return true;
 }
 
+/*
+ * Render workers enqueue collision work here after publishing
+ * their render result.
+ *
+ * The snapshot ownership transfers to the collision queue.
+ */
+static bool enqueueCollisionJob(
+    TerrainMeshJobs *jobs,
+    TerrainMeshJob *job
+) {
+    SDL_LockMutex(jobs->mutex);
+
+    while (
+        jobs->running &&
+        jobs->collisionCount >= TERRAIN_MESH_JOB_CAPACITY
+    ) {
+        SDL_WaitCondition(
+            jobs->collisionSpaceCondition,
+            jobs->mutex
+        );
+    }
+
+    if (!jobs->running) {
+        SDL_UnlockMutex(jobs->mutex);
+        return false;
+    }
+
+    jobs->collisionJobs[jobs->collisionWrite] = *job;
+
+    jobs->collisionWrite =
+        (jobs->collisionWrite + 1) %
+        TERRAIN_MESH_JOB_CAPACITY;
+
+    ++jobs->collisionCount;
+
+    /* Transfer ownership of the snapshot. */
+    SDL_memset(job, 0, sizeof(*job));
+
+    SDL_SignalCondition(jobs->collisionCondition);
+
+    SDL_UnlockMutex(jobs->mutex);
+
+    return true;
+}
+
+/*
+ * Render worker:
+ *
+ * 1. Take a render job.
+ * 2. Build render geometry.
+ * 3. Publish the render result.
+ * 4. Enqueue collision work.
+ * 5. Immediately become available for another render job.
+ */
 static int SDLCALL terrainMeshWorker(void *userdata)
 {
     TerrainMeshJobs *jobs = userdata;
@@ -95,7 +149,7 @@ static int SDLCALL terrainMeshWorker(void *userdata)
 
         SDL_UnlockMutex(jobs->mutex);
 
-        TerrainMeshResult renderResult = {
+        TerrainMeshResult result = {
             .coord = job.coord,
             .revision = job.revision,
             .worldEpoch = job.worldEpoch,
@@ -103,34 +157,86 @@ static int SDLCALL terrainMeshWorker(void *userdata)
         };
 
         if (job.blocks) {
-            renderResult.success = voxelBuildMeshFromBlocks(
+            result.success = voxelBuildMeshFromBlocks(
                 job.blocks,
-                &renderResult.mesh,
+                &result.mesh,
                 false
             );
         }
 
-        /*
-         * Publish visual geometry immediately. Do not wait for
-         * collision meshing before making this result available.
-         */
-        bool renderPublished = publishResult(
-            jobs,
-            &renderResult
-        );
+        bool published = publishResult(jobs, &result);
 
-        terrainMeshResultDestroy(&renderResult);
+        terrainMeshResultDestroy(&result);
 
-        if (!renderPublished) {
+        if (!published) {
             freeJob(&job);
             break;
         }
 
         /*
-         * Collision generation uses the same immutable snapshot,
-         * but it is a separate build and a separate result.
+         * The collision worker receives the same immutable
+         * snapshot. The render worker does not wait for it.
          */
-        TerrainMeshResult collisionResult = {
+        if (!enqueueCollisionJob(jobs, &job)) {
+            freeJob(&job);
+            break;
+        }
+    }
+
+    return 0;
+}
+
+/*
+ * Dedicated collision worker.
+ *
+ * It never occupies a render worker and cannot delay render
+ * job scheduling.
+ */
+static int SDLCALL terrainCollisionWorker(void *userdata)
+{
+    TerrainMeshJobs *jobs = userdata;
+
+    for (;;) {
+        TerrainMeshJob job = {0};
+
+        SDL_LockMutex(jobs->mutex);
+
+        while (
+            jobs->running &&
+            jobs->collisionCount == 0
+        ) {
+            SDL_WaitCondition(
+                jobs->collisionCondition,
+                jobs->mutex
+            );
+        }
+
+        if (!jobs->running) {
+            SDL_UnlockMutex(jobs->mutex);
+            break;
+        }
+
+        job = jobs->collisionJobs[jobs->collisionRead];
+
+        SDL_memset(
+            &jobs->collisionJobs[jobs->collisionRead],
+            0,
+            sizeof(TerrainMeshJob)
+        );
+
+        jobs->collisionRead =
+            (jobs->collisionRead + 1) %
+            TERRAIN_MESH_JOB_CAPACITY;
+
+        --jobs->collisionCount;
+
+        SDL_SignalCondition(
+            jobs->collisionSpaceCondition
+        );
+
+        SDL_UnlockMutex(jobs->mutex);
+
+        TerrainMeshResult result = {
             .coord = job.coord,
             .revision = job.revision,
             .worldEpoch = job.worldEpoch,
@@ -138,17 +244,16 @@ static int SDLCALL terrainMeshWorker(void *userdata)
         };
 
         if (job.blocks) {
-            collisionResult.success =
-                voxelBuildCollisionFromBlocks(
-                    job.blocks,
-                    &collisionResult.mesh
-                );
+            result.success = voxelBuildCollisionFromBlocks(
+                job.blocks,
+                &result.mesh
+            );
         }
 
         freeJob(&job);
 
-        if (!publishResult(jobs, &collisionResult)) {
-            terrainMeshResultDestroy(&collisionResult);
+        if (!publishResult(jobs, &result)) {
+            terrainMeshResultDestroy(&result);
             break;
         }
     }
@@ -175,12 +280,17 @@ bool terrainMeshJobsInit(
         workerCount = TERRAIN_MESH_MAX_WORKERS;
 
     jobs->mutex = SDL_CreateMutex();
+
     jobs->jobCondition = SDL_CreateCondition();
+    jobs->collisionCondition = SDL_CreateCondition();
+    jobs->collisionSpaceCondition = SDL_CreateCondition();
     jobs->resultSpaceCondition = SDL_CreateCondition();
 
     if (
         !jobs->mutex ||
         !jobs->jobCondition ||
+        !jobs->collisionCondition ||
+        !jobs->collisionSpaceCondition ||
         !jobs->resultSpaceCondition
     ) {
         goto fail;
@@ -188,6 +298,21 @@ bool terrainMeshJobsInit(
 
     jobs->running = true;
 
+    /*
+     * Start the dedicated collision worker first.
+     */
+    jobs->collisionThread = SDL_CreateThread(
+        terrainCollisionWorker,
+        "Terrain Collision Worker",
+        jobs
+    );
+
+    if (!jobs->collisionThread)
+        goto fail;
+
+    /*
+     * Start render workers.
+     */
     for (int i = 0; i < workerCount; ++i) {
         jobs->threads[i] = SDL_CreateThread(
             terrainMeshWorker,
@@ -204,7 +329,7 @@ bool terrainMeshJobsInit(
     jobs->initialized = true;
 
     SDL_Log(
-        "Terrain mesh workers started: %d",
+        "Terrain workers started: %d render, 1 collision",
         jobs->threadCount
     );
 
@@ -216,16 +341,35 @@ fail:
     if (jobs->jobCondition)
         SDL_BroadcastCondition(jobs->jobCondition);
 
+    if (jobs->collisionCondition)
+        SDL_BroadcastCondition(jobs->collisionCondition);
+
+    if (jobs->collisionSpaceCondition)
+        SDL_BroadcastCondition(jobs->collisionSpaceCondition);
+
     if (jobs->resultSpaceCondition)
         SDL_BroadcastCondition(jobs->resultSpaceCondition);
 
     for (int i = 0; i < jobs->threadCount; ++i) {
-        SDL_WaitThread(jobs->threads[i], NULL);
-        jobs->threads[i] = NULL;
+        if (jobs->threads[i]) {
+            SDL_WaitThread(jobs->threads[i], NULL);
+            jobs->threads[i] = NULL;
+        }
+    }
+
+    if (jobs->collisionThread) {
+        SDL_WaitThread(jobs->collisionThread, NULL);
+        jobs->collisionThread = NULL;
     }
 
     if (jobs->jobCondition)
         SDL_DestroyCondition(jobs->jobCondition);
+
+    if (jobs->collisionCondition)
+        SDL_DestroyCondition(jobs->collisionCondition);
+
+    if (jobs->collisionSpaceCondition)
+        SDL_DestroyCondition(jobs->collisionSpaceCondition);
 
     if (jobs->resultSpaceCondition)
         SDL_DestroyCondition(jobs->resultSpaceCondition);
@@ -236,7 +380,7 @@ fail:
     SDL_memset(jobs, 0, sizeof(*jobs));
 
     SDL_Log(
-        "Failed to initialize terrain mesh workers: %s",
+        "Failed to initialize terrain workers: %s",
         SDL_GetError()
     );
 
@@ -255,7 +399,6 @@ bool terrainMeshJobsSubmit(
 
     /*
      * Snapshot the entire padded corner before taking the queue lock.
-     * The worker never receives a pointer into the live world.
      */
     Block *snapshot = SDL_malloc(
         CORNER_PADDED_VOLUME * sizeof(Block)
@@ -348,6 +491,8 @@ void terrainMeshJobsShutdown(TerrainMeshJobs *jobs)
     jobs->running = false;
 
     SDL_BroadcastCondition(jobs->jobCondition);
+    SDL_BroadcastCondition(jobs->collisionCondition);
+    SDL_BroadcastCondition(jobs->collisionSpaceCondition);
     SDL_BroadcastCondition(jobs->resultSpaceCondition);
 
     SDL_UnlockMutex(jobs->mutex);
@@ -359,6 +504,12 @@ void terrainMeshJobsShutdown(TerrainMeshJobs *jobs)
         }
     }
 
+    if (jobs->collisionThread) {
+        SDL_WaitThread(jobs->collisionThread, NULL);
+        jobs->collisionThread = NULL;
+    }
+
+    /* Free pending render jobs. */
     for (size_t i = 0; i < jobs->jobCount; ++i) {
         size_t index =
             (jobs->jobRead + i) %
@@ -367,6 +518,16 @@ void terrainMeshJobsShutdown(TerrainMeshJobs *jobs)
         freeJob(&jobs->jobs[index]);
     }
 
+    /* Free pending collision jobs. */
+    for (size_t i = 0; i < jobs->collisionCount; ++i) {
+        size_t index =
+            (jobs->collisionRead + i) %
+            TERRAIN_MESH_JOB_CAPACITY;
+
+        freeJob(&jobs->collisionJobs[index]);
+    }
+
+    /* Free unconsumed results. */
     for (size_t i = 0; i < jobs->resultCount; ++i) {
         size_t index =
             (jobs->resultRead + i) %
@@ -376,7 +537,10 @@ void terrainMeshJobsShutdown(TerrainMeshJobs *jobs)
     }
 
     SDL_DestroyCondition(jobs->jobCondition);
+    SDL_DestroyCondition(jobs->collisionCondition);
+    SDL_DestroyCondition(jobs->collisionSpaceCondition);
     SDL_DestroyCondition(jobs->resultSpaceCondition);
+
     SDL_DestroyMutex(jobs->mutex);
 
     SDL_memset(jobs, 0, sizeof(*jobs));
