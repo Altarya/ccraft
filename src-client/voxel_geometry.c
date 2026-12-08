@@ -867,6 +867,27 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
     float z0 = 0.0f;
     float z1 = depth;
 
+    //Ramps and corner slopes are anchored at their raised end.
+    if (
+        block.shape == BLOCK_SHAPE_RAMP ||
+        block.shape == BLOCK_SHAPE_CORNER_SLOPE
+    ) {
+        x0 = 1.0f - width;
+        x1 = 1.0f;
+
+        z0 = 1.0f - depth;
+        z1 = 1.0f;
+    }
+
+    //Pyramids have a centred footprint.
+    else if (block.shape == BLOCK_SHAPE_PYRAMID_SLOPE) {
+        x0 = (1.0f - width) * 0.5f;
+        x1 = x0 + width;
+
+        z0 = (1.0f - depth) * 0.5f;
+        z1 = z0 + depth;
+    }
+
     switch ((BlockShape)block.shape) {
         case BLOCK_SHAPE_CUBE:
             if (height > 0.0f) {
@@ -946,14 +967,24 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
     }
 
     bool flipped = blockIsFlipped(block);
+
+    bool directionalFlip =
+        flipped &&
+        (
+            block.shape == BLOCK_SHAPE_RAMP ||
+            block.shape == BLOCK_SHAPE_CORNER_SLOPE
+        );
+
+    bool verticalFlip = flipped && !directionalFlip;
+
     BlockRotation yaw = blockYawRotation(block);
 
     for (uint32_t i = 0; i < builder.mesh.vertexCount; ++i) {
         Vertex3D *v = &builder.mesh.vertices[i];
 
         GeometryPoint position = point(
-            v->x,
-            flipped ? 1.0f - v->y : v->y,
+            directionalFlip ? 1.0f - v->x : v->x,
+            verticalFlip ? 1.0f - v->y : v->y,
             v->z
         );
 
@@ -964,8 +995,8 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
         v->z = rotated.z;
 
         GeometryPoint normal = point(
-            v->nx,
-            flipped ? -v->ny : v->ny,
+            directionalFlip ? -v->nx : v->nx,
+            verticalFlip ? -v->ny : v->ny,
             v->nz
         );
 

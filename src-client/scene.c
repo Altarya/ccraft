@@ -128,16 +128,24 @@ static BlockRotation getPlacementRotation(
             : BLOCK_ROT_90;
     }
 
-    /*
-     * Looking at the underside of a block means the
-     * new block should be vertically inverted.
-     *
-     * This works for slabs, ramps, crosses and slopes.
-     */
-    if (hit && hit->hit && hit->hitNormal[1] < -0.5f) {
-        rotation = (BlockRotation)(
-            rotation | BLOCK_ROT_FLIP_Y_MASK
-        );
+    if (hit && hit->hit && (
+        selectedBlockShape == BLOCK_SHAPE_RAMP ||
+        selectedBlockShape == BLOCK_SHAPE_CORNER_SLOPE) &&
+        (hit->normalX != 0 || hit->normalZ != 0)
+    ) {
+        int highX = -hit->normalX;
+        int highZ = -hit->normalZ;
+
+        if (abs(highX) >= abs(highZ)) {
+            rotation = highX >= 0
+                ? BLOCK_ROT_0
+                : BLOCK_ROT_180;
+        }
+        else {
+            rotation = highZ >= 0
+                ? BLOCK_ROT_90
+                : BLOCK_ROT_270;
+        }
     }
 
     return rotation;
