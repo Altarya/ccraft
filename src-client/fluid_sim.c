@@ -11,6 +11,8 @@
 #define FLUID_SIM_MAX_STEPS 4
 #define FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP 256
 
+static size_t activeRead;
+
 /*
  * Ocean surface cells are generated with half a voxel of water.
  * Their source flag persists while they are flowing.
@@ -877,13 +879,20 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
          * Phase one: plan transfers using the current state.
          * No fluid amounts are changed during this pass.
          */
-        size_t processCount = activeCells.count;
+        size_t activeCount = activeCells.count;
+        size_t processCount = activeCount;
 
         if (processCount > FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP)
             processCount = FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP;
 
+        if (activeCount > 0)
+            activeRead %= activeCount;
+        else
+            activeRead = 0;
+
         for (size_t i = 0; i < processCount; ++i) {
-            FluidCoord coord = activeCells.items[i];
+            size_t index = (activeRead + i) % activeCount;
+            FluidCoord coord = activeCells.items[index];
 
             FluidCellRef cell;
 
@@ -895,59 +904,78 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
 
             fluidReplenishSource(&cell, coord);
 
-            /*
-             * Re-read because source replenishment may have
-             * changed the amount.
-             */
             if (!fluidFindCell(world, coord, &cell))
                 continue;
 
             if (voxelFluidIsEmpty(cell.fluid))
                 continue;
 
-            fluidPlanMove(
-                world,
-                coord,
-                &cell
-            );
+            fluidPlanMove(world, coord, &cell);
 
-            /*
-             * Ocean sources remain active even when all
-             * nearby cells are currently full.
-             */
             if (voxelFluidIsSource(cell.fluid))
                 fluidCoordListPush(&nextCells, coord);
         }
 
+        size_t appliedMoves = 0;
+
         /*
          * Phase two: apply the planned transfers.
          */
-        for (
-            size_t i = 0;
-            i < plannedMoves.count;
-            ++i
-        ) {
-            fluidApplyMove(
-                world,
-                &plannedMoves.items[i]
+        for (size_t i = 0; i < plannedMoves.count; ++i) {
+            if (fluidApplyMove(world, &plannedMoves.items[i]))
+                ++appliedMoves;
+        }
+
+    if (simulationTick % 10 == 0) {
+        SDL_Log(
+            "[Fluid] tick=%llu active=%zu planned=%zu applied=%zu next=%zu",
+            (unsigned long long)simulationTick,
+            activeCells.count,
+            plannedMoves.count,
+            appliedMoves,
+            nextCells.count
+        );
+
+        if (plannedMoves.count > 0) {
+            const FluidMove *move = &plannedMoves.items[0];
+
+            SDL_Log(
+                "[Fluid] first move: (%lld,%lld,%lld) -> (%lld,%lld,%lld), amount=%u",
+                (long long)move->from.x,
+                (long long)move->from.y,
+                (long long)move->from.z,
+                (long long)move->to.x,
+                (long long)move->to.y,
+                (long long)move->to.z,
+                move->amount
             );
         }
+    }
 
         /*
         * Preserve cells that weren't processed this step.
         * Otherwise the active queue loses everything beyond
         * FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP.
         */
-        for (size_t i = processCount; i < activeCells.count; ++i) {
+        for (size_t i = processCount; i < activeCount; ++i) {
+            size_t index = (activeRead + i) % activeCount;
+
             fluidCoordListPush(
                 &nextCells,
-                activeCells.items[i]
+                activeCells.items[index]
             );
         }
 
         fluidCoordListSortUnique(&nextCells);
         fluidCompactDirtyCorners();
         fluidCoordListSortUnique(&dirtyCorners);
+
+        activeRead += processCount;
+
+        if (nextCells.count > 0)
+            activeRead %= nextCells.count;
+        else
+            activeRead = 0;
 
         /*
          * Keep the dirty-corner list available for the
@@ -1003,4 +1031,5 @@ void fluidSimulationReset(void)
 
     simulationAccumulator = 0.0f;
     simulationTick = 0;
+    activeRead = 0;
 }
