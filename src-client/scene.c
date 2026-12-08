@@ -5654,6 +5654,7 @@ static void inputGame(void *_event) {
     if (keys[SDL_SCANCODE_F2]) terrainGenEnabled = !terrainGenEnabled; //Toggle terrain gen
     if (keys[SDL_SCANCODE_F3]) player.config.auto_bhop = !player.config.auto_bhop; //Toggle autobhop
     if (keys[SDL_SCANCODE_F4]) debugWireframe(); //Toggle wireframe rendering
+    if (keys[SDL_SCANCODE_F5]) debugTextToggle(); //Toggle debug text overlay
 
     if (!camera.isAttached) {
         vec3 camPos = { 0 };

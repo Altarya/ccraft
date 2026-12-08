@@ -5,11 +5,13 @@
 #include "corner.h"
 #include "player.h"
 
+static uint32_t debug;
+
 void debugSetup() {
     #ifdef NDEBUG /* For what doesn't run during a debug session */
             
     #else /* For what runs during a debug session */
-        uint32_t debug  = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER;
+        debug  = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER;
         bgfx_set_debug(debug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
     #endif
 }
@@ -119,15 +121,25 @@ void debugLoop() {
 }
 
 static bool wireframe = false;
-
 void debugWireframe() {
     wireframe = !wireframe;
-    uint32_t debug;
+    uint32_t wireframeDebug = debug;
     if (wireframe) {
-        debug  = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER | BGFX_DEBUG_WIREFRAME;
+        wireframeDebug  = wireframeDebug | BGFX_DEBUG_WIREFRAME;
+        bgfx_set_debug(wireframeDebug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
+    } else {
+        bgfx_set_debug(wireframeDebug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
+    }
+}
+
+static bool debugText = false;
+void debugTextToggle() {
+    debugText = !debugText;
+    if (debugText) {
+        debug = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER;
         bgfx_set_debug(debug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
     } else {
-        debug  = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER;
+        debug = BGFX_DEBUG_PROFILER;
         bgfx_set_debug(debug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
     }
 }

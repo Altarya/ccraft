@@ -6,5 +6,6 @@
 void debugSetup();
 void debugLoop();
 void debugWireframe();
+void debugTextToggle();
 
 #endif
