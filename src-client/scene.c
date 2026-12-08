@@ -2708,6 +2708,38 @@ static void processTerrainMeshQueue(size_t maxSubmissions)
         terrainMeshQueueRead < terrainMeshQueueCount &&
         submitted < maxSubmissions
     ) {
+        /*
+         * Promote an urgent corner ahead of background entries.
+         * This scan is cheap because it only examines queued
+         * coordinates, not every loaded corner in the world.
+         */
+        size_t priorityIndex = SIZE_MAX;
+
+        for (
+            size_t i = terrainMeshQueueRead;
+            i < terrainMeshQueueCount;
+            ++i
+        ) {
+            Corner *candidate =
+                findTerrainCorner(terrainMeshQueue[i]);
+
+            if (candidate && candidate->meshPriority) {
+                priorityIndex = i;
+                break;
+            }
+        }
+
+        if (priorityIndex != SIZE_MAX &&
+            priorityIndex != terrainMeshQueueRead) {
+            TerrainCoord temp =
+                terrainMeshQueue[terrainMeshQueueRead];
+
+            terrainMeshQueue[terrainMeshQueueRead] =
+                terrainMeshQueue[priorityIndex];
+
+            terrainMeshQueue[priorityIndex] = temp;
+        }
+
         TerrainCoord coord =
             terrainMeshQueue[terrainMeshQueueRead++];
 
@@ -2721,12 +2753,10 @@ static void processTerrainMeshQueue(size_t maxSubmissions)
         if (!corner->dirty)
             continue;
 
-        /*
-         * A previous snapshot is still being processed.
-         * Its completion will detect whether it is stale.
-         */
         if (corner->meshInFlight)
             continue;
+
+        bool highPriority = corner->meshPriority;
 
         bool success = terrainMeshJobsSubmit(
             &terrainMeshJobs,
@@ -2737,14 +2767,11 @@ static void processTerrainMeshQueue(size_t maxSubmissions)
             },
             corner->blockRevision,
             terrainWorldEpoch,
-            corner->blocks
+            corner->blocks,
+            highPriority
         );
 
         if (!success) {
-            /*
-             * Queue pressure is not an error. Leave the corner dirty
-             * and try again on a later frame.
-             */
             queueTerrainCornerMesh(
                 corner,
                 coord.x,
@@ -2755,7 +2782,9 @@ static void processTerrainMeshQueue(size_t maxSubmissions)
             break;
         }
 
+        corner->meshPriority = false;
         corner->meshInFlight = true;
+
         ++submitted;
     }
 
@@ -3884,7 +3913,7 @@ static void ensureTerrainAroundCamera(void) {
 
     processTerrainResults(centerX, centerY, centerZ);
 
-    processTerrainMeshQueue(8);
+    processTerrainMeshQueue(4);
     processTerrainMeshResults(1.5);
 
     processTerrainCollisionQueue(
@@ -4703,6 +4732,9 @@ static void refreshTerrainCornerNeighborPadding(
                     targetCorner->blocks[targetIndex] = block;
                     changed = true;
                 }
+
+                if (sourceCorner && sourceCorner->meshPriority)
+                    targetCorner->meshPriority = true;
             }
         }
     }
@@ -4893,6 +4925,7 @@ static bool setTerrainBlock(
 
     target->dirty = true;
     target->collisionDirty = true;
+    target->meshPriority = true;
     ++target->blockRevision;
 
     refreshTerrainCornerNeighborhood(

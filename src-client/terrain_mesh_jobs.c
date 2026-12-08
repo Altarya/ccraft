@@ -58,6 +58,90 @@ static bool publishResult(
     return true;
 }
 
+static bool pushJob(
+    TerrainMeshJob *queue,
+    size_t *read,
+    size_t *write,
+    size_t *count,
+    TerrainMeshJob job,
+    bool highPriority
+) {
+    if (*count >= TERRAIN_MESH_JOB_CAPACITY)
+        return false;
+
+    if (highPriority) {
+        *read = (*read + TERRAIN_MESH_JOB_CAPACITY - 1)
+            % TERRAIN_MESH_JOB_CAPACITY;
+
+        queue[*read] = job;
+    }
+    else {
+        queue[*write] = job;
+
+        *write = (*write + 1) % TERRAIN_MESH_JOB_CAPACITY;
+    }
+
+    ++(*count);
+    return true;
+}
+
+static bool enqueueBackgroundCollision(
+    TerrainMeshJobs *jobs,
+    const TerrainMeshJob *source
+) {
+    if (!jobs || !source || !source->blocks)
+        return false;
+
+    const size_t snapshotSize =
+        CORNER_PADDED_VOLUME * sizeof(Block);
+
+    Block *snapshot = SDL_malloc(snapshotSize);
+
+    if (!snapshot)
+        return false;
+
+    SDL_memcpy(snapshot, source->blocks, snapshotSize);
+
+    TerrainMeshJob job = {
+        .coord = source->coord,
+        .revision = source->revision,
+        .worldEpoch = source->worldEpoch,
+        .blocks = snapshot
+    };
+
+    SDL_LockMutex(jobs->mutex);
+
+    while (
+        jobs->running &&
+        jobs->collisionCount >= TERRAIN_MESH_JOB_CAPACITY
+    ) {
+        SDL_WaitCondition(
+            jobs->collisionSpaceCondition,
+            jobs->mutex
+        );
+    }
+
+    if (!jobs->running) {
+        SDL_UnlockMutex(jobs->mutex);
+        freeJob(&job);
+        return false;
+    }
+
+    pushJob(
+        jobs->collisionJobs,
+        &jobs->collisionRead,
+        &jobs->collisionWrite,
+        &jobs->collisionCount,
+        job,
+        false
+    );
+
+    SDL_SignalCondition(jobs->collisionCondition);
+    SDL_UnlockMutex(jobs->mutex);
+
+    return true;
+}
+
 /*
  * Render worker:
  *
@@ -114,6 +198,18 @@ static int SDLCALL terrainMeshWorker(void *userdata)
                 false
             );
         }
+
+        if (job.blocks) {
+        result.success = voxelBuildMeshFromBlocks(
+            job.blocks,
+            &result.mesh,
+            false
+        );
+
+        if (result.success) {
+            enqueueBackgroundCollision(jobs, &job);
+        }
+    }
 
         bool published = publishResult(jobs, &result);
 
@@ -337,7 +433,8 @@ bool terrainMeshJobsSubmit(
     TerrainMeshCoord coord,
     uint64_t revision,
     uint64_t worldEpoch,
-    const Block *blocks
+    const Block *blocks,
+    bool highPriority
 ) {
     if (!jobs || !jobs->initialized || !blocks)
         return false;
@@ -346,23 +443,33 @@ bool terrainMeshJobsSubmit(
         CORNER_PADDED_VOLUME * sizeof(Block);
 
     Block *renderSnapshot = SDL_malloc(snapshotSize);
-    Block *collisionSnapshot = SDL_malloc(snapshotSize);
+    Block *collisionSnapshot = NULL;
 
-    if (!renderSnapshot || !collisionSnapshot) {
-        SDL_free(renderSnapshot);
-        SDL_free(collisionSnapshot);
+    if (!renderSnapshot)
         return false;
-    }
 
     SDL_memcpy(renderSnapshot, blocks, snapshotSize);
-    SDL_memcpy(collisionSnapshot, blocks, snapshotSize);
+
+    if (highPriority) {
+        collisionSnapshot = SDL_malloc(snapshotSize);
+
+        if (!collisionSnapshot) {
+            SDL_free(renderSnapshot);
+            return false;
+        }
+
+        SDL_memcpy(collisionSnapshot, blocks, snapshotSize);
+    }
 
     SDL_LockMutex(jobs->mutex);
 
     if (
         !jobs->running ||
         jobs->jobCount >= TERRAIN_MESH_JOB_CAPACITY ||
-        jobs->collisionCount >= TERRAIN_MESH_JOB_CAPACITY
+        (
+            highPriority &&
+            jobs->collisionCount >= TERRAIN_MESH_JOB_CAPACITY
+        )
     ) {
         SDL_UnlockMutex(jobs->mutex);
 
@@ -372,36 +479,48 @@ bool terrainMeshJobsSubmit(
         return false;
     }
 
-    TerrainMeshJob job = {
+    TerrainMeshJob renderJob = {
         .coord = coord,
         .revision = revision,
         .worldEpoch = worldEpoch,
         .blocks = renderSnapshot
     };
 
-    jobs->jobs[jobs->jobWrite] = job;
+    if (!pushJob(
+        jobs->jobs,
+        &jobs->jobRead,
+        &jobs->jobWrite,
+        &jobs->jobCount,
+        renderJob,
+        highPriority
+    )) {
+        SDL_UnlockMutex(jobs->mutex);
+        SDL_free(renderSnapshot);
+        SDL_free(collisionSnapshot);
+        return false;
+    }
 
-    jobs->jobWrite =
-        (jobs->jobWrite + 1) % TERRAIN_MESH_JOB_CAPACITY;
+    if (highPriority) {
+        TerrainMeshJob collisionJob = {
+            .coord = coord,
+            .revision = revision,
+            .worldEpoch = worldEpoch,
+            .blocks = collisionSnapshot
+        };
 
-    ++jobs->jobCount;
+        pushJob(
+            jobs->collisionJobs,
+            &jobs->collisionRead,
+            &jobs->collisionWrite,
+            &jobs->collisionCount,
+            collisionJob,
+            true
+        );
 
-    TerrainMeshJob collisionJob = {
-        .coord = coord,
-        .revision = revision,
-        .worldEpoch = worldEpoch,
-        .blocks = collisionSnapshot
-    };
-
-    jobs->collisionJobs[jobs->collisionWrite] = collisionJob;
-
-    jobs->collisionWrite =
-        (jobs->collisionWrite + 1) % TERRAIN_MESH_JOB_CAPACITY;
-
-    ++jobs->collisionCount;
+        SDL_SignalCondition(jobs->collisionCondition);
+    }
 
     SDL_SignalCondition(jobs->jobCondition);
-    SDL_SignalCondition(jobs->collisionCondition);
 
     SDL_UnlockMutex(jobs->mutex);
 

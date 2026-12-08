@@ -144,6 +144,7 @@ typedef struct {
     bool dirty;
     bool meshQueued;
     bool meshInFlight;
+    bool meshPriority;
 
     bool collisionDirty;
     bool collisionQueued;

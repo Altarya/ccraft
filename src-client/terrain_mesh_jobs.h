@@ -5,8 +5,8 @@
 
 #define TERRAIN_MESH_JOB_CAPACITY       128
 #define TERRAIN_MESH_RESULT_CAPACITY     64
-#define TERRAIN_MESH_MAX_WORKERS          4
-#define TERRAIN_MESH_MAX_COLLISION_WORKERS 2
+#define TERRAIN_MESH_MAX_WORKERS          2
+#define TERRAIN_MESH_MAX_COLLISION_WORKERS 1
 
 typedef struct {
     int64_t x;
@@ -75,7 +75,8 @@ bool terrainMeshJobsSubmit(
     TerrainMeshCoord coord,
     uint64_t revision,
     uint64_t worldEpoch,
-    const Block *blocks
+    const Block *blocks,
+    bool highPriority
 );
 
 /* Non-blocking: returns false immediately when no result is ready. */
