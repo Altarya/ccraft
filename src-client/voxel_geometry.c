@@ -862,6 +862,121 @@ static bool isFullOccludingCube(Block block)
         voxelGetMaterial((BlockType)block.type)->occludesOpaque;
 }
 
+static bool slabFaceOccludedBySlab(
+    Block current,
+    Block neighbor,
+    bool xFace
+) {
+    if (
+        current.shape != BLOCK_SHAPE_SLAB ||
+        neighbor.shape != BLOCK_SHAPE_SLAB
+    ) {
+        return false;
+    }
+
+    if (
+        current.type <= BLOCK_AIR ||
+        current.type >= BLOCK_TYPE_COUNT ||
+        neighbor.type <= BLOCK_AIR ||
+        neighbor.type >= BLOCK_TYPE_COUNT
+    ) {
+        return false;
+    }
+
+    int currentWidth = current.width;
+    int currentDepth = current.depth;
+    int neighborWidth = neighbor.width;
+    int neighborDepth = neighbor.depth;
+
+    if (
+        current.rotation == BLOCK_ROT_90 ||
+        current.rotation == BLOCK_ROT_270
+    ) {
+        int temporary = currentWidth;
+        currentWidth = currentDepth;
+        currentDepth = temporary;
+    }
+
+    if (
+        neighbor.rotation == BLOCK_ROT_90 ||
+        neighbor.rotation == BLOCK_ROT_270
+    ) {
+        int temporary = neighborWidth;
+        neighborWidth = neighborDepth;
+        neighborDepth = temporary;
+    }
+
+    /*
+     * Both slabs must reach the shared cell boundary.
+     * Their perpendicular footprints must match exactly.
+     */
+    if (xFace) {
+        if (
+            currentWidth != BLOCK_MAX_DIMENSION ||
+            neighborWidth != BLOCK_MAX_DIMENSION ||
+            currentDepth != neighborDepth
+        ) {
+            return false;
+        }
+    }
+    else {
+        if (
+            currentDepth != BLOCK_MAX_DIMENSION ||
+            neighborDepth != BLOCK_MAX_DIMENSION ||
+            currentWidth != neighborWidth
+        ) {
+            return false;
+        }
+    }
+
+    /*
+     * Determine each slab's vertical interval in its cell.
+     */
+    int currentBottom = current.inverted
+        ? BLOCK_MAX_DIMENSION - current.height
+        : 0;
+
+    int currentTop = current.inverted
+        ? BLOCK_MAX_DIMENSION
+        : current.height;
+
+    int neighborBottom = neighbor.inverted
+        ? BLOCK_MAX_DIMENSION - neighbor.height
+        : 0;
+
+    int neighborTop = neighbor.inverted
+        ? BLOCK_MAX_DIMENSION
+        : neighbor.height;
+
+    /*
+     * The neighbor must cover the entire vertical extent
+     * of this face. Partial coverage must remain visible.
+     */
+    if (
+        neighborBottom > currentBottom ||
+        neighborTop < currentTop
+    ) {
+        return false;
+    }
+
+    const VoxelMaterial *currentMaterial =
+        voxelGetMaterial((BlockType)current.type);
+
+    const VoxelMaterial *neighborMaterial =
+        voxelGetMaterial((BlockType)neighbor.type);
+
+    if (neighborMaterial->occludesOpaque)
+        return true;
+
+    /*
+     * Identical translucent materials can share an
+     * internal boundary without rendering both faces.
+     */
+    return currentMaterial->translucent &&
+        neighborMaterial->translucent &&
+        current.type == neighbor.type;
+}
+
 static uint8_t getSlabFaceMask(
     const Block blocks[CORNER_PADDED_VOLUME],
     Block block,
@@ -893,15 +1008,19 @@ static uint8_t getSlabFaceMask(
             CORNER_BLOCK_INDEX(x - 1, y, z)
         ];
 
-        if (isFullOccludingCube(neighbor))
+        if (slabFaceOccludedBySlab(block, neighbor, true) ||
+            isFullOccludingCube(neighbor)) {
             mask &= ~BOX_FACE_NEG_X;
+        }
 
         neighbor = blocks[
             CORNER_BLOCK_INDEX(x + 1, y, z)
         ];
 
-        if (isFullOccludingCube(neighbor))
+        if (slabFaceOccludedBySlab(block, neighbor, true) ||
+            isFullOccludingCube(neighbor)) {
             mask &= ~BOX_FACE_POS_X;
+        }
     }
 
     if (depth == BLOCK_MAX_DIMENSION) {
@@ -909,15 +1028,19 @@ static uint8_t getSlabFaceMask(
             CORNER_BLOCK_INDEX(x, y, z - 1)
         ];
 
-        if (isFullOccludingCube(neighbor))
+        if (slabFaceOccludedBySlab(block, neighbor, false) ||
+            isFullOccludingCube(neighbor)) {
             mask &= ~BOX_FACE_NEG_Z;
+        }
 
         neighbor = blocks[
             CORNER_BLOCK_INDEX(x, y, z + 1)
         ];
 
-        if (isFullOccludingCube(neighbor))
+        if (slabFaceOccludedBySlab(block, neighbor, false) ||
+            isFullOccludingCube(neighbor)) {
             mask &= ~BOX_FACE_POS_Z;
+        }
     }
 
     int y0 = block.inverted
