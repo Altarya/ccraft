@@ -5,6 +5,8 @@
 #include "corner.h"
 #include "player.h"
 
+#include <malloc.h>
+
 static uint32_t debug;
 
 void debugSetup() {
@@ -17,6 +19,10 @@ void debugSetup() {
 }
 
 void debugLoop() {
+    const struct mallinfo2 info = mallinfo2();
+    double uordblks = (double)info.uordblks / (1024.0 * 1024.0); //memory currently allocated through glibc.
+    double fordblks = (double)info.fordblks / (1024.0 * 1024.0); //free memory retained by glibc.
+
     const bgfx_stats_t *frameStats = bgfx_get_stats();
 
     bgfx_dbg_text_clear(0, false);
@@ -25,6 +31,9 @@ void debugLoop() {
     uint GFPScount = (uint)(1000.0/GframeTime);
     int dbgLine = 0;
     char dbgPrint[64];
+
+    SDL_snprintf(dbgPrint, 64, "UORDBLKS: %f, FORDBLKS: %f", uordblks, fordblks);
+    bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
     SDL_snprintf(dbgPrint, 64, "FPS: %lu, FT: %f", FPS, ((double)frameDelta)/1000000.0);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
