@@ -52,18 +52,20 @@ typedef struct {
     ((VOXEL_FLUID_SAMPLE_COUNT + 7) / 8)
 
 typedef struct {
-    /*
-     * One bit per 0.1 x 0.1 x 0.1 sub-cell.
-     * Set means solid; clear means available for fluid.
-     *
-     * Layout: x + y*10 + z*100
-     */
     uint8_t solid[VOXEL_FLUID_SPACE_BYTES];
 
-    /* Number of available sub-cells, in thousandths of a voxel. */
     uint16_t capacity;
 } VoxelFluidSpace;
 
+typedef struct {
+    uint8_t filled[VOXEL_FLUID_SPACE_BYTES];
+
+    uint16_t amount;
+} VoxelFluidOccupancy;
+
+bool voxelBuildFluidOccupancy(const VoxelFluidSpace *space, uint16_t amount, int8_t flowY, VoxelFluidOccupancy *out);
+bool voxelFluidOccupancyIsFilled(const VoxelFluidOccupancy *occupancy, uint8_t x, uint8_t y, uint8_t z);
+bool voxelBuildFluidCellOccupancy(Block block, FluidCell fluid, VoxelFluidSpace *space, VoxelFluidOccupancy *occupancy);
 bool voxelBuildFluidSpace(Block block, VoxelFluidSpace *out);
 bool voxelFluidSpaceIsSolid(const VoxelFluidSpace *space, uint8_t x, uint8_t y, uint8_t z);
 const VoxelMaterial *voxelGetMaterial(BlockType type);

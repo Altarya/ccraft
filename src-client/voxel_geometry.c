@@ -2740,3 +2740,145 @@ uint16_t voxelBlockFluidCapacity(Block block)
 
     return space.capacity;
 }
+
+static void fluidOccupancySet(
+    VoxelFluidOccupancy *occupancy,
+    uint32_t index
+) {
+    occupancy->filled[index >> 3] |=
+        (uint8_t)(1u << (index & 7u));
+}
+
+bool voxelFluidOccupancyIsFilled(
+    const VoxelFluidOccupancy *occupancy,
+    uint8_t x,
+    uint8_t y,
+    uint8_t z
+) {
+    if (
+        !occupancy ||
+        x >= VOXEL_FLUID_GRID_SIZE ||
+        y >= VOXEL_FLUID_GRID_SIZE ||
+        z >= VOXEL_FLUID_GRID_SIZE
+    ) {
+        return false;
+    }
+
+    uint32_t index =
+        (uint32_t)x +
+        (uint32_t)y * VOXEL_FLUID_GRID_SIZE +
+        (uint32_t)z *
+            VOXEL_FLUID_GRID_SIZE *
+            VOXEL_FLUID_GRID_SIZE;
+
+    return (
+        occupancy->filled[index >> 3] &
+        (uint8_t)(1u << (index & 7u))
+    ) != 0;
+}
+
+bool voxelBuildFluidOccupancy(
+    const VoxelFluidSpace *space,
+    uint16_t amount,
+    int8_t flowY,
+    VoxelFluidOccupancy *out
+) {
+    if (!space || !out)
+        return false;
+
+    memset(out, 0, sizeof(*out));
+
+    if (flowY < -1 || flowY > 1)
+        return false;
+
+    /*
+     * Never silently clamp an amount. The caller must preserve
+     * excess volume elsewhere if the available capacity changes.
+     */
+    if (amount > space->capacity)
+        return false;
+
+    out->amount = amount;
+
+    if (amount == 0)
+        return true;
+
+    /*
+     * Process one horizontal layer at a time.
+     * Each layer has at most 10 * 10 = 100 samples.
+     */
+    uint32_t remaining = amount;
+
+    for (int layer = 0; layer < VOXEL_FLUID_GRID_SIZE; ++layer) {
+        int y = flowY > 0
+            ? VOXEL_FLUID_GRID_SIZE - 1 - layer
+            : layer;
+
+        uint32_t available[VOXEL_FLUID_GRID_SIZE *
+                           VOXEL_FLUID_GRID_SIZE];
+
+        uint32_t availableCount = 0;
+
+        for (uint8_t z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
+            for (uint8_t x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+                if (voxelFluidSpaceIsSolid(
+                    space,
+                    x,
+                    (uint8_t)y,
+                    z
+                )) {
+                    continue;
+                }
+
+                uint32_t index =
+                    (uint32_t)x +
+                    (uint32_t)y * VOXEL_FLUID_GRID_SIZE +
+                    (uint32_t)z *
+                        VOXEL_FLUID_GRID_SIZE *
+                        VOXEL_FLUID_GRID_SIZE;
+
+                available[availableCount++] = index;
+            }
+        }
+
+        if (availableCount == 0)
+            continue;
+
+        uint32_t fillCount = remaining < availableCount
+            ? remaining
+            : availableCount;
+
+        if (fillCount == availableCount) {
+            for (uint32_t i = 0; i < availableCount; ++i)
+                fluidOccupancySet(out, available[i]);
+        }
+        else {
+            /*
+             * Spread a partially filled layer evenly across its
+             * available samples. This avoids filling one corner
+             * of the layer before touching the rest.
+             */
+            for (uint32_t i = 0; i < fillCount; ++i) {
+                uint32_t selected =
+                    ((2u * i + 1u) * availableCount) /
+                    (2u * fillCount);
+
+                if (selected >= availableCount)
+                    selected = availableCount - 1;
+
+                fluidOccupancySet(out, available[selected]);
+            }
+        }
+
+        remaining -= fillCount;
+
+        if (remaining == 0)
+            break;
+    }
+
+    /*
+     * The capacity and amount must agree with the space mask.
+     * If they don't, the space was malformed or inconsistent.
+     */
+    return remaining == 0;
+}
