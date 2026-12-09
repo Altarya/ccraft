@@ -1762,6 +1762,155 @@ static void terrainShapeExposedBlock(
     );
 }
 
+#define TERRAIN_MAX_DYNAMIC_POND_COLUMNS 24
+#define TERRAIN_FLUID_CAPACITY_CACHE_SIZE 64
+
+typedef struct {
+    uint32_t key;
+    uint16_t capacity;
+    bool valid;
+} TerrainFluidCapacityCacheEntry;
+
+/*
+ * Classify connected underwater terrain columns.
+ *
+ * Small, enclosed components remain simulated.
+ * Large components, and components touching the padded
+ * heightmap boundary, are static.
+ *
+ * The padded boundary is important: it prevents a lake
+ * crossing a corner boundary from being misclassified
+ * as a small pond.
+ */
+static void terrainClassifyWaterColumns(
+    const int64_t *heights,
+    bool *dynamicColumns
+) {
+    enum {
+        GRID = TERRAIN_HEIGHT_CACHE_GRID_SIZE,
+        PLANE = TERRAIN_HEIGHT_CACHE_GRID_PLANE
+    };
+
+    uint8_t visited[PLANE] = {0};
+    int queue[PLANE];
+
+    memset(dynamicColumns, 0, PLANE * sizeof(bool));
+
+    static const int8_t directions[4][2] = {
+        {-1,  0},
+        { 1,  0},
+        { 0, -1},
+        { 0,  1}
+    };
+
+    for (int start = 0; start < PLANE; ++start) {
+        if (visited[start])
+            continue;
+
+        if (heights[start] > TERRAIN_SEA_LEVEL) {
+            visited[start] = 1;
+            continue;
+        }
+
+        int head = 0;
+        int tail = 0;
+
+        bool touchesBoundary = false;
+
+        queue[tail++] = start;
+        visited[start] = 1;
+
+        while (head < tail) {
+            int index = queue[head++];
+
+            int x = index % GRID;
+            int z = index / GRID;
+
+            if (
+                x == 0 || x == GRID - 1 ||
+                z == 0 || z == GRID - 1
+            ) {
+                touchesBoundary = true;
+            }
+
+            for (int d = 0; d < 4; ++d) {
+                int nx = x + directions[d][0];
+                int nz = z + directions[d][1];
+
+                if (
+                    nx < 0 || nx >= GRID ||
+                    nz < 0 || nz >= GRID
+                ) {
+                    continue;
+                }
+
+                int neighbor = nz * GRID + nx;
+
+                if (visited[neighbor])
+                    continue;
+
+                visited[neighbor] = 1;
+
+                if (heights[neighbor] > TERRAIN_SEA_LEVEL)
+                    continue;
+
+                queue[tail++] = neighbor;
+            }
+        }
+
+        /*
+         * Only small components completely contained
+         * inside the padded heightmap are simulated.
+         */
+        if (
+            !touchesBoundary &&
+            tail <= TERRAIN_MAX_DYNAMIC_POND_COLUMNS
+        ) {
+            for (int i = 0; i < tail; ++i)
+                dynamicColumns[queue[i]] = true;
+        }
+    }
+}
+
+/*
+ * Most generated water cells are air. Avoid invoking the
+ * geometry-based capacity calculation for every one.
+ *
+ * The cache is local to a terrain-generation job, so it
+ * needs no locking between terrain worker threads.
+ */
+static uint16_t terrainGetFluidCapacity(
+    Block block,
+    TerrainFluidCapacityCacheEntry *cache
+) {
+    if (
+        block.type == BLOCK_AIR ||
+        block.shape == BLOCK_SHAPE_CROSS
+    ) {
+        return FLUID_MAX_AMOUNT;
+    }
+
+    uint32_t key;
+    SDL_memcpy(&key, &block, sizeof(key));
+
+    size_t index =
+        (key * UINT32_C(2654435761)) %
+        TERRAIN_FLUID_CAPACITY_CACHE_SIZE;
+
+    TerrainFluidCapacityCacheEntry *entry = &cache[index];
+
+    if (entry->valid && entry->key == key)
+        return entry->capacity;
+
+    uint16_t capacity = voxelBlockFluidCapacity(block);
+
+    entry->key = key;
+    entry->capacity = capacity;
+    entry->valid = true;
+
+    return capacity;
+}
+
 // --------------------------------------------------
 // Terrain block generation
 // --------------------------------------------------
@@ -1956,23 +2105,6 @@ static bool generateTerrainBlocks(
                 blocks[index] = generatedBlock;
                 fluids[index] = generatedFluid;
 
-                if (
-                    worldY > height &&
-                    worldY <= TERRAIN_SEA_LEVEL
-                ) {
-                    generatedFluid = (FluidCell) {
-                        .amount = worldY == TERRAIN_SEA_LEVEL
-                            ? FLUID_MAX_AMOUNT / 2
-                            : FLUID_MAX_AMOUNT,
-
-                        .type = FLUID_WATER,
-
-                        .flags = worldY == TERRAIN_SEA_LEVEL
-                            ? FLUID_FLAG_SOURCE
-                            : 0
-                    };
-                }
-
                 index = CORNER_INDEX(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
@@ -2014,10 +2146,24 @@ static bool generateTerrainBlocks(
     }
 
     /*
-    * Third pass: populate water after all terrain blocks have
-    * their final shapes. This allows water to occupy the
-    * remaining volume inside slabs and other partial blocks.
+    * Third pass: populate water after terrain shaping.
+    *
+    * Only small enclosed ponds are simulated. Large water
+    * bodies are generated as static fluid and never enter
+    * the fluid simulation queues.
     */
+
+    bool dynamicWaterColumns[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+
+    terrainClassifyWaterColumns(
+        heights,
+        dynamicWaterColumns
+    );
+
+    TerrainFluidCapacityCacheEntry fluidCapacityCache[
+        TERRAIN_FLUID_CAPACITY_CACHE_SIZE
+    ] = {0};
+
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
@@ -2032,51 +2178,51 @@ static bool generateTerrainBlocks(
                     z + CORNER_PAD
                 );
 
-                const int64_t height = heights[
+                const size_t heightIndex =
                     (size_t)(z + CORNER_PAD) *
                         TERRAIN_NOISE_GRID_SIZE +
-                    (size_t)(x + CORNER_PAD)
-                ];
+                    (size_t)(x + CORNER_PAD);
+
+                const int64_t height = heights[heightIndex];
 
                 /*
-                * Only cells at or above the terrain surface
-                * can contain ocean water.
+                * Do not fill terrain below its surface.
+                * Surface slabs below sea level can still
+                * contain water in their available volume.
                 */
                 if (worldY < height)
                     continue;
 
                 Block block = blocks[index];
 
-                uint16_t capacity = voxelBlockFluidCapacity(block);
+                uint16_t capacity = terrainGetFluidCapacity(
+                    block,
+                    fluidCapacityCache
+                );
 
                 if (capacity == 0)
                     continue;
 
-                uint16_t amount = capacity;
-
-                /*
-                * The ocean surface is half-filled. For partial
-                * blocks, use half of their available capacity.
-                */
                 bool source = worldY == TERRAIN_SEA_LEVEL;
 
-                if (source)
-                    amount = capacity / 2;
+                uint16_t amount = source
+                    ? capacity / 2
+                    : capacity;
 
                 if (amount == 0)
                     continue;
 
+                bool dynamic = dynamicWaterColumns[heightIndex];
+
                 fluids[index] = (FluidCell) {
                     .amount = amount,
                     .type = FLUID_WATER,
-                    .flags = source ? FLUID_FLAG_SOURCE : 0
+                    .flags = dynamic
+                        ? (source ? FLUID_FLAG_SOURCE : 0)
+                        : FLUID_FLAG_STATIC
                 };
 
-                if (x >= 0 && x < CORNER_SIZE &&
-                    y >= 0 && y < CORNER_SIZE &&
-                    z >= 0 && z < CORNER_SIZE) {
-                    hasFluids = true;
-                }
+                hasFluids = true;
             }
         }
     }

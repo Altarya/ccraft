@@ -372,6 +372,16 @@ static bool fluidCanReceive(
     if (!target || !capacity)
         return false;
 
+    if (
+        !voxelFluidIsEmpty(target->fluid) &&
+        (
+            target->fluid.type != type ||
+            (target->fluid.flags & FLUID_FLAG_STATIC)
+        )
+    ) {
+        return false;
+    }
+
     *capacity = fluidGetCapacity(target->block);
 
     if (*capacity == 0)
@@ -407,6 +417,14 @@ static bool fluidPlanMove(
         return false;
 
     FluidType type = (FluidType)source->fluid.type;
+
+    if (
+        !source ||
+        voxelFluidIsEmpty(source->fluid) ||
+        (source->fluid.flags & FLUID_FLAG_STATIC)
+    ) {
+        return false;
+    }
 
     const FluidDefinition *definition =
         voxelFluidGetDefinition(type);
@@ -626,7 +644,10 @@ static bool fluidApplyMove(
 
     if (
         !voxelFluidIsEmpty(target.fluid) &&
-        target.fluid.type != type
+        (
+            target.fluid.type != type ||
+            (target.fluid.flags & FLUID_FLAG_STATIC)
+        )
     ) {
         return false;
     }
@@ -637,6 +658,15 @@ static bool fluidApplyMove(
         capacity == 0 ||
         target.fluid.amount > capacity ||
         move->amount > capacity - target.fluid.amount
+    ) {
+        return false;
+    }
+
+    if (
+        voxelFluidIsEmpty(source.fluid) ||
+        source.fluid.type != type ||
+        source.fluid.amount < move->amount ||
+        (source.fluid.flags & FLUID_FLAG_STATIC)
     ) {
         return false;
     }
@@ -824,8 +854,12 @@ void fluidSimulationActivateCorner(
                     z
                 );
 
-                if (voxelFluidIsEmpty(fluid))
+                if (
+                    voxelFluidIsEmpty(fluid) ||
+                    (fluid.flags & FLUID_FLAG_STATIC)
+                ) {
                     continue;
+                }
 
                 FluidCoord coord = {
                     cornerX * CORNER_SIZE + x,

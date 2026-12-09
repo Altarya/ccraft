@@ -21,7 +21,8 @@ typedef enum {
 } FluidType;
 
 enum {
-    FLUID_FLAG_SOURCE = 1u << 0
+    FLUID_FLAG_SOURCE = 1u << 0,
+    FLUID_FLAG_STATIC = 1u << 1
 };
 
 typedef struct {
