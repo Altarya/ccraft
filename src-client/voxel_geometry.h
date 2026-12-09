@@ -49,6 +49,10 @@ typedef struct {
     const char *texturePath;
     float opacity;
     VoxelAtlasRect texture;
+
+    /* Evaporation properties */
+    float evaporationTime;
+    FluidType evaporationResult;
 } VoxelFluidMaterial;
 
 const VoxelFluidMaterial *voxelGetFluidMaterial(FluidType type);

@@ -5,19 +5,22 @@ static const FluidDefinition fluidDefinitions[FLUID_TYPE_COUNT] = {
     [FLUID_NONE] = {
         .flowY = 0,
         .viscosity = 0,
-        .gaseous = false
+        .gaseous = false,
+        .evaporationTime = 0.0f
     },
 
     [FLUID_WATER] = {
         .flowY = -1,
         .viscosity = 32,
-        .gaseous = false
+        .gaseous = false,
+        .evaporationTime = 30.0f
     },
 
     [FLUID_STEAM] = {
         .flowY = 1,
         .viscosity = 8,
-        .gaseous = true
+        .gaseous = true,
+        .evaporationTime = 5.0f
     }
 };
 

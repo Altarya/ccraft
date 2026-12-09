@@ -26,35 +26,22 @@ enum {
 };
 
 typedef struct {
-    /*
-     * Amount of fluid, in thousandths of a voxel.
-     * This is conserved when fluid is transferred.
-     */
     uint16_t amount;
+    uint16_t evaporationTicks;
 
     uint8_t type;
     uint8_t flags;
 } FluidCell;
 
-_Static_assert(sizeof(FluidCell) == 4,
-    "FluidCell must occupy exactly 4 bytes");
+_Static_assert(sizeof(FluidCell) == 6,
+    "FluidCell must occupy exactly 6 bytes");
 
 typedef struct {
-    /*
-     * Preferred vertical flow direction:
-     * -1 = downward
-     * +1 = upward
-     *  0 = no vertical preference
-     */
     int8_t flowY;
-
-    /*
-     * Reserved for later simulation properties.
-     * Higher viscosity will mean slower horizontal spreading.
-     */
     uint8_t viscosity;
-
     bool gaseous;
+
+    float evaporationTime;
 } FluidDefinition;
 
 const FluidDefinition *voxelFluidGetDefinition(FluidType type);

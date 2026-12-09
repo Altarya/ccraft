@@ -689,9 +689,12 @@ static bool fluidApplyMove(
     }
 
     destinationFluid.amount += move->amount;
+    destinationFluid.evaporationTicks = 0;
 
     FluidCell sourceFluid = source.fluid;
     sourceFluid.amount -= move->amount;
+    if (sourceFluid.amount > 1)
+        sourceFluid.evaporationTicks = 0;
 
     if (sourceFluid.amount == 0)
         sourceFluid = (FluidCell){0};
@@ -831,6 +834,112 @@ static void fluidCompactDirtyCorners(void)
     dirtyCorners.read = 0;
 }
 
+static bool fluidUpdateEvaporation(
+    FluidCellRef *cell,
+    FluidCoord coord
+) {
+    if (!cell || voxelFluidIsEmpty(cell->fluid))
+        return false;
+
+    FluidCell fluid = cell->fluid;
+
+    /*
+     * Static fluids and sources should never evaporate.
+     */
+    if (fluid.flags & (FLUID_FLAG_STATIC | FLUID_FLAG_SOURCE)) {
+        if (fluid.evaporationTicks != 0) {
+            fluid.evaporationTicks = 0;
+
+            voxelCornerSetFluid(
+                cell->corner,
+                cell->x,
+                cell->y,
+                cell->z,
+                fluid
+            );
+        }
+
+        return false;
+    }
+
+    /*
+     * Only the smallest possible fluid cells evaporate.
+     */
+    if (fluid.amount > 1) {
+        if (fluid.evaporationTicks != 0) {
+            fluid.evaporationTicks = 0;
+
+            voxelCornerSetFluid(
+                cell->corner,
+                cell->x,
+                cell->y,
+                cell->z,
+                fluid
+            );
+        }
+
+        return false;
+    }
+
+    const FluidDefinition *definition =
+        voxelFluidGetDefinition((FluidType)fluid.type);
+
+    if (!definition || definition->evaporationTime <= 0.0f)
+        return false;
+
+    uint16_t lifetime = (uint16_t)ceilf(
+        definition->evaporationTime / FLUID_SIM_INTERVAL
+    );
+
+    if (lifetime == 0)
+        return false;
+
+    if (fluid.evaporationTicks < lifetime)
+        ++fluid.evaporationTicks;
+
+    if (fluid.evaporationTicks < lifetime) {
+        voxelCornerSetFluid(
+            cell->corner,
+            cell->x,
+            cell->y,
+            cell->z,
+            fluid
+        );
+
+        return true;
+    }
+
+    /*
+     * Steam condenses into water.
+     * Water evaporates completely.
+     */
+    if (fluid.type == FLUID_STEAM) {
+        fluid.type = FLUID_WATER;
+        fluid.evaporationTicks = 0;
+        fluid.flags = 0;
+
+        voxelCornerSetFluid(
+            cell->corner,
+            cell->x,
+            cell->y,
+            cell->z,
+            fluid
+        );
+
+        return true;
+    }
+
+    voxelCornerSetFluid(
+        cell->corner,
+        cell->x,
+        cell->y,
+        cell->z,
+        (FluidCell){0}
+    );
+
+    return false;
+}
+
 /* -------------------------------------------------- */
 /* Public API                                          */
 /* -------------------------------------------------- */
@@ -938,6 +1047,25 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
 
             fluidReplenishSource(&cell, coord);
 
+            if (!fluidFindCell(world, coord, &cell))
+                continue;
+
+            if (voxelFluidIsEmpty(cell.fluid))
+                continue;
+
+            bool evaporating = fluidUpdateEvaporation(
+                &cell,
+                coord
+            );
+
+            if (evaporating) {
+                fluidCoordListPush(&nextCells, coord);
+                continue;
+            }
+
+            /*
+            * The cell may have been removed by evaporation.
+            */
             if (!fluidFindCell(world, coord, &cell))
                 continue;
 
