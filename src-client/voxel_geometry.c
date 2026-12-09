@@ -4505,6 +4505,78 @@ static bool buildFluidCellSurface(
     return true;
 }
 
+#define FLUID_SPACE_CACHE_BITS 8
+#define FLUID_SPACE_CACHE_SIZE (1u << FLUID_SPACE_CACHE_BITS)
+#define FLUID_SPACE_CACHE_MASK (FLUID_SPACE_CACHE_SIZE - 1u)
+
+typedef struct {
+    uint32_t key;
+    VoxelFluidSpace space;
+    bool valid;
+    bool occupied;
+} FluidSpaceCacheEntry;
+
+typedef struct {
+    FluidSpaceCacheEntry entries[FLUID_SPACE_CACHE_SIZE];
+} FluidSpaceCache;
+
+/*
+ * Block is a compact 32-bit bitfield structure.
+ * Hash its complete representation so different block shapes,
+ * dimensions and rotations never share a cache entry.
+ */
+static uint32_t fluidSpaceCacheHash(Block block)
+{
+    uint32_t key;
+    memcpy(&key, &block, sizeof(key));
+
+    key ^= key >> 16;
+    key *= 0x7FEB352Du;
+    key ^= key >> 15;
+    key *= 0x846CA68Bu;
+    key ^= key >> 16;
+
+    return key & FLUID_SPACE_CACHE_MASK;
+}
+
+static bool fluidSpaceCacheGet(
+    FluidSpaceCache *cache,
+    Block block,
+    VoxelFluidSpace *out
+) {
+    uint32_t key;
+    memcpy(&key, &block, sizeof(key));
+
+    FluidSpaceCacheEntry *entry =
+        &cache->entries[fluidSpaceCacheHash(block)];
+
+    if (entry->occupied && entry->key == key) {
+        if (!entry->valid)
+            return false;
+
+        *out = entry->space;
+        return true;
+    }
+
+    /*
+     * Cache miss: calculate the expensive geometry-derived
+     * occupancy mask only once for this cache slot.
+     */
+    VoxelFluidSpace space;
+    bool valid = voxelBuildFluidSpace(block, &space);
+
+    entry->key = key;
+    entry->space = space;
+    entry->valid = valid;
+    entry->occupied = true;
+
+    if (!valid)
+        return false;
+
+    *out = space;
+    return true;
+}
+
 bool voxelBuildFluidMeshFromBlocksAndFluids(
     const Block blocks[CORNER_PADDED_VOLUME],
     const FluidCell fluids[CORNER_PADDED_VOLUME],
@@ -4525,6 +4597,7 @@ bool voxelBuildFluidMeshFromBlocksAndFluids(
         fluids = emptyFluids;
 
     FluidQuadList fluidQuads = {0};
+    FluidSpaceCache spaceCache = {0};
 
     GeometryBuilder fluidBuilder = {
         .alpha = 1.0f,
@@ -4574,10 +4647,21 @@ bool voxelBuildFluidMeshFromBlocksAndFluids(
                 VoxelFluidSpace space;
                 VoxelFluidOccupancy occupancy;
 
-                if (!voxelBuildFluidCellOccupancy(
+                /*
+                * Reuse the block's solid-space mask whenever possible.
+                */
+                if (!fluidSpaceCacheGet(
+                    &spaceCache,
                     blocks[index],
-                    fluid,
+                    &space
+                )) {
+                    goto fail;
+                }
+
+                if (!voxelBuildFluidOccupancy(
                     &space,
+                    fluid.amount,
+                    definition->flowY,
                     &occupancy
                 )) {
                     goto fail;
