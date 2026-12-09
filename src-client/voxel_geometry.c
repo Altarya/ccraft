@@ -3998,89 +3998,51 @@ static bool buildFluidCellSurface(
     const float invGrid =
         1.0f / (float)VOXEL_FLUID_GRID_SIZE;
 
-    bool hasFluidAbove = fluidNeighborMatches(
-        fluids,
-        cellX,
-        cellY + 1,
-        cellZ,
-        type
+    const bool hasFluidAbove = fluidNeighborMatches(
+        fluids, cellX, cellY + 1, cellZ, type
     );
 
-    bool hasFluidBelow = fluidNeighborMatches(
-        fluids,
-        cellX,
-        cellY - 1,
-        cellZ,
-        type
+    const bool hasFluidBelow = fluidNeighborMatches(
+        fluids, cellX, cellY - 1, cellZ, type
     );
 
-    bool hasFluidNegX = fluidNeighborMatches(
-        fluids,
-        cellX - 1,
-        cellY,
-        cellZ,
-        type
+    const bool hasFluidNegX = fluidNeighborMatches(
+        fluids, cellX - 1, cellY, cellZ, type
     );
 
-    bool hasFluidPosX = fluidNeighborMatches(
-        fluids,
-        cellX + 1,
-        cellY,
-        cellZ,
-        type
+    const bool hasFluidPosX = fluidNeighborMatches(
+        fluids, cellX + 1, cellY, cellZ, type
     );
 
-    bool hasFluidNegZ = fluidNeighborMatches(
-        fluids,
-        cellX,
-        cellY,
-        cellZ - 1,
-        type
+    const bool hasFluidNegZ = fluidNeighborMatches(
+        fluids, cellX, cellY, cellZ - 1, type
     );
 
-    bool hasFluidPosZ = fluidNeighborMatches(
-        fluids,
-        cellX,
-        cellY,
-        cellZ + 1,
-        type
-    );
-
-    const Block neighborAbove =
-        blocks[CORNER_BLOCK_INDEX(cellX, cellY + 1, cellZ)];
-
-    const Block neighborBelow =
-        blocks[CORNER_BLOCK_INDEX(cellX, cellY - 1, cellZ)];
-
-    uint8_t fallbackAbove[
-        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
-    ];
-
-    uint8_t fallbackBelow[
-        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
-    ];
-
-    const uint8_t *maskAbove = fluidGetOcclusionMask(
-        faceCache,
-        neighborAbove,
-        FLUID_SIDE_POS_Y,
-        fallbackAbove
-    );
-
-    const uint8_t *maskBelow = fluidGetOcclusionMask(
-        faceCache,
-        neighborBelow,
-        FLUID_SIDE_NEG_Y,
-        fallbackBelow
+    const bool hasFluidPosZ = fluidNeighborMatches(
+        fluids, cellX, cellY, cellZ + 1, type
     );
 
     /*
      * Top surface.
      *
-     * A cell connected to the same fluid above does not need
-     * an internal top surface.
+     * No top geometry or occlusion mask is needed when the
+     * neighboring cell already contains the same fluid.
      */
     if (!hasFluidAbove) {
+        const Block neighborAbove =
+            blocks[CORNER_BLOCK_INDEX(cellX, cellY + 1, cellZ)];
+
+        uint8_t fallbackAbove[
+            VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+        ];
+
+        const uint8_t *maskAbove = fluidGetOcclusionMask(
+            faceCache,
+            neighborAbove,
+            FLUID_SIDE_POS_Y,
+            fallbackAbove
+        );
+
         for (int z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
             for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
                 float h00 = fluidVertexHeight(top, x, z);
@@ -4125,7 +4087,8 @@ static bool buildFluidCellSurface(
                     cellZ + (z0 + z1) * 0.5f
                 );
 
-                int maskIndex = z * VOXEL_FLUID_GRID_SIZE + x;
+                const int maskIndex =
+                    z * VOXEL_FLUID_GRID_SIZE + x;
 
                 if (
                     maskAbove[maskIndex] &&
@@ -4154,8 +4117,24 @@ static bool buildFluidCellSurface(
     /*
      * Gases also get a lower cap, since they can occupy space
      * without resting on a solid surface.
+     *
+     * Water never needs this mask or this geometry.
      */
     if (gaseous && !hasFluidBelow) {
+        const Block neighborBelow =
+            blocks[CORNER_BLOCK_INDEX(cellX, cellY - 1, cellZ)];
+
+        uint8_t fallbackBelow[
+            VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+        ];
+
+        const uint8_t *maskBelow = fluidGetOcclusionMask(
+            faceCache,
+            neighborBelow,
+            FLUID_SIDE_NEG_Y,
+            fallbackBelow
+        );
+
         for (int z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
             for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
                 float h00 = fluidVertexHeight(bottom, x, z);
@@ -4200,7 +4179,8 @@ static bool buildFluidCellSurface(
                     cellZ + (z0 + z1) * 0.5f
                 );
 
-                int maskIndex = z * VOXEL_FLUID_GRID_SIZE + x;
+                const int maskIndex =
+                    z * VOXEL_FLUID_GRID_SIZE + x;
 
                 if (
                     maskBelow[maskIndex] &&
@@ -4227,47 +4207,79 @@ static bool buildFluidCellSurface(
     }
 
     /*
-    * Boundary walls.
-    *
-    * Each side is divided into a 10x10 grid. The neighboring block's
-    * face mask determines which individual sections need rendering.
-    */
+     * Boundary walls.
+     *
+     * Only calculate a block occlusion mask if this side is
+     * actually exposed to air or another fluid type.
+     */
+    const uint8_t *maskNegX = NULL;
+    const uint8_t *maskPosX = NULL;
+    const uint8_t *maskNegZ = NULL;
+    const uint8_t *maskPosZ = NULL;
 
-    const Block neighborNegX =
-        blocks[CORNER_BLOCK_INDEX(cellX - 1, cellY, cellZ)];
+    uint8_t fallbackNegX[
+        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+    ];
 
-    const Block neighborPosX =
-        blocks[CORNER_BLOCK_INDEX(cellX + 1, cellY, cellZ)];
+    uint8_t fallbackPosX[
+        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+    ];
 
-    const Block neighborNegZ =
-        blocks[CORNER_BLOCK_INDEX(cellX, cellY, cellZ - 1)];
+    uint8_t fallbackNegZ[
+        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+    ];
 
-    const Block neighborPosZ =
-        blocks[CORNER_BLOCK_INDEX(cellX, cellY, cellZ + 1)];
+    uint8_t fallbackPosZ[
+        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+    ];
 
-    uint8_t fallback[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE];
+    if (!hasFluidNegX) {
+        const Block neighbor =
+            blocks[CORNER_BLOCK_INDEX(cellX - 1, cellY, cellZ)];
 
-    const uint8_t *maskNegX = fluidGetOcclusionMask(
-        faceCache, neighborNegX, FLUID_SIDE_POS_X, fallback
-    );
+        maskNegX = fluidGetOcclusionMask(
+            faceCache,
+            neighbor,
+            FLUID_SIDE_POS_X,
+            fallbackNegX
+        );
+    }
 
-    uint8_t fallbackPosX[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE];
+    if (!hasFluidPosX) {
+        const Block neighbor =
+            blocks[CORNER_BLOCK_INDEX(cellX + 1, cellY, cellZ)];
 
-    const uint8_t *maskPosX = fluidGetOcclusionMask(
-        faceCache, neighborPosX, FLUID_SIDE_NEG_X, fallbackPosX
-    );
+        maskPosX = fluidGetOcclusionMask(
+            faceCache,
+            neighbor,
+            FLUID_SIDE_NEG_X,
+            fallbackPosX
+        );
+    }
 
-    uint8_t fallbackNegZ[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE];
+    if (!hasFluidNegZ) {
+        const Block neighbor =
+            blocks[CORNER_BLOCK_INDEX(cellX, cellY, cellZ - 1)];
 
-    const uint8_t *maskNegZ = fluidGetOcclusionMask(
-        faceCache, neighborNegZ, FLUID_SIDE_POS_Z, fallbackNegZ
-    );
+        maskNegZ = fluidGetOcclusionMask(
+            faceCache,
+            neighbor,
+            FLUID_SIDE_POS_Z,
+            fallbackNegZ
+        );
+    }
 
-    uint8_t fallbackPosZ[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE];
+    if (!hasFluidPosZ) {
+        const Block neighbor =
+            blocks[CORNER_BLOCK_INDEX(cellX, cellY, cellZ + 1)];
 
-    const uint8_t *maskPosZ = fluidGetOcclusionMask(
-        faceCache, neighborPosZ, FLUID_SIDE_NEG_Z, fallbackPosZ
-    );
+        maskPosZ = fluidGetOcclusionMask(
+            faceCache,
+            neighbor,
+            FLUID_SIDE_NEG_Z,
+            fallbackPosZ
+        );
+    }
 
     for (int i = 0; i < VOXEL_FLUID_GRID_SIZE; ++i) {
         float t0 = (float)i * invGrid;
@@ -4278,26 +4290,40 @@ static bool buildFluidCellSurface(
         float bNegX0 = fluidVertexHeight(bottom, 0, i);
         float bNegX1 = fluidVertexHeight(bottom, 0, i + 1);
 
-        float hPosX0 = fluidVertexHeight(top, VOXEL_FLUID_GRID_SIZE, i);
-        float hPosX1 = fluidVertexHeight(top, VOXEL_FLUID_GRID_SIZE, i + 1);
-        float bPosX0 = fluidVertexHeight(bottom, VOXEL_FLUID_GRID_SIZE, i);
-        float bPosX1 = fluidVertexHeight(bottom, VOXEL_FLUID_GRID_SIZE, i + 1);
+        float hPosX0 = fluidVertexHeight(
+            top, VOXEL_FLUID_GRID_SIZE, i
+        );
+        float hPosX1 = fluidVertexHeight(
+            top, VOXEL_FLUID_GRID_SIZE, i + 1
+        );
+        float bPosX0 = fluidVertexHeight(
+            bottom, VOXEL_FLUID_GRID_SIZE, i
+        );
+        float bPosX1 = fluidVertexHeight(
+            bottom, VOXEL_FLUID_GRID_SIZE, i + 1
+        );
 
         float hNegZ0 = fluidVertexHeight(top, i, 0);
         float hNegZ1 = fluidVertexHeight(top, i + 1, 0);
         float bNegZ0 = fluidVertexHeight(bottom, i, 0);
         float bNegZ1 = fluidVertexHeight(bottom, i + 1, 0);
 
-        float hPosZ0 = fluidVertexHeight(top, i, VOXEL_FLUID_GRID_SIZE);
-        float hPosZ1 = fluidVertexHeight(top, i + 1, VOXEL_FLUID_GRID_SIZE);
-        float bPosZ0 = fluidVertexHeight(bottom, i, VOXEL_FLUID_GRID_SIZE);
-        float bPosZ1 = fluidVertexHeight(bottom, i + 1, VOXEL_FLUID_GRID_SIZE);
+        float hPosZ0 = fluidVertexHeight(
+            top, i, VOXEL_FLUID_GRID_SIZE
+        );
+        float hPosZ1 = fluidVertexHeight(
+            top, i + 1, VOXEL_FLUID_GRID_SIZE
+        );
+        float bPosZ0 = fluidVertexHeight(
+            bottom, i, VOXEL_FLUID_GRID_SIZE
+        );
+        float bPosZ1 = fluidVertexHeight(
+            bottom, i + 1, VOXEL_FLUID_GRID_SIZE
+        );
 
         for (int j = 0; j < VOXEL_FLUID_GRID_SIZE; ++j) {
-            int maskIndex = j * VOXEL_FLUID_GRID_SIZE + i;
-
-            float bandBottom = (float)j * invGrid;
-            float bandTop = (float)(j + 1) * invGrid;
+            const int maskIndex =
+                j * VOXEL_FLUID_GRID_SIZE + i;
 
             if (!hasFluidNegX && !maskNegX[maskIndex]) {
                 addFluidSideBand(
@@ -4414,6 +4440,17 @@ bool voxelBuildMeshFromBlocksAndFluids(
                 ) {
                     goto fail;
                 }
+
+                bool enclosed =
+                    fluidNeighborMatches(fluids, x - 1, y, z, fluid.type) &&
+                    fluidNeighborMatches(fluids, x + 1, y, z, fluid.type) &&
+                    fluidNeighborMatches(fluids, x, y - 1, z, fluid.type) &&
+                    fluidNeighborMatches(fluids, x, y + 1, z, fluid.type) &&
+                    fluidNeighborMatches(fluids, x, y, z - 1, fluid.type) &&
+                    fluidNeighborMatches(fluids, x, y, z + 1, fluid.type);
+
+                if (enclosed)
+                    continue;
 
                 const FluidDefinition *definition =
                     voxelFluidGetDefinition((FluidType)fluid.type);

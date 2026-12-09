@@ -583,6 +583,7 @@ typedef struct {
     uint64_t lastUse;
 
     int64_t heights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+    bool dynamicWaterColumns[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
 } TerrainHeightCacheEntry;
 
 typedef struct {
@@ -1957,8 +1958,8 @@ static bool generateTerrainBlocks(
     }
 
     /*
-     * Reuse the heightmap for every vertical corner
-     * sharing this horizontal coordinate.
+     * Reuse both the heightmap and water-column classification
+     * for every vertical corner sharing this horizontal coordinate.
      */
     bool heightCacheHit = false;
 
@@ -2002,17 +2003,26 @@ static bool generateTerrainBlocks(
             }
         }
 
+        /*
+         * This flood fill depends only on the heightmap and sea
+         * level, not on the vertical corner being generated.
+         * Calculate it once and keep it with the cached heights.
+         */
+        terrainClassifyWaterColumns(
+            heightEntry->heights,
+            heightEntry->dynamicWaterColumns
+        );
+
         heightEntry->valid = true;
     }
 
     const int64_t *heights = heightEntry->heights;
+    const bool *dynamicWaterColumns =
+        heightEntry->dynamicWaterColumns;
 
     /*
      * Find the highest surface in the padded heightmap.
-     *
-     * This is deliberately the maximum across the entire
-     * heightmap, not just the 32x32 interior. Surface caves
-     * at corner boundaries must remain possible.
+     * Include the padded boundary so caves can cross corners.
      */
     int64_t maximumHeight = INT64_MIN;
 
@@ -2022,12 +2032,8 @@ static bool generateTerrainBlocks(
     }
 
     /*
-     * Generate cave noise only where a terrain block can
-     * actually exist.
-     *
-     * Include maximumHeight itself. This is important:
-     * a grass or sand surface block can be removed by
-     * tunnel noise, opening a cave to the surface.
+     * Generate cave noise only where terrain can exist.
+     * Include maximumHeight so surface blocks can be removed.
      */
     const int64_t caveMinY =
         baseWorldY - CORNER_PAD;
@@ -2055,7 +2061,7 @@ static bool generateTerrainBlocks(
     }
 
     /*
-     * First pass: populate the entire padded block array.
+     * First pass: populate the entire padded block and fluid arrays.
      */
     for (int z = -CORNER_PAD;
          z < CORNER_SIZE + CORNER_PAD;
@@ -2090,29 +2096,21 @@ static bool generateTerrainBlocks(
                         : NULL
                 );
 
-                Block generatedBlock = voxelBlockCreate(
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                blocks[index] = voxelBlockCreate(
                     (BlockType)blockType
                 );
 
-                FluidCell generatedFluid = {0};
-
-                size_t index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    y + CORNER_PAD,
-                    z + CORNER_PAD
-                );
-
-                blocks[index] = generatedBlock;
-                fluids[index] = generatedFluid;
-
-                index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    y + CORNER_PAD,
-                    z + CORNER_PAD
-                );
-
-                blocks[index] = generatedBlock;
-                fluids[index] = generatedFluid;
+                /*
+                 * Fluids are generated in the third pass, after
+                 * terrain shaping has finalized block geometry.
+                 */
+                fluids[index] = (FluidCell){0};
 
                 if (
                     x >= 0 && x < CORNER_SIZE &&
@@ -2121,9 +2119,6 @@ static bool generateTerrainBlocks(
                 ) {
                     if (blockType != BLOCK_AIR)
                         hasBlocks = true;
-
-                    if (!voxelFluidIsEmpty(generatedFluid))
-                        hasFluids = true;
                 }
             }
         }
@@ -2146,32 +2141,23 @@ static bool generateTerrainBlocks(
     }
 
     /*
-    * Third pass: populate water after terrain shaping.
-    *
-    * Only small enclosed ponds are simulated. Large water
-    * bodies are generated as static fluid and never enter
-    * the fluid simulation queues.
-    */
-
-    bool dynamicWaterColumns[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
-
-    terrainClassifyWaterColumns(
-        heights,
-        dynamicWaterColumns
-    );
-
+     * Third pass: populate water after terrain shaping.
+     *
+     * Large bodies are static. Only small enclosed bodies are
+     * eligible for fluid simulation.
+     */
     TerrainFluidCapacityCacheEntry fluidCapacityCache[
         TERRAIN_FLUID_CAPACITY_CACHE_SIZE
     ] = {0};
 
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
+            const int64_t worldY = baseWorldY + y;
+
+            if (worldY > TERRAIN_SEA_LEVEL)
+                continue;
+
             for (int x = 0; x < CORNER_SIZE; ++x) {
-                const int64_t worldY = baseWorldY + y;
-
-                if (worldY > TERRAIN_SEA_LEVEL)
-                    continue;
-
                 const size_t index = CORNER_INDEX(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
@@ -2180,22 +2166,22 @@ static bool generateTerrainBlocks(
 
                 const size_t heightIndex =
                     (size_t)(z + CORNER_PAD) *
-                        TERRAIN_NOISE_GRID_SIZE +
+                    TERRAIN_NOISE_GRID_SIZE +
                     (size_t)(x + CORNER_PAD);
 
                 const int64_t height = heights[heightIndex];
 
                 /*
-                * Do not fill terrain below its surface.
-                * Surface slabs below sea level can still
-                * contain water in their available volume.
-                */
+                 * Do not fill terrain below its surface.
+                 * Surface slabs below sea level can still
+                 * contain water in their available volume.
+                 */
                 if (worldY < height)
                     continue;
 
-                Block block = blocks[index];
+                const Block block = blocks[index];
 
-                uint16_t capacity = terrainGetFluidCapacity(
+                const uint16_t capacity = terrainGetFluidCapacity(
                     block,
                     fluidCapacityCache
                 );
@@ -2203,16 +2189,18 @@ static bool generateTerrainBlocks(
                 if (capacity == 0)
                     continue;
 
-                bool source = worldY == TERRAIN_SEA_LEVEL;
+                const bool source =
+                    worldY == TERRAIN_SEA_LEVEL;
 
-                uint16_t amount = source
+                const uint16_t amount = source
                     ? capacity / 2
                     : capacity;
 
                 if (amount == 0)
                     continue;
 
-                bool dynamic = dynamicWaterColumns[heightIndex];
+                const bool dynamic =
+                    dynamicWaterColumns[heightIndex];
 
                 fluids[index] = (FluidCell) {
                     .amount = amount,
