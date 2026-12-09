@@ -1,4 +1,3 @@
-
 #include "voxel_geometry.h"
 
 #define VOXEL_MASK_TYPE(value) \
@@ -2969,19 +2968,64 @@ static float fluidColumnTop(
     int x,
     int z
 ) {
-    for (int y = VOXEL_FLUID_GRID_SIZE - 1; y >= 0; --y) {
-        if (voxelFluidOccupancyIsFilled(
-            occupancy,
-            (uint8_t)x,
-            (uint8_t)y,
-            (uint8_t)z
-        )) {
-            return (float)(y + 1) /
-                (float)VOXEL_FLUID_GRID_SIZE;
+    if (
+        !occupancy ||
+        x < 0 || x >= VOXEL_FLUID_MESH_GRID_SIZE ||
+        z < 0 || z >= VOXEL_FLUID_MESH_GRID_SIZE
+    ) {
+        return 0.0f;
+    }
+
+    /*
+     * Each rendered column covers a region of the finer
+     * simulation grid. Find the highest occupied sample
+     * anywhere inside that region.
+     */
+    const int x0 =
+        x * VOXEL_FLUID_GRID_SIZE /
+        VOXEL_FLUID_MESH_GRID_SIZE;
+
+    const int x1 =
+        (x + 1) * VOXEL_FLUID_GRID_SIZE /
+        VOXEL_FLUID_MESH_GRID_SIZE;
+
+    const int z0 =
+        z * VOXEL_FLUID_GRID_SIZE /
+        VOXEL_FLUID_MESH_GRID_SIZE;
+
+    const int z1 =
+        (z + 1) * VOXEL_FLUID_GRID_SIZE /
+        VOXEL_FLUID_MESH_GRID_SIZE;
+
+    int highestY = -1;
+
+    for (int sz = z0; sz < z1; ++sz) {
+        for (int sx = x0; sx < x1; ++sx) {
+            for (
+                int sy = VOXEL_FLUID_GRID_SIZE - 1;
+                sy >= 0;
+                --sy
+            ) {
+                if (voxelFluidOccupancyIsFilled(
+                    occupancy,
+                    (uint8_t)sx,
+                    (uint8_t)sy,
+                    (uint8_t)sz
+                )) {
+                    if (sy > highestY)
+                        highestY = sy;
+
+                    break;
+                }
+            }
         }
     }
 
-    return 0.0f;
+    if (highestY < 0)
+        return 0.0f;
+
+    return (float)(highestY + 1) /
+        (float)VOXEL_FLUID_GRID_SIZE;
 }
 
 static float fluidColumnBottom(
@@ -2989,29 +3033,69 @@ static float fluidColumnBottom(
     int x,
     int z
 ) {
-    for (int y = 0; y < VOXEL_FLUID_GRID_SIZE; ++y) {
-        if (voxelFluidOccupancyIsFilled(
-            occupancy,
-            (uint8_t)x,
-            (uint8_t)y,
-            (uint8_t)z
-        )) {
-            return (float)y /
-                (float)VOXEL_FLUID_GRID_SIZE;
+    if (
+        !occupancy ||
+        x < 0 || x >= VOXEL_FLUID_MESH_GRID_SIZE ||
+        z < 0 || z >= VOXEL_FLUID_MESH_GRID_SIZE
+    ) {
+        return 0.0f;
+    }
+
+    /*
+     * Map this rendered column to its corresponding region
+     * in the higher-resolution simulation occupancy grid.
+     */
+    const int x0 =
+        x * VOXEL_FLUID_GRID_SIZE /
+        VOXEL_FLUID_MESH_GRID_SIZE;
+
+    const int x1 =
+        (x + 1) * VOXEL_FLUID_GRID_SIZE /
+        VOXEL_FLUID_MESH_GRID_SIZE;
+
+    const int z0 =
+        z * VOXEL_FLUID_GRID_SIZE /
+        VOXEL_FLUID_MESH_GRID_SIZE;
+
+    const int z1 =
+        (z + 1) * VOXEL_FLUID_GRID_SIZE /
+        VOXEL_FLUID_MESH_GRID_SIZE;
+
+    int lowestY = VOXEL_FLUID_GRID_SIZE;
+
+    for (int sz = z0; sz < z1; ++sz) {
+        for (int sx = x0; sx < x1; ++sx) {
+            for (int sy = 0; sy < VOXEL_FLUID_GRID_SIZE; ++sy) {
+                if (voxelFluidOccupancyIsFilled(
+                    occupancy,
+                    (uint8_t)sx,
+                    (uint8_t)sy,
+                    (uint8_t)sz
+                )) {
+                    if (sy < lowestY)
+                        lowestY = sy;
+
+                    break;
+                }
+            }
         }
     }
 
-    return 0.0f;
+    if (lowestY >= VOXEL_FLUID_GRID_SIZE)
+        return 0.0f;
+
+    return (float)lowestY /
+        (float)VOXEL_FLUID_GRID_SIZE;
 }
 
 /*
- * Average the neighbouring column heights at a grid vertex.
- * This softens the stepped silhouette produced by the discrete
- * occupancy samples.
+ * Average the neighbouring rendered column heights at a grid
+ * vertex. This softens the stepped silhouette produced by
+ * the discrete occupancy samples.
  */
 static float fluidVertexHeight(
-    const float heights[VOXEL_FLUID_GRID_SIZE]
-                     [VOXEL_FLUID_GRID_SIZE],
+    const float heights[VOXEL_FLUID_MESH_GRID_SIZE]
+                      [VOXEL_FLUID_MESH_GRID_SIZE],
     int x,
     int z
 ) {
@@ -3024,8 +3108,8 @@ static float fluidVertexHeight(
             int sz = z + dz;
 
             if (
-                sx < 0 || sx >= VOXEL_FLUID_GRID_SIZE ||
-                sz < 0 || sz >= VOXEL_FLUID_GRID_SIZE
+                sx < 0 || sx >= VOXEL_FLUID_MESH_GRID_SIZE ||
+                sz < 0 || sz >= VOXEL_FLUID_MESH_GRID_SIZE
             ) {
                 continue;
             }
@@ -3683,10 +3767,11 @@ typedef struct {
     uint32_t key;
     bool valid;
 
-    // Each face is a 10x10 mask:
+    // Each face is a 4x4 rendered mask:
     // [vertical coordinate][horizontal coordinate].
     uint8_t faces[FLUID_SIDE_COUNT][
-        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+        VOXEL_FLUID_MESH_GRID_SIZE *
+        VOXEL_FLUID_MESH_GRID_SIZE
     ];
 } FluidFaceCacheEntry;
 
@@ -3694,13 +3779,91 @@ typedef struct {
     FluidFaceCacheEntry entries[FLUID_FACE_CACHE_CAPACITY];
 } FluidFaceCache;
 
+/*
+ * A rendered face tile covers multiple simulation samples.
+ *
+ * Only mark it as occluded when every underlying sample is
+ * solid. This avoids hiding fluid geometry where a partial
+ * block leaves a gap in the corresponding face region.
+ */
+static bool fluidMeshFaceTileIsSolid(
+    const VoxelFluidSpace *space,
+    FluidSide side,
+    int meshI,
+    int meshJ
+) {
+    const int simGrid = VOXEL_FLUID_GRID_SIZE;
+    const int meshGrid = VOXEL_FLUID_MESH_GRID_SIZE;
+
+    const int i0 = meshI * simGrid / meshGrid;
+    const int i1 = (meshI + 1) * simGrid / meshGrid;
+
+    const int j0 = meshJ * simGrid / meshGrid;
+    const int j1 = (meshJ + 1) * simGrid / meshGrid;
+
+    for (int j = j0; j < j1; ++j) {
+        for (int i = i0; i < i1; ++i) {
+            bool solid = false;
+
+            switch (side) {
+                case FLUID_SIDE_NEG_X:
+                    solid = voxelFluidSpaceIsSolid(
+                        space, 0, j, i
+                    );
+                    break;
+
+                case FLUID_SIDE_POS_X:
+                    solid = voxelFluidSpaceIsSolid(
+                        space, simGrid - 1, j, i
+                    );
+                    break;
+
+                case FLUID_SIDE_NEG_Z:
+                    solid = voxelFluidSpaceIsSolid(
+                        space, i, j, 0
+                    );
+                    break;
+
+                case FLUID_SIDE_POS_Z:
+                    solid = voxelFluidSpaceIsSolid(
+                        space, i, j, simGrid - 1
+                    );
+                    break;
+
+                case FLUID_SIDE_NEG_Y:
+                    solid = voxelFluidSpaceIsSolid(
+                        space, i, simGrid - 1, j
+                    );
+                    break;
+
+                case FLUID_SIDE_POS_Y:
+                    solid = voxelFluidSpaceIsSolid(
+                        space, i, 0, j
+                    );
+                    break;
+
+                default:
+                    return false;
+            }
+
+            if (!solid)
+                return false;
+        }
+    }
+
+    return true;
+}
+
 static const uint8_t *fluidGetOcclusionMask(
     FluidFaceCache *cache,
     Block block,
     FluidSide face,
-    uint8_t fallback[VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE]
+    uint8_t fallback[
+        VOXEL_FLUID_MESH_GRID_SIZE *
+        VOXEL_FLUID_MESH_GRID_SIZE
+    ]
 ) {
-    const int grid = VOXEL_FLUID_GRID_SIZE;
+    const int grid = VOXEL_FLUID_MESH_GRID_SIZE;
     const size_t maskSize = grid * grid;
 
     if (
@@ -3716,14 +3879,22 @@ static const uint8_t *fluidGetOcclusionMask(
     memcpy(&key, &block, sizeof(key));
 
     uint32_t index =
-        (key * 2654435761u) & (FLUID_FACE_CACHE_CAPACITY - 1);
+        (key * 2654435761u) &
+        (FLUID_FACE_CACHE_CAPACITY - 1);
 
     FluidFaceCacheEntry *entry = NULL;
 
     // Open-addressed lookup.
-    for (uint32_t probe = 0; probe < FLUID_FACE_CACHE_CAPACITY; ++probe) {
+    for (
+        uint32_t probe = 0;
+        probe < FLUID_FACE_CACHE_CAPACITY;
+        ++probe
+    ) {
         FluidFaceCacheEntry *candidate =
-            &cache->entries[(index + probe) & (FLUID_FACE_CACHE_CAPACITY - 1)];
+            &cache->entries[
+                (index + probe) &
+                (FLUID_FACE_CACHE_CAPACITY - 1)
+            ];
 
         if (candidate->valid && candidate->key == key) {
             entry = candidate;
@@ -3736,12 +3907,12 @@ static const uint8_t *fluidGetOcclusionMask(
         }
     }
 
-    // Cache full: calculate into the caller's temporary buffer.
     bool useFallback = false;
 
     if (!entry) {
         useFallback = true;
-    } else if (!entry->valid) {
+    }
+    else if (!entry->valid) {
         VoxelFluidSpace space;
 
         if (!voxelBuildFluidSpace(block, &space)) {
@@ -3752,48 +3923,13 @@ static const uint8_t *fluidGetOcclusionMask(
         for (int side = 0; side < FLUID_SIDE_COUNT; ++side) {
             for (int j = 0; j < grid; ++j) {
                 for (int i = 0; i < grid; ++i) {
-                    bool solid = false;
-
-                    switch ((FluidSide)side) {
-                        case FLUID_SIDE_NEG_X:
-                            solid = voxelFluidSpaceIsSolid(
-                                &space, 0, j, i
-                            );
-                            break;
-
-                        case FLUID_SIDE_POS_X:
-                            solid = voxelFluidSpaceIsSolid(
-                                &space, grid - 1, j, i
-                            );
-                            break;
-
-                        case FLUID_SIDE_NEG_Z:
-                            solid = voxelFluidSpaceIsSolid(
-                                &space, i, j, 0
-                            );
-                            break;
-
-                        case FLUID_SIDE_POS_Z:
-                            solid = voxelFluidSpaceIsSolid(
-                                &space, i, j, grid - 1
-                            );
-                            break;
-                        case FLUID_SIDE_NEG_Y:
-                            solid = voxelFluidSpaceIsSolid(
-                                &space, i, grid - 1, j
-                            );
-                            break;
-
-                        case FLUID_SIDE_POS_Y:
-                            solid = voxelFluidSpaceIsSolid(
-                                &space, i, 0, j
-                            );
-                            break;
-                        default:
-                            break;
-                    }
-
-                    entry->faces[side][j * grid + i] = solid ? 1 : 0;
+                    entry->faces[side][j * grid + i] =
+                        fluidMeshFaceTileIsSolid(
+                            &space,
+                            (FluidSide)side,
+                            i,
+                            j
+                        ) ? 1 : 0;
                 }
             }
         }
@@ -3812,26 +3948,13 @@ static const uint8_t *fluidGetOcclusionMask(
 
         for (int j = 0; j < grid; ++j) {
             for (int i = 0; i < grid; ++i) {
-                bool solid = false;
-
-                switch (face) {
-                    case FLUID_SIDE_NEG_X:
-                        solid = voxelFluidSpaceIsSolid(&space, 0, j, i);
-                        break;
-                    case FLUID_SIDE_POS_X:
-                        solid = voxelFluidSpaceIsSolid(&space, grid - 1, j, i);
-                        break;
-                    case FLUID_SIDE_NEG_Z:
-                        solid = voxelFluidSpaceIsSolid(&space, i, j, 0);
-                        break;
-                    case FLUID_SIDE_POS_Z:
-                        solid = voxelFluidSpaceIsSolid(&space, i, j, grid - 1);
-                        break;
-                    default:
-                        break;
-                }
-
-                fallback[j * grid + i] = solid ? 1 : 0;
+                fallback[j * grid + i] =
+                    fluidMeshFaceTileIsSolid(
+                        &space,
+                        face,
+                        i,
+                        j
+                    ) ? 1 : 0;
             }
         }
 
@@ -3859,7 +3982,8 @@ static void addFluidSideBand(
     float blue,
     VoxelAtlasRect texture
 ) {
-    const float invGrid = 1.0f / (float)VOXEL_FLUID_GRID_SIZE;
+    const float invGrid =
+        1.0f / (float)VOXEL_FLUID_MESH_GRID_SIZE;
 
     float bandBottom = (float)verticalBand * invGrid;
     float bandTop = (float)(verticalBand + 1) * invGrid;
@@ -3969,13 +4093,13 @@ static bool buildFluidCellSurface(
     FluidType type,
     bool gaseous
 ) {
-    float top[VOXEL_FLUID_GRID_SIZE][VOXEL_FLUID_GRID_SIZE];
-    float bottom[VOXEL_FLUID_GRID_SIZE][VOXEL_FLUID_GRID_SIZE];
+    float top[VOXEL_FLUID_MESH_GRID_SIZE][VOXEL_FLUID_MESH_GRID_SIZE];
+    float bottom[VOXEL_FLUID_MESH_GRID_SIZE][VOXEL_FLUID_MESH_GRID_SIZE];
 
     bool anyFluid = false;
 
-    for (int z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
-        for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+    for (int z = 0; z < VOXEL_FLUID_MESH_GRID_SIZE; ++z) {
+        for (int x = 0; x < VOXEL_FLUID_MESH_GRID_SIZE; ++x) {
             top[x][z] = fluidColumnTop(occupancy, x, z);
             bottom[x][z] = fluidColumnBottom(occupancy, x, z);
 
@@ -3996,7 +4120,7 @@ static bool buildFluidCellSurface(
     const VoxelAtlasRect texture = material->texture;
 
     const float invGrid =
-        1.0f / (float)VOXEL_FLUID_GRID_SIZE;
+        1.0f / (float)VOXEL_FLUID_MESH_GRID_SIZE;
 
     const bool hasFluidAbove = fluidNeighborMatches(
         fluids, cellX, cellY + 1, cellZ, type
@@ -4033,7 +4157,7 @@ static bool buildFluidCellSurface(
             blocks[CORNER_BLOCK_INDEX(cellX, cellY + 1, cellZ)];
 
         uint8_t fallbackAbove[
-            VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+            VOXEL_FLUID_MESH_GRID_SIZE * VOXEL_FLUID_MESH_GRID_SIZE
         ];
 
         const uint8_t *maskAbove = fluidGetOcclusionMask(
@@ -4043,8 +4167,8 @@ static bool buildFluidCellSurface(
             fallbackAbove
         );
 
-        for (int z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
-            for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+        for (int z = 0; z < VOXEL_FLUID_MESH_GRID_SIZE; ++z) {
+            for (int x = 0; x < VOXEL_FLUID_MESH_GRID_SIZE; ++x) {
                 float h00 = fluidVertexHeight(top, x, z);
                 float h10 = fluidVertexHeight(top, x + 1, z);
                 float h11 = fluidVertexHeight(top, x + 1, z + 1);
@@ -4088,7 +4212,7 @@ static bool buildFluidCellSurface(
                 );
 
                 const int maskIndex =
-                    z * VOXEL_FLUID_GRID_SIZE + x;
+                    z * VOXEL_FLUID_MESH_GRID_SIZE + x;
 
                 if (
                     maskAbove[maskIndex] &&
@@ -4125,7 +4249,7 @@ static bool buildFluidCellSurface(
             blocks[CORNER_BLOCK_INDEX(cellX, cellY - 1, cellZ)];
 
         uint8_t fallbackBelow[
-            VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+            VOXEL_FLUID_MESH_GRID_SIZE * VOXEL_FLUID_MESH_GRID_SIZE
         ];
 
         const uint8_t *maskBelow = fluidGetOcclusionMask(
@@ -4135,8 +4259,8 @@ static bool buildFluidCellSurface(
             fallbackBelow
         );
 
-        for (int z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
-            for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+        for (int z = 0; z < VOXEL_FLUID_MESH_GRID_SIZE; ++z) {
+            for (int x = 0; x < VOXEL_FLUID_MESH_GRID_SIZE; ++x) {
                 float h00 = fluidVertexHeight(bottom, x, z);
                 float h10 = fluidVertexHeight(bottom, x + 1, z);
                 float h11 = fluidVertexHeight(bottom, x + 1, z + 1);
@@ -4180,7 +4304,7 @@ static bool buildFluidCellSurface(
                 );
 
                 const int maskIndex =
-                    z * VOXEL_FLUID_GRID_SIZE + x;
+                    z * VOXEL_FLUID_MESH_GRID_SIZE + x;
 
                 if (
                     maskBelow[maskIndex] &&
@@ -4218,19 +4342,19 @@ static bool buildFluidCellSurface(
     const uint8_t *maskPosZ = NULL;
 
     uint8_t fallbackNegX[
-        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+        VOXEL_FLUID_MESH_GRID_SIZE * VOXEL_FLUID_MESH_GRID_SIZE
     ];
 
     uint8_t fallbackPosX[
-        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+        VOXEL_FLUID_MESH_GRID_SIZE * VOXEL_FLUID_MESH_GRID_SIZE
     ];
 
     uint8_t fallbackNegZ[
-        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+        VOXEL_FLUID_MESH_GRID_SIZE * VOXEL_FLUID_MESH_GRID_SIZE
     ];
 
     uint8_t fallbackPosZ[
-        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+        VOXEL_FLUID_MESH_GRID_SIZE * VOXEL_FLUID_MESH_GRID_SIZE
     ];
 
     if (!hasFluidNegX) {
@@ -4281,7 +4405,7 @@ static bool buildFluidCellSurface(
         );
     }
 
-    for (int i = 0; i < VOXEL_FLUID_GRID_SIZE; ++i) {
+    for (int i = 0; i < VOXEL_FLUID_MESH_GRID_SIZE; ++i) {
         float t0 = (float)i * invGrid;
         float t1 = (float)(i + 1) * invGrid;
 
@@ -4291,16 +4415,16 @@ static bool buildFluidCellSurface(
         float bNegX1 = fluidVertexHeight(bottom, 0, i + 1);
 
         float hPosX0 = fluidVertexHeight(
-            top, VOXEL_FLUID_GRID_SIZE, i
+            top, VOXEL_FLUID_MESH_GRID_SIZE, i
         );
         float hPosX1 = fluidVertexHeight(
-            top, VOXEL_FLUID_GRID_SIZE, i + 1
+            top, VOXEL_FLUID_MESH_GRID_SIZE, i + 1
         );
         float bPosX0 = fluidVertexHeight(
-            bottom, VOXEL_FLUID_GRID_SIZE, i
+            bottom, VOXEL_FLUID_MESH_GRID_SIZE, i
         );
         float bPosX1 = fluidVertexHeight(
-            bottom, VOXEL_FLUID_GRID_SIZE, i + 1
+            bottom, VOXEL_FLUID_MESH_GRID_SIZE, i + 1
         );
 
         float hNegZ0 = fluidVertexHeight(top, i, 0);
@@ -4309,21 +4433,21 @@ static bool buildFluidCellSurface(
         float bNegZ1 = fluidVertexHeight(bottom, i + 1, 0);
 
         float hPosZ0 = fluidVertexHeight(
-            top, i, VOXEL_FLUID_GRID_SIZE
+            top, i, VOXEL_FLUID_MESH_GRID_SIZE
         );
         float hPosZ1 = fluidVertexHeight(
-            top, i + 1, VOXEL_FLUID_GRID_SIZE
+            top, i + 1, VOXEL_FLUID_MESH_GRID_SIZE
         );
         float bPosZ0 = fluidVertexHeight(
-            bottom, i, VOXEL_FLUID_GRID_SIZE
+            bottom, i, VOXEL_FLUID_MESH_GRID_SIZE
         );
         float bPosZ1 = fluidVertexHeight(
-            bottom, i + 1, VOXEL_FLUID_GRID_SIZE
+            bottom, i + 1, VOXEL_FLUID_MESH_GRID_SIZE
         );
 
-        for (int j = 0; j < VOXEL_FLUID_GRID_SIZE; ++j) {
+        for (int j = 0; j < VOXEL_FLUID_MESH_GRID_SIZE; ++j) {
             const int maskIndex =
-                j * VOXEL_FLUID_GRID_SIZE + i;
+                j * VOXEL_FLUID_MESH_GRID_SIZE + i;
 
             if (!hasFluidNegX && !maskNegX[maskIndex]) {
                 addFluidSideBand(

@@ -54,9 +54,12 @@ typedef struct {
 const VoxelFluidMaterial *voxelGetFluidMaterial(FluidType type);
 bool voxelSetFluidMaterialTexture(FluidType type, VoxelAtlasRect rect);
 
-#define VOXEL_FLUID_GRID_SIZE  4
+#define VOXEL_FLUID_GRID_SIZE 10
+#define VOXEL_FLUID_MESH_GRID_SIZE 4
+
 #define VOXEL_FLUID_SAMPLE_COUNT \
     (VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE)
+
 #define VOXEL_FLUID_SPACE_BYTES \
     ((VOXEL_FLUID_SAMPLE_COUNT + 7) / 8)
 

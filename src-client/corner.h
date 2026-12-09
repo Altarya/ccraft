@@ -26,13 +26,13 @@
     (CORNER_STRIDE * CORNER_STRIDE * CORNER_STRIDE)
 
 /*
- * One voxel is 16 geometry units.
+ * One voxel is 10 geometry units.
  * Dimensions are stored as integer tenths to avoid
  * floating-point precision errors.
  */
-#define BLOCK_UNITS_PER_VOXEL 16
+#define BLOCK_UNITS_PER_VOXEL 10
 #define BLOCK_MIN_DIMENSION   0
-#define BLOCK_MAX_DIMENSION   16
+#define BLOCK_MAX_DIMENSION   10
 
 /*
  * Index into the padded block array.
