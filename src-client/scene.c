@@ -569,6 +569,11 @@ static void throwCubeFromCamera(void) {
 #define FLOATING_TERRAIN_LAKE_DEPTH        8
 #define FLOATING_TERRAIN_TREE_CELL_SIZE    16
 
+#define FLOATING_TREE_CHANCE       65
+#define FLOATING_TREE_MIN_HEIGHT    5
+#define FLOATING_TREE_MAX_HEIGHT    9
+#define FLOATING_TREE_CANOPY_RADIUS 2
+
 #define TERRAIN_WORKER_COUNT             2
 #define TERRAIN_JOB_QUEUE_CAPACITY       2048
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
@@ -1868,6 +1873,133 @@ static void getCloudTerrainHeightsBatch(
     *outBottom = top - (int64_t)floorf(thickness);
 }
 
+static bool getFloatingTerrainHeightsBatch(
+    const TerrainNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldZ,
+    int64_t cloudTop,
+    int64_t *outTop,
+    int64_t *outBottom,
+    int64_t *outLake
+) {
+    float continental = terrainNoiseBatch2D(
+        batch,
+        FLOATING_TERRAIN_NOISE_CONTINENTAL,
+        worldX,
+        worldZ
+    );
+
+    float islands = terrainNoiseBatch2D(
+        batch,
+        FLOATING_TERRAIN_NOISE_ISLANDS,
+        worldX,
+        worldZ
+    );
+
+    float detail = terrainNoiseBatch2D(
+        batch,
+        FLOATING_TERRAIN_NOISE_DETAIL,
+        worldX,
+        worldZ
+    );
+
+    float lakeNoise = terrainNoiseBatch2D(
+        batch,
+        FLOATING_TERRAIN_NOISE_LAKES,
+        worldX,
+        worldZ
+    );
+
+    /*
+     * Continental noise creates broad regions where
+     * island groups are more likely to appear.
+     */
+    float continentalMask = terrainSmoothstep(
+        -0.35f,
+        0.30f,
+        continental
+    );
+
+    /*
+     * Island noise creates individual irregular landmasses.
+     * The continental mask prevents islands from being
+     * distributed uniformly across the entire world.
+     */
+    float islandMask = terrainSmoothstep(
+        -0.12f,
+        0.38f,
+        islands
+    ) * continentalMask;
+
+    if (islandMask < 0.08f) {
+        *outTop = INT64_MIN;
+        *outBottom = INT64_MIN;
+        *outLake = INT64_MIN;
+        return false;
+    }
+
+    /*
+     * Fade the island edges into a rounded silhouette.
+     * Detail noise breaks up the otherwise smooth boundary.
+     */
+    float edgeMask = terrainClamp01(
+        (islandMask - 0.08f) / 0.72f
+    );
+
+    float relief =
+        continental * 0.30f +
+        islands * 0.50f +
+        detail * 0.20f;
+
+    float surfaceHeight =
+        (float)cloudTop +
+        FLOATING_TERRAIN_BASE_OFFSET +
+        edgeMask * (
+            FLOATING_TERRAIN_MAX_RELIEF +
+            relief * 48.0f
+        );
+
+    /*
+     * Islands taper toward their edges.
+     * The underside is irregular, but always remains
+     * below the island's top surface.
+     */
+    float thicknessFactor = terrainClamp01(
+        edgeMask * (0.65f + islands * 0.20f)
+    );
+
+    float thickness =
+        FLOATING_TERRAIN_MIN_THICKNESS +
+        thicknessFactor * (
+            FLOATING_TERRAIN_MAX_THICKNESS -
+            FLOATING_TERRAIN_MIN_THICKNESS
+        );
+
+    int64_t top = (int64_t)floorf(surfaceHeight);
+    int64_t bottom = top - (int64_t)floorf(thickness);
+
+    /*
+     * Lakes only occur on sufficiently broad, elevated
+     * portions of islands.
+     */
+    bool hasLake =
+        edgeMask > 0.65f &&
+        lakeNoise > 0.48f &&
+        continental > -0.1f;
+
+    int64_t lakeHeight = INT64_MIN;
+
+    if (hasLake) {
+        lakeHeight = top - FLOATING_TERRAIN_LAKE_DEPTH;
+    }
+
+    *outTop = top;
+    *outBottom = bottom;
+    *outLake = lakeHeight;
+
+    return true;
+}
+
 static int64_t getTerrainHeightBatch(
     const TerrainNoiseBatch *batch,
     int64_t worldX,
@@ -2030,6 +2162,26 @@ static uint8_t getGeneratedTerrainBlock(
     return blockType;
 }
 
+static uint8_t getFloatingTerrainBlock(
+    int64_t worldY,
+    int64_t top,
+    int64_t bottom
+) {
+    if (top == INT64_MIN || bottom == INT64_MIN)
+        return BLOCK_AIR;
+
+    if (worldY > top || worldY < bottom)
+        return BLOCK_AIR;
+
+    if (worldY == top)
+        return BLOCK_GRASS;
+
+    if (worldY >= top - 3)
+        return BLOCK_DIRT;
+
+    return BLOCK_STONE;
+}
+
 /*
  * Counts the six cardinal neighbours that provide actual
  * collision geometry.
@@ -2083,6 +2235,13 @@ static void terrainShapeExposedBlock(
     Block *block = &blocks[
         CORNER_BLOCK_INDEX(x, y, z)
     ];
+
+    if (
+        block->type == BLOCK_CLOUD ||
+        block->type == BLOCK_THICK_CLOUD
+    ) {
+        return;
+    }
 
     if (!voxelBlockHasCollision(*block))
         return;
@@ -2266,6 +2425,19 @@ static uint16_t terrainGetFluidCapacity(
 // Terrain block generation
 // --------------------------------------------------
 
+static uint64_t terrainHashCoordinates(
+    int64_t x,
+    int64_t z
+) {
+    uint64_t hash = terrainMix64(
+        worldSeed ^
+        terrainMix64((uint64_t)x) ^
+        terrainMix64((uint64_t)z + UINT64_C(0x9e3779b97f4a7c15))
+    );
+
+    return hash;
+}
+
 static bool generateTerrainBlocks(
     TerrainWorkerContext *context,
     Block *blocks,
@@ -2358,6 +2530,16 @@ static bool generateTerrainBlocks(
                     &heightEntry->cloudTopHeights[index],
                     &heightEntry->cloudBottomHeights[index]
                 );
+
+                getFloatingTerrainHeightsBatch(
+                    &noiseBatch,
+                    baseWorldX + x,
+                    baseWorldZ + z,
+                    heightEntry->cloudTopHeights[index],
+                    &heightEntry->floatingTopHeights[index],
+                    &heightEntry->floatingBottomHeights[index],
+                    &heightEntry->floatingLakeHeights[index]
+                );
             }
         }
 
@@ -2375,8 +2557,10 @@ static bool generateTerrainBlocks(
     }
 
     const int64_t *heights = heightEntry->heights;
-    const bool *dynamicWaterColumns =
-        heightEntry->dynamicWaterColumns;
+    const bool *dynamicWaterColumns = heightEntry->dynamicWaterColumns;
+    const int64_t *floatingTop = heightEntry->floatingTopHeights;
+    const int64_t *floatingBottom = heightEntry->floatingBottomHeights;
+    const int64_t *floatingLake = heightEntry->floatingLakeHeights;
 
     /*
      * Find the highest surface in the padded heightmap.
@@ -2449,15 +2633,61 @@ static bool generateTerrainBlocks(
                 const int64_t cloudBottom =
                     heightEntry->cloudBottomHeights[heightIndex];
 
-                uint8_t blockType;
+                const int64_t islandTop =
+                    floatingTop[heightIndex];
+
+                const int64_t islandBottom =
+                    floatingBottom[heightIndex];
+
+                const int64_t lakeHeight =
+                    floatingLake[heightIndex];
+
+                uint8_t blockType = BLOCK_AIR;
 
                 if (
                     worldY >= cloudBottom &&
                     worldY <= cloudTop
                 ) {
                     blockType = BLOCK_THICK_CLOUD;
-                }
-                else {
+                } else if (
+                    islandTop != INT64_MIN &&
+                    worldY >= islandBottom &&
+                    worldY <= islandTop
+                ) {
+                    blockType = getFloatingTerrainBlock(
+                        worldY,
+                        islandTop,
+                        islandBottom
+                    );
+
+                    if (
+                        lakeHeight != INT64_MIN &&
+                        worldY > lakeHeight &&
+                        worldY <= islandTop
+                    ) {
+                        blockType = BLOCK_AIR;
+                    }
+                } else if (
+                    islandBottom != INT64_MIN &&
+                    worldY < islandBottom
+                ) {
+                    float detail = terrainNoiseBatch2D(
+                        &noiseBatch,
+                        FLOATING_TERRAIN_NOISE_DETAIL,
+                        worldX,
+                        worldZ
+                    );
+
+                    int cloudDepth = 5 + (int)(
+                        terrainClamp01(0.5f + detail * 0.5f) * 10.0f
+                    );
+
+                    if (
+                        worldY >= islandBottom - cloudDepth
+                    ) {
+                        blockType = BLOCK_CLOUD;
+                    }
+                } else {
                     blockType = getGeneratedTerrainBlock(
                         generator,
                         worldX,
@@ -2590,6 +2820,66 @@ static bool generateTerrainBlocks(
                     .flags = dynamic
                         ? (source ? FLUID_FLAG_SOURCE : 0)
                         : FLUID_FLAG_STATIC
+                };
+
+                hasFluids = true;
+            }
+        }
+    }
+
+    /*
+    * Fourth pass: fill floating-island lake basins.
+    *
+    * These lakes are static water. They do not participate
+    * in the overworld's dynamic pond classification.
+    */
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int x = 0; x < CORNER_SIZE; ++x) {
+            const size_t heightIndex =
+                (size_t)(z + CORNER_PAD) *
+                TERRAIN_NOISE_GRID_SIZE +
+                (size_t)(x + CORNER_PAD);
+
+            const int64_t lakeHeight =
+                floatingLake[heightIndex];
+
+            const int64_t islandTop =
+                floatingTop[heightIndex];
+
+            if (
+                lakeHeight == INT64_MIN ||
+                islandTop == INT64_MIN
+            ) {
+                continue;
+            }
+
+            for (int y = 0; y < CORNER_SIZE; ++y) {
+                const int64_t worldY = baseWorldY + y;
+
+                if (
+                    worldY <= lakeHeight ||
+                    worldY >= islandTop
+                ) {
+                    continue;
+                }
+
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                /*
+                * Only fill the carved basin, never overwrite
+                * a solid block.
+                */
+                if (blocks[index].type != BLOCK_AIR)
+                    continue;
+
+                fluids[index] = (FluidCell) {
+                    .amount = FLUID_MAX_AMOUNT,
+                    .type = FLUID_WATER,
+                    .flags = FLUID_FLAG_STATIC
                 };
 
                 hasFluids = true;
