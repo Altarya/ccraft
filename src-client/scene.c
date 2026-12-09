@@ -5684,7 +5684,7 @@ static bool setTerrainFluid(
     FluidCell fluid = {
         .amount = capacity,
         .type = (uint8_t)type,
-        .flags = FLUID_FLAG_SOURCE
+        .flags = 0
     };
 
     if (!voxelCornerSetFluid(
@@ -5697,7 +5697,14 @@ static bool setTerrainFluid(
         return false;
     }
 
-    fluidSimulationWakeBlock(
+    queueTerrainCornerFluidMesh(
+        target,
+        cornerX,
+        cornerY,
+        cornerZ
+    );
+
+    fluidSimulationActivateCell(
         &theWorld,
         worldX,
         worldY,

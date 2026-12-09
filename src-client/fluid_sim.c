@@ -3,7 +3,7 @@
 #include "district.h"
 #include "voxel_geometry.h"
 
-#define FLUID_SIM_INTERVAL 0.05f
+#define FLUID_SIM_INTERVAL 0.1f
 #define FLUID_SIM_MAX_STEPS 2
 #define FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP 32972
 
