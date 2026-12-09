@@ -551,6 +551,24 @@ static void throwCubeFromCamera(void) {
 #define CLOUD_TERRAIN_FORMATION_FREQUENCY   0.0028f
 #define CLOUD_TERRAIN_DETAIL_FREQUENCY     0.014f
 
+#define FLOATING_TERRAIN_NOISE_CONTINENTAL 13
+#define FLOATING_TERRAIN_NOISE_ISLANDS     14
+#define FLOATING_TERRAIN_NOISE_DETAIL      15
+#define FLOATING_TERRAIN_NOISE_LAKES       16
+
+#define FLOATING_TERRAIN_CONTINENTAL_FREQUENCY 0.00035f
+#define FLOATING_TERRAIN_ISLANDS_FREQUENCY     0.0018f
+#define FLOATING_TERRAIN_DETAIL_FREQUENCY      0.018f
+#define FLOATING_TERRAIN_LAKES_FREQUENCY       0.0045f
+
+#define FLOATING_TERRAIN_BASE_OFFSET       96
+#define FLOATING_TERRAIN_MAX_RELIEF        180
+#define FLOATING_TERRAIN_MIN_THICKNESS     32
+#define FLOATING_TERRAIN_MAX_THICKNESS     112
+
+#define FLOATING_TERRAIN_LAKE_DEPTH        8
+#define FLOATING_TERRAIN_TREE_CELL_SIZE    16
+
 #define TERRAIN_WORKER_COUNT             2
 #define TERRAIN_JOB_QUEUE_CAPACITY       2048
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
@@ -602,6 +620,10 @@ typedef struct {
 
     int64_t cloudTopHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
     int64_t cloudBottomHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+
+    int64_t floatingTopHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+    int64_t floatingBottomHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+    int64_t floatingLakeHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
 
     bool dynamicWaterColumns[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
 } TerrainHeightCacheEntry;
@@ -1198,7 +1220,7 @@ typedef struct {
     bool caveNoiseReady;
 
     float *storage;
-    float *noise2D[8];
+    float *noise2D[12];
     float *noise3D[4];
     float *scratch; 
 } TerrainNoiseBatch;
@@ -1218,7 +1240,7 @@ static bool terrainNoiseBatchInit(
     batch->generator = generator;
 
     const size_t twoDCount =
-        8u * (size_t)TERRAIN_NOISE_GRID_PLANE;
+        12u * (size_t)TERRAIN_NOISE_GRID_PLANE;
 
     const size_t threeDCount =
         4u * (size_t)TERRAIN_NOISE_GRID_VOLUME;
@@ -1238,7 +1260,7 @@ static bool terrainNoiseBatchInit(
 
     float *cursor = batch->storage;
 
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 12; ++i) {
         batch->noise2D[i] = cursor;
         cursor += TERRAIN_NOISE_GRID_PLANE;
     }
@@ -1438,6 +1460,46 @@ static bool terrainNoiseBatchGenerateHeight(
         3
     );
 
+    terrainGenerateFractalGrid2D(
+        batch->generator,
+        batch->noise2D[8],
+        batch->scratch,
+        originX, originZ,
+        FLOATING_TERRAIN_CONTINENTAL_FREQUENCY,
+        FLOATING_TERRAIN_NOISE_CONTINENTAL,
+        4
+    );
+
+    terrainGenerateFractalGrid2D(
+        batch->generator,
+        batch->noise2D[9],
+        batch->scratch,
+        originX, originZ,
+        FLOATING_TERRAIN_ISLANDS_FREQUENCY,
+        FLOATING_TERRAIN_NOISE_ISLANDS,
+        4
+    );
+
+    terrainGenerateFractalGrid2D(
+        batch->generator,
+        batch->noise2D[10],
+        batch->scratch,
+        originX, originZ,
+        FLOATING_TERRAIN_DETAIL_FREQUENCY,
+        FLOATING_TERRAIN_NOISE_DETAIL,
+        3
+    );
+
+    terrainGenerateFractalGrid2D(
+        batch->generator,
+        batch->noise2D[11],
+        batch->scratch,
+        originX, originZ,
+        FLOATING_TERRAIN_LAKES_FREQUENCY,
+        FLOATING_TERRAIN_NOISE_LAKES,
+        3
+    );
+
     return true;
 }
 
@@ -1571,6 +1633,15 @@ static int terrainNoiseBatch2DSlot(uint64_t layer)
         );
     }
 
+    if (
+        layer >= FLOATING_TERRAIN_NOISE_CONTINENTAL &&
+        layer <= FLOATING_TERRAIN_NOISE_LAKES
+    ) {
+        return 8 + (int)(
+            layer - FLOATING_TERRAIN_NOISE_CONTINENTAL
+        );
+    }
+
     return -1;
 }
 
@@ -1582,7 +1653,7 @@ static float terrainNoiseBatch2D(
 ) {
     int slot = terrainNoiseBatch2DSlot(layer);
 
-    if (!batch || slot < 0 || slot >= 8)
+    if (!batch || slot < 0 || slot >= 12)
         return 0.0f;
 
     return batch->noise2D[slot][
