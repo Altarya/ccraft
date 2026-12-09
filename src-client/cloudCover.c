@@ -1,7 +1,4 @@
-#include "cloud_layer.h"
-
-#include <math.h>
-#include <string.h>
+#include "cloudCover.h"
 
 float cloudWindSpeed = 2.0f;
 vec2 cloudWindDirection = { 1.0f, 0.0f };
@@ -17,8 +14,7 @@ static bool cloudInitialized = false;
 
 static vec2 cloudOffset = { 0.0f, 0.0f };
 
-static float random01(uint32_t *state)
-{
+static float random01(uint32_t *state) {
     *state ^= *state << 13;
     *state ^= *state >> 17;
     *state ^= *state << 5;
@@ -27,24 +23,11 @@ static float random01(uint32_t *state)
            (float)0x01000000u;
 }
 
-static float randomRange(
-    uint32_t *state,
-    float minimum,
-    float maximum
-) {
+static float randomRange(uint32_t *state, float minimum, float maximum) {
     return minimum + random01(state) * (maximum - minimum);
 }
 
-static void createCloudQuad(
-    Mesh *mesh,
-    uint32_t index,
-    float x,
-    float y,
-    float z,
-    float width,
-    float depth,
-    float rotation
-) {
+static void createCloudQuad(Mesh *mesh, uint32_t index, float x, float y, float z, float width, float depth, float rotation) {
     const float c = cosf(rotation);
     const float s = sinf(rotation);
 
@@ -122,11 +105,7 @@ static void createCloudQuad(
     mesh->indices[indexBase + 11] = vertexBase + 0;
 }
 
-static float cloudSmoothstep(
-    float edge0,
-    float edge1,
-    float value
-) {
+static float cloudSmoothstep(float edge0, float edge1, float value) {
     float t = (value - edge0) / (edge1 - edge0);
 
     t = fmaxf(0.0f, fminf(1.0f, t));
@@ -134,8 +113,7 @@ static float cloudSmoothstep(
     return t * t * (3.0f - 2.0f * t);
 }
 
-bool cloudLayerInit()
-{
+bool cloudCoverInit(){
     if (cloudInitialized)
         return true;
 
@@ -200,15 +178,15 @@ bool cloudLayerInit()
         /*
          * Distribute the clouds across several horizontal sheets.
          */
-        uint32_t layer = i % CLOUD_LAYER_COUNT;
+        uint32_t layer = i % CLOUD_COVER_COUNT;
 
         float layerHeight =
-            (float)layer * CLOUD_LAYER_THICKNESS;
+            (float)layer * CLOUD_COVER_THICKNESS;
 
         float verticalVariation = randomRange(
             &randomState,
-            -CLOUD_LAYER_THICKNESS * 0.25f,
-             CLOUD_LAYER_THICKNESS * 0.25f
+            -CLOUD_COVER_THICKNESS * 0.25f,
+             CLOUD_COVER_THICKNESS * 0.25f
         );
 
         createCloudQuad(
@@ -262,7 +240,7 @@ bool cloudLayerInit()
     return true;
 }
 
-void cloudLayerUpdate(float dt)
+void cloudCoverUpdate(float dt)
 {
     if (!cloudInitialized || dt <= 0.0f)
         return;
@@ -307,8 +285,7 @@ void cloudLayerUpdate(float dt)
     cloudOffset[1] -= halfField;
 }
 
-void cloudLayerRender(void)
-{
+void cloudCoverRender() {
     if (!cloudInitialized)
         return;
 
@@ -324,21 +301,12 @@ void cloudLayerRender(void)
     cameraPosition[0] += camera.right[0] * camera.bobLateral;
     cameraPosition[2] += camera.right[2] * camera.bobLateral;
 
-    /*
-     * Fade out when approaching the cloud terrain.
-     *
-     * Fully visible below CLOUD_LAYER_HEIGHT -
-     * CLOUD_PARTICLE_FADE_DISTANCE.
-     *
-     * Completely invisible at CLOUD_LAYER_HEIGHT
-     * and above.
-     */
     const float cloudFadeStart =
-        CLOUD_LAYER_HEIGHT - CLOUD_PARTICLE_FADE_DISTANCE;
+        CLOUD_COVER_HEIGHT - CLOUD_PARTICLE_FADE_DISTANCE;
 
     const float cloudFade = 1.0f - cloudSmoothstep(
         cloudFadeStart,
-        CLOUD_LAYER_HEIGHT,
+        CLOUD_COVER_HEIGHT,
         cameraPosition[1]
     );
 
@@ -365,7 +333,7 @@ void cloudLayerRender(void)
     // Keep the cloud field centered around the player.
     vec3 position = {
         cloudOffset[0] - cameraPosition[0],
-        CLOUD_LAYER_HEIGHT - cameraPosition[1],
+        CLOUD_COVER_HEIGHT - cameraPosition[1],
         cloudOffset[1] - cameraPosition[2]
     };
 
@@ -385,7 +353,7 @@ void cloudLayerRender(void)
     );
 }
 
-void cloudLayerShutdown(void)
+void cloudCoverShutdown(void)
 {
     if (!cloudInitialized)
         return;

@@ -45,8 +45,6 @@
 - Trees
 - Ravines
 - Clouds (made of cloud blocks)
-- Fix bottom of slabs being rendered when they sit atop full cubes
-- fix some blocks not rendering faces on world gen and causing world holes(visual bug mostly)
 - properly make it so players can't place blocks on themselves
 - Aperture style esque ruins underground(science balls, test chambers)
 - Aether style static terrain in the sky at very high levels (then asteroids at the top?)

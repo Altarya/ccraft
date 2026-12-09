@@ -991,6 +991,14 @@ void selectionRender(const VoxelSelection *selection) {
 
     glm_vec3_copy(camera.position, cameraEye);
 
+    cameraEye[1] +=
+        camera.bobVertical +
+        camera.landOffset +
+        camera.traversalOffset;
+
+    cameraEye[0] += camera.right[0] * camera.bobLateral;
+    cameraEye[2] += camera.right[2] * camera.bobLateral;
+
     mat4 transform;
 
     if (selection->hit.source == VOXEL_SOURCE_TERRAIN) {

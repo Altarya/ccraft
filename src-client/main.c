@@ -196,11 +196,8 @@ int main(int32_t _argc, char** _argv) {
 
                 case LOADING:
                     glm_vec3_add(cube_rotation, (float[3]){0.0f, -0.005f, 0.0f}, cube_rotation);
-
                     transformMesh(cube_transform, cube_position, cube_rotation, cube_scale);
-
                     rendererDrawMesh(&cubeGPU, basicProgram, GAME_VIEW, cube_transform, &testTexture);
-
                     gameSceneList[LOADING].render();
                 break;
 

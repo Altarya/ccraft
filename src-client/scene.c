@@ -16,7 +16,7 @@
 #include "terrain_mesh_jobs.h"
 #include "voxel_atlas.h"
 #include "fluid_sim.h"
-#include "cloud_layer.h"
+#include "cloudCover.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -542,7 +542,7 @@ static void throwCubeFromCamera(void) {
 #define CLOUD_TERRAIN_NOISE_DETAIL       12
 
 #define CLOUD_TERRAIN_BASE_HEIGHT \
-    (CLOUD_LAYER_HEIGHT + 200.0f)
+    (CLOUD_COVER_HEIGHT + 200.0f)
 
 #define CLOUD_TERRAIN_MIN_THICKNESS      192.0f
 #define CLOUD_TERRAIN_THICKNESS_VARIATION 192.0f
@@ -553,7 +553,7 @@ static void throwCubeFromCamera(void) {
 
 #define FLOATING_TERRAIN_BASE_OFFSET       96
 #define FLOATING_TERRAIN_BASE_HEIGHT \
-    (CLOUD_LAYER_HEIGHT + 340.0f)
+    (CLOUD_COVER_HEIGHT + 340.0f)
 
 #define FLOATING_TERRAIN_MAX_RELIEF        24
 #define FLOATING_TERRAIN_MIN_THICKNESS     20
@@ -7111,7 +7111,7 @@ static void gameUnload(void) {
     destroyPhysicsTestScene();
     physicsDestroy();
 
-    cloudLayerShutdown();
+    cloudCoverShutdown();
 
     gameSceneList[MAIN_MENU].load();
 }
@@ -7186,7 +7186,7 @@ static void setupLoad(void) {
      */
     ensureTerrainAroundCamera();
 
-    if (!cloudLayerInit())
+    if (!cloudCoverInit())
         SDL_Log("Cloud layer initialization failed.");
 
     terrainGenEnabled = true;
@@ -7363,7 +7363,7 @@ static void gameRender(void) {
         }
     }
 
-    cloudLayerRender();
+    cloudCoverRender();
 
     selectionRender(&voxelSelection);
 
@@ -7739,7 +7739,7 @@ static void gameTick(void) {
         cameraUpdateEffects(dt, 0.0f, false, false, false, false);
     }
 
-    cloudLayerUpdate(
+    cloudCoverUpdate(
         (float)frameDelta / 1000000000.0f
     );
 
