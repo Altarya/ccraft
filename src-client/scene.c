@@ -2660,14 +2660,40 @@ static bool generateTerrainBlocks(
                 const int64_t lakeHeight =
                     floatingLake[heightIndex];
 
-                uint8_t blockType = BLOCK_AIR;
+                /*
+                * Always generate the ordinary overworld first.
+                *
+                * Floating terrain and clouds are overlays. Their presence
+                * or absence must never determine whether overworld terrain
+                * exists at this position.
+                */
+                uint8_t blockType = getGeneratedTerrainBlock(
+                    generator,
+                    worldX,
+                    worldY,
+                    worldZ,
+                    height,
+                    hasCaveEligibleTerrain
+                        ? &noiseBatch
+                        : NULL
+                );
 
+                /*
+                * Solid cloud cover.
+                *
+                * This is independent of both overworld and floating terrain.
+                */
                 if (
                     worldY >= cloudBottom &&
                     worldY <= cloudTop
                 ) {
                     blockType = BLOCK_THICK_CLOUD;
-                } else if (
+                }
+
+                /*
+                * Floating island terrain.
+                */
+                else if (
                     islandTop != INT64_MIN &&
                     worldY >= islandBottom &&
                     worldY <= islandTop
@@ -2678,6 +2704,9 @@ static bool generateTerrainBlocks(
                         islandBottom
                     );
 
+                    /*
+                    * Carve floating-island lakes.
+                    */
                     if (
                         lakeHeight != INT64_MIN &&
                         worldY > lakeHeight &&
@@ -2685,7 +2714,16 @@ static bool generateTerrainBlocks(
                     ) {
                         blockType = BLOCK_AIR;
                     }
-                } else if (
+                }
+
+                /*
+                * Island support clouds.
+                *
+                * Crucially, this is now an independent overlay.
+                * If the block is outside the cloud band, the previously
+                * generated overworld block remains untouched.
+                */
+                else if (
                     islandBottom != INT64_MIN &&
                     worldY < islandBottom
                 ) {
@@ -2696,26 +2734,13 @@ static bool generateTerrainBlocks(
                         worldZ
                     );
 
-                    int cloudDepth = 5 + (int)(
+                    const int cloudDepth = 5 + (int)(
                         terrainClamp01(0.5f + detail * 0.5f) * 10.0f
                     );
 
-                    if (
-                        worldY >= islandBottom - cloudDepth
-                    ) {
+                    if (worldY >= islandBottom - cloudDepth) {
                         blockType = BLOCK_CLOUD;
                     }
-                } else {
-                    blockType = getGeneratedTerrainBlock(
-                        generator,
-                        worldX,
-                        worldY,
-                        worldZ,
-                        height,
-                        hasCaveEligibleTerrain
-                            ? &noiseBatch
-                            : NULL
-                    );
                 }
 
                 const size_t index = CORNER_INDEX(
