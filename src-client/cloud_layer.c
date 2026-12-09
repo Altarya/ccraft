@@ -280,9 +280,9 @@ void cloudLayerRender(void)
         return;
 
     vec3 position = {
-        camera.position[0] + cloudOffset[0],
-        CLOUD_LAYER_HEIGHT,
-        camera.position[2] + cloudOffset[1]
+        cloudOffset[0],
+        CLOUD_LAYER_HEIGHT - camera.position[1],
+        cloudOffset[1]
     };
 
     vec3 rotation = { 0.0f, 0.0f, 0.0f };
