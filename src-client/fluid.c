@@ -6,22 +6,47 @@ static const FluidDefinition fluidDefinitions[FLUID_TYPE_COUNT] = {
         .flowY = 0,
         .viscosity = 0,
         .gaseous = false,
-        .evaporationTime = 0.0f
+        .evaporationTime = 0.0f,
+        .minimumEvaporationAmount = 0,
+        .evaporationResult = FLUID_EVAPORATION_DISAPPEAR
     },
 
     [FLUID_WATER] = {
         .flowY = -1,
         .viscosity = 32,
         .gaseous = false,
-        .evaporationTime = 30.0f
+
+        .evaporationTime = 30.0f,
+        .minimumEvaporationAmount = 1,
+
+        .evaporationResult = FLUID_EVAPORATION_DISAPPEAR
     },
 
     [FLUID_STEAM] = {
         .flowY = 1,
         .viscosity = 8,
         .gaseous = true,
-        .evaporationTime = 5.0f
-    }
+
+        .evaporationTime = 5.0f,
+        .minimumEvaporationAmount = 1,
+
+        .evaporationResult = FLUID_EVAPORATION_FLUID,
+        .evaporationFluid = FLUID_WATER,
+        .evaporationAmount = 0
+    },
+
+    [FLUID_LAVA] = {
+        .flowY = 1,
+        .viscosity = 64,
+        .gaseous = true,
+
+        .evaporationTime = 55.0f,
+        .minimumEvaporationAmount = 3,
+
+        .evaporationResult = FLUID_EVAPORATION_BLOCK,
+        .evaporationFluid = 0,
+        .evaporationAmount = BLOCK_STONE
+    },
 };
 
 const FluidDefinition *voxelFluidGetDefinition(FluidType type)

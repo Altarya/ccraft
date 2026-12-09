@@ -190,7 +190,12 @@ static VoxelFluidMaterial fluidMaterials[FLUID_TYPE_COUNT] = {
     [FLUID_STEAM] = {
         .texturePath = "resources/textures/fluids/steam.png",
         .opacity = 0.42f
-    }
+    },
+
+    [FLUID_LAVA] = {
+        .texturePath = "resources/textures/fluids/lava.png",
+        .opacity = 1.0f
+    },
 };
 
 const VoxelFluidMaterial *voxelGetFluidMaterial(FluidType type)

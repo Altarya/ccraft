@@ -303,11 +303,11 @@ bool voxelCornerSetFluid(
 
     FluidCell previous = corner->fluids[index];
 
-    if (
-        previous.amount == fluid.amount &&
+    if (previous.amount == fluid.amount &&
         previous.type == fluid.type &&
-        previous.flags == fluid.flags
-    ) {
+        previous.flags == fluid.flags &&
+        previous.evaporationTicks == fluid.evaporationTicks &&
+        previous.flowTicks == fluid.flowTicks) {
         return true;
     }
 
@@ -339,4 +339,29 @@ void voxelCornerReleaseFluidsIfEmpty(Corner *corner)
     corner->hasFluids = false;
     corner->fluidDirty = true;
     ++corner->fluidRevision;
+}
+
+bool voxelCornerSetFluidSimulationState(
+    Corner *corner,
+    size_t index,
+    uint16_t evaporationTicks,
+    uint8_t flowTicks
+) {
+    if (
+        !corner ||
+        !corner->fluids ||
+        index >= CORNER_PADDED_VOLUME
+    ) {
+        return false;
+    }
+
+    FluidCell *fluid = &corner->fluids[index];
+
+    if (voxelFluidIsEmpty(*fluid))
+        return false;
+
+    fluid->evaporationTicks = evaporationTicks;
+    fluid->flowTicks = flowTicks;
+
+    return true;
 }

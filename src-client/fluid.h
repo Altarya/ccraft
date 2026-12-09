@@ -3,6 +3,7 @@
 #define FLUID_H
 
 #include "commonHeaders.h"
+#include "block.h"
 
 /*
  * One voxel has a volume of 1000 units.
@@ -17,6 +18,7 @@ typedef enum {
     FLUID_NONE = 0,
     FLUID_WATER,
     FLUID_STEAM,
+    FLUID_LAVA,
     FLUID_TYPE_COUNT
 } FluidType;
 
@@ -31,10 +33,17 @@ typedef struct {
 
     uint8_t type;
     uint8_t flags;
+    uint8_t flowTicks;
 } FluidCell;
 
-_Static_assert(sizeof(FluidCell) == 6,
-    "FluidCell must occupy exactly 6 bytes");
+_Static_assert(sizeof(FluidCell) == 8,
+    "FluidCell must occupy exactly 8 bytes");
+
+typedef enum {
+    FLUID_EVAPORATION_DISAPPEAR,
+    FLUID_EVAPORATION_FLUID,
+    FLUID_EVAPORATION_BLOCK
+} FluidEvaporationResult;
 
 typedef struct {
     int8_t flowY;
@@ -42,8 +51,13 @@ typedef struct {
     bool gaseous;
 
     float evaporationTime;
-} FluidDefinition;
+    uint16_t minimumEvaporationAmount;
 
+    FluidEvaporationResult evaporationResult;
+    FluidType evaporationFluid;
+    BlockType evaporationBlock;
+    uint16_t evaporationAmount;
+} FluidDefinition;
 const FluidDefinition *voxelFluidGetDefinition(FluidType type);
 
 static inline bool voxelFluidIsEmpty(FluidCell cell)

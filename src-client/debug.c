@@ -71,6 +71,9 @@ void debugLoop() {
         case BLOCK_TYPE_COUNT + FLUID_STEAM - 1:
             SDL_snprintf(block, 32, "STEAM");
             break;
+        case BLOCK_TYPE_COUNT + FLUID_LAVA - 1:
+            SDL_snprintf(block, 32, "LAVA");
+            break;
         default:
             SDL_snprintf(block, 32, "INVALID");
             break;
