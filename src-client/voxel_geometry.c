@@ -3674,6 +3674,8 @@ typedef enum {
     FLUID_SIDE_POS_X,
     FLUID_SIDE_NEG_Z,
     FLUID_SIDE_POS_Z,
+    FLUID_SIDE_NEG_Y,
+    FLUID_SIDE_POS_Y,
     FLUID_SIDE_COUNT
 } FluidSide;
 
@@ -3776,7 +3778,17 @@ static const uint8_t *fluidGetOcclusionMask(
                                 &space, i, j, grid - 1
                             );
                             break;
+                        case FLUID_SIDE_NEG_Y:
+                            solid = voxelFluidSpaceIsSolid(
+                                &space, i, grid - 1, j
+                            );
+                            break;
 
+                        case FLUID_SIDE_POS_Y:
+                            solid = voxelFluidSpaceIsSolid(
+                                &space, i, 0, j
+                            );
+                            break;
                         default:
                             break;
                     }
@@ -4034,6 +4046,34 @@ static bool buildFluidCellSurface(
         type
     );
 
+    const Block neighborAbove =
+        blocks[CORNER_BLOCK_INDEX(cellX, cellY + 1, cellZ)];
+
+    const Block neighborBelow =
+        blocks[CORNER_BLOCK_INDEX(cellX, cellY - 1, cellZ)];
+
+    uint8_t fallbackAbove[
+        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+    ];
+
+    uint8_t fallbackBelow[
+        VOXEL_FLUID_GRID_SIZE * VOXEL_FLUID_GRID_SIZE
+    ];
+
+    const uint8_t *maskAbove = fluidGetOcclusionMask(
+        faceCache,
+        neighborAbove,
+        FLUID_SIDE_POS_Y,
+        fallbackAbove
+    );
+
+    const uint8_t *maskBelow = fluidGetOcclusionMask(
+        faceCache,
+        neighborBelow,
+        FLUID_SIDE_NEG_Y,
+        fallbackBelow
+    );
+
     /*
      * Top surface.
      *
@@ -4084,6 +4124,18 @@ static bool buildFluidCellSurface(
                     ) * 0.25f - 0.05f,
                     cellZ + (z0 + z1) * 0.5f
                 );
+
+                int maskIndex = z * VOXEL_FLUID_GRID_SIZE + x;
+
+                if (
+                    maskAbove[maskIndex] &&
+                    top[x][z] >= 0.999f &&
+                    top[x + 1][z] >= 0.999f &&
+                    top[x + 1][z + 1] >= 0.999f &&
+                    top[x][z + 1] >= 0.999f
+                ) {
+                    continue;
+                }
 
                 addFluidOrientedQuad(
                     builder,
@@ -4147,6 +4199,18 @@ static bool buildFluidCellSurface(
                     ) * 0.25f + 0.05f,
                     cellZ + (z0 + z1) * 0.5f
                 );
+
+                int maskIndex = z * VOXEL_FLUID_GRID_SIZE + x;
+
+                if (
+                    maskBelow[maskIndex] &&
+                    bottom[x][z] <= 0.001f &&
+                    bottom[x + 1][z] <= 0.001f &&
+                    bottom[x + 1][z + 1] <= 0.001f &&
+                    bottom[x][z + 1] <= 0.001f
+                ) {
+                    continue;
+                }
 
                 addFluidOrientedQuad(
                     builder,
