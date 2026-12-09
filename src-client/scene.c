@@ -580,6 +580,18 @@ static void throwCubeFromCamera(void) {
 #define FLOATING_TREE_MAX_HEIGHT    9
 #define FLOATING_TREE_CANOPY_RADIUS 2
 
+#define SURFACE_TREE_CELL_SIZE       24
+#define SURFACE_DEAD_TREE_CHANCE     18
+
+#define SURFACE_DEAD_TREE_MIN_HEIGHT 5
+#define SURFACE_DEAD_TREE_MAX_HEIGHT 9
+
+#define SURFACE_DEAD_TREE_MIN_BRANCHES 3
+#define SURFACE_DEAD_TREE_MAX_BRANCHES 6
+
+#define SURFACE_DEAD_TREE_MIN_LENGTH 2
+#define SURFACE_DEAD_TREE_MAX_LENGTH 4
+
 #define TERRAIN_WORKER_COUNT             2
 #define TERRAIN_JOB_QUEUE_CAPACITY       2048
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
@@ -2921,6 +2933,223 @@ static bool generateTerrainBlocks(
                         ) {
                             hasBlocks = true;
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    /*
+    * Overworld dead-tree pass.
+    */
+    for (
+        int z = -CORNER_PAD;
+        z < CORNER_SIZE + CORNER_PAD;
+        ++z
+    ) {
+        for (
+            int x = -CORNER_PAD;
+            x < CORNER_SIZE + CORNER_PAD;
+            ++x
+        ) {
+            const int64_t worldX = baseWorldX + x;
+            const int64_t worldZ = baseWorldZ + z;
+
+            /*
+            * One candidate per world-space grid cell.
+            * The same anchor is evaluated by every relevant corner.
+            */
+            if (
+                terrainPositiveMod(
+                    (int)worldX,
+                    SURFACE_TREE_CELL_SIZE
+                ) != SURFACE_TREE_CELL_SIZE / 2 ||
+                terrainPositiveMod(
+                    (int)worldZ,
+                    SURFACE_TREE_CELL_SIZE
+                ) != SURFACE_TREE_CELL_SIZE / 2
+            ) {
+                continue;
+            }
+
+            const size_t heightIndex =
+                (size_t)(z + CORNER_PAD) *
+                TERRAIN_NOISE_GRID_SIZE +
+                (size_t)(x + CORNER_PAD);
+
+            const int64_t treeBase = heights[heightIndex];
+
+            /*
+            * No trees on beaches or underwater terrain.
+            * The ordinary overworld surface uses grass above this limit.
+            */
+            if (
+                treeBase <=
+                TERRAIN_SEA_LEVEL + TERRAIN_BEACH_DEPTH
+            ) {
+                continue;
+            }
+
+            const uint64_t hash =
+                terrainHashCoordinates(worldX, worldZ);
+
+            if (hash % 100 >= SURFACE_DEAD_TREE_CHANCE)
+                continue;
+
+            const int treeHeight =
+                SURFACE_DEAD_TREE_MIN_HEIGHT +
+                (int)(
+                    (hash >> 8) %
+                    (
+                        SURFACE_DEAD_TREE_MAX_HEIGHT -
+                        SURFACE_DEAD_TREE_MIN_HEIGHT + 1
+                    )
+                );
+
+            const int localBaseY =
+                (int)(treeBase - baseWorldY);
+
+            /*
+            * Main trunk.
+            */
+            for (int ty = 1; ty <= treeHeight; ++ty) {
+                const int localY = localBaseY + ty;
+
+                if (
+                    localY < -CORNER_PAD ||
+                    localY >= CORNER_SIZE + CORNER_PAD
+                ) {
+                    continue;
+                }
+
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    localY + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                if (blocks[index].type != BLOCK_AIR)
+                    continue;
+
+                blocks[index] = voxelBlockCreate(BLOCK_WOOD);
+
+                if (
+                    x >= 0 && x < CORNER_SIZE &&
+                    localY >= 0 && localY < CORNER_SIZE &&
+                    z >= 0 && z < CORNER_SIZE
+                ) {
+                    hasBlocks = true;
+                }
+            }
+
+            /*
+            * Dead branches.
+            *
+            * Branches are deterministic, grow diagonally and
+            * upward, and have no leaves or canopy.
+            */
+            const int branchCount =
+                SURFACE_DEAD_TREE_MIN_BRANCHES +
+                (int)(
+                    (hash >> 16) %
+                    (
+                        SURFACE_DEAD_TREE_MAX_BRANCHES -
+                        SURFACE_DEAD_TREE_MIN_BRANCHES + 1
+                    )
+                );
+
+            static const int8_t branchDirections[8][2] = {
+                { 1,  0},
+                {-1,  0},
+                { 0,  1},
+                { 0, -1},
+                { 1,  1},
+                {-1,  1},
+                { 1, -1},
+                {-1, -1}
+            };
+
+            for (int branch = 0; branch < branchCount; ++branch) {
+                const uint64_t branchHash =
+                    terrainMix64(
+                        hash + (uint64_t)branch
+                    );
+
+                const int direction =
+                    (int)(branchHash % 8);
+
+                const int dx =
+                    branchDirections[direction][0];
+
+                const int dz =
+                    branchDirections[direction][1];
+
+                const int branchLength =
+                    SURFACE_DEAD_TREE_MIN_LENGTH +
+                    (int)(
+                        (branchHash >> 8) %
+                        (
+                            SURFACE_DEAD_TREE_MAX_LENGTH -
+                            SURFACE_DEAD_TREE_MIN_LENGTH + 1
+                        )
+                    );
+
+                /*
+                * Branches originate at different heights.
+                */
+                const int branchStart =
+                    2 + (int)(
+                        (branchHash >> 16) %
+                        (uint64_t)(treeHeight - 2)
+                    );
+
+                for (
+                    int step = 1;
+                    step <= branchLength;
+                    ++step
+                ) {
+                    const int tx = x + dx * step;
+                    const int tz = z + dz * step;
+
+                    /*
+                    * Each branch rises slightly toward its tip.
+                    */
+                    const int upward =
+                        (int)((branchHash >> 32) & 1)
+                            ? step / 2
+                            : step / 3;
+
+                    const int ty =
+                        localBaseY + branchStart + upward;
+
+                    if (
+                        tx < -CORNER_PAD ||
+                        tx >= CORNER_SIZE + CORNER_PAD ||
+                        ty < -CORNER_PAD ||
+                        ty >= CORNER_SIZE + CORNER_PAD ||
+                        tz < -CORNER_PAD ||
+                        tz >= CORNER_SIZE + CORNER_PAD
+                    ) {
+                        continue;
+                    }
+
+                    const size_t index = CORNER_INDEX(
+                        tx + CORNER_PAD,
+                        ty + CORNER_PAD,
+                        tz + CORNER_PAD
+                    );
+
+                    if (blocks[index].type != BLOCK_AIR)
+                        continue;
+
+                    blocks[index] = voxelBlockCreate(BLOCK_WOOD);
+
+                    if (
+                        tx >= 0 && tx < CORNER_SIZE &&
+                        ty >= 0 && ty < CORNER_SIZE &&
+                        tz >= 0 && tz < CORNER_SIZE
+                    ) {
+                        hasBlocks = true;
                     }
                 }
             }
