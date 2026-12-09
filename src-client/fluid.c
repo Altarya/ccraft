@@ -13,7 +13,7 @@ static const FluidDefinition fluidDefinitions[FLUID_TYPE_COUNT] = {
 
     [FLUID_WATER] = {
         .flowY = -1,
-        .viscosity = 32,
+        .viscosity = 3,
         .gaseous = false,
 
         .evaporationTime = 30.0f,
@@ -24,7 +24,7 @@ static const FluidDefinition fluidDefinitions[FLUID_TYPE_COUNT] = {
 
     [FLUID_STEAM] = {
         .flowY = 1,
-        .viscosity = 8,
+        .viscosity = 1,
         .gaseous = true,
 
         .evaporationTime = 5.0f,
@@ -36,9 +36,9 @@ static const FluidDefinition fluidDefinitions[FLUID_TYPE_COUNT] = {
     },
 
     [FLUID_LAVA] = {
-        .flowY = 1,
-        .viscosity = 64,
-        .gaseous = true,
+        .flowY = -1,
+        .viscosity = 9,
+        .gaseous = false,
 
         .evaporationTime = 55.0f,
         .minimumEvaporationAmount = 3,

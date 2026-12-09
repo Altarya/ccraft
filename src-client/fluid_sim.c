@@ -688,8 +688,17 @@ static bool fluidApplyMove(
         };
     }
 
+    destinationFluid.amount += move->amount;
+    destinationFluid.evaporationTicks = 0;
+    destinationFluid.flowTicks = 0;
+
     FluidCell sourceFluid = source.fluid;
     sourceFluid.amount -= move->amount;
+    sourceFluid.evaporationTicks = 0;
+    sourceFluid.flowTicks = 0;
+
+    if (sourceFluid.amount == 0)
+        sourceFluid = (FluidCell){0};
 
     sourceFluid.evaporationTicks = 0;
     sourceFluid.flowTicks = 0;
