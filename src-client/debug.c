@@ -107,7 +107,7 @@ void debugLoop() {
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
 
-    SDL_snprintf(dbgPrint, 64, "BLOCK HEIGHT: %d/10, BLOCK WIDTH: %d/10, BLOCK DEPTH: %d/10, ", selectedBlockHeight, selectedBlockWidth, selectedBlockDepth);
+    SDL_snprintf(dbgPrint, 64, "BLOCK HEIGHT: %d/16, BLOCK WIDTH: %d/16, BLOCK DEPTH: %d/16, ", selectedBlockHeight, selectedBlockWidth, selectedBlockDepth);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
 
