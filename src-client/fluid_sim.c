@@ -580,7 +580,7 @@ static bool fluidPlanMove(
     );
 
     if (amount == 0)
-        amount = 1;
+        return false;
 
     uint32_t targetFree = bestCapacity - bestAmount;
 
@@ -760,7 +760,7 @@ static void fluidReplenishSource(
 
     uint16_t capacity = fluidGetCapacity(cell->block);
 
-    uint16_t target = FLUID_OCEAN_SOURCE_AMOUNT;
+    uint16_t target = capacity / 2;
 
     if (target > capacity)
         target = capacity;
@@ -919,9 +919,6 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
                 continue;
 
             fluidPlanMove(world, coord, &cell);
-
-            if (voxelFluidIsSource(cell.fluid))
-                fluidCoordListPush(&nextCells, coord);
         }
 
         size_t appliedMoves = 0;
