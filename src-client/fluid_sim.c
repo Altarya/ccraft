@@ -4,8 +4,8 @@
 #include "voxel_geometry.h"
 
 #define FLUID_SIM_INTERVAL 0.05f
-#define FLUID_SIM_MAX_STEPS 16
-#define FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP 8198
+#define FLUID_SIM_MAX_STEPS 2
+#define FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP 32972
 
 static size_t activeRead;
 
@@ -1066,4 +1066,114 @@ void fluidSimulationReset(void)
     simulationAccumulator = 0.0f;
     simulationTick = 0;
     activeRead = 0;
+}
+
+void fluidSimulationWakeBlock(
+    VoxelWorld *world,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    if (!world)
+        return;
+
+    static const int8_t directions[7][3] = {
+        {  0,  0,  0 },
+        {  0, -1,  0 },
+        {  0,  1,  0 },
+        { -1,  0,  0 },
+        {  1,  0,  0 },
+        {  0,  0, -1 },
+        {  0,  0,  1 }
+    };
+
+    for (int i = 0; i < 7; ++i) {
+        FluidCoord candidateCoord = {
+            worldX + directions[i][0],
+            worldY + directions[i][1],
+            worldZ + directions[i][2]
+        };
+
+        FluidCellRef candidate;
+
+        if (!fluidFindCell(world, candidateCoord, &candidate))
+            continue;
+
+        /* Only create active fluid in genuinely empty air. */
+        if (candidate.block.type != BLOCK_AIR)
+            continue;
+
+        if (!voxelFluidIsEmpty(candidate.fluid))
+            continue;
+
+        uint16_t capacity = fluidGetCapacity(candidate.block);
+
+        if (capacity == 0)
+            continue;
+
+        bool foundStaticWater = false;
+
+        for (int d = 1; d < 7; ++d) {
+            FluidCoord neighborCoord = {
+                candidateCoord.x + directions[d][0],
+                candidateCoord.y + directions[d][1],
+                candidateCoord.z + directions[d][2]
+            };
+
+            FluidCellRef neighbor;
+
+            if (!fluidFindCell(world, neighborCoord, &neighbor))
+                continue;
+
+            if (
+                !voxelFluidIsEmpty(neighbor.fluid) &&
+                neighbor.fluid.type == FLUID_WATER &&
+                (neighbor.fluid.flags & FLUID_FLAG_STATIC)
+            ) {
+                foundStaticWater = true;
+                break;
+            }
+        }
+
+        if (!foundStaticWater)
+            continue;
+
+        /*
+         * The static reservoir remains untouched.
+         *
+         * Create a normal, active water source in the exposed
+         * air cell. It can now flow and replenish normally.
+         */
+        uint16_t amount = capacity / 2;
+
+        if (amount == 0)
+            continue;
+
+        FluidCell awakened = {
+            .amount = amount,
+            .type = FLUID_WATER,
+            .flags = FLUID_FLAG_SOURCE
+        };
+
+        if (!voxelCornerSetFluid(
+            candidate.corner,
+            candidate.x,
+            candidate.y,
+            candidate.z,
+            awakened
+        )) {
+            continue;
+        }
+
+        fluidCoordListPush(&activeCells, candidateCoord);
+
+        fluidCoordListPush(
+            &dirtyCorners,
+            (FluidCoord) {
+                fluidFloorDiv32(candidateCoord.x),
+                fluidFloorDiv32(candidateCoord.y),
+                fluidFloorDiv32(candidateCoord.z)
+            }
+        );
+    }
 }

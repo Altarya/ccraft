@@ -5280,6 +5280,13 @@ static bool setTerrainBlock(
     target->hasBlocks = terrainCornerHasBlocks(target);
     voxelCornerReleaseIfEmpty(target);
 
+    fluidSimulationWakeBlock(
+        &theWorld,
+        worldX,
+        worldY,
+        worldZ
+    );
+
     return true;
 }
 

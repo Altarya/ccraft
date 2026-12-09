@@ -29,6 +29,14 @@ bool fluidSimulationPopDirtyCorner(
     int64_t *cornerZ
 );
 
+/* Wake static water reservoirs when a player edits nearby terrain. */
+void fluidSimulationWakeBlock(
+    VoxelWorld *world,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+);
+
 void fluidSimulationReset(void);
 
 #endif
