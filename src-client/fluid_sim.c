@@ -1187,17 +1187,6 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
 
         if (plannedMoves.count > 0) {
             const FluidMove *move = &plannedMoves.items[0];
-
-            SDL_Log(
-                "[Fluid] first move: (%lld,%lld,%lld) -> (%lld,%lld,%lld), amount=%u",
-                (long long)move->from.x,
-                (long long)move->from.y,
-                (long long)move->from.z,
-                (long long)move->to.x,
-                (long long)move->to.y,
-                (long long)move->to.z,
-                move->amount
-            );
         }
     }
 

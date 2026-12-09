@@ -83,7 +83,89 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .collidable = true,
         .textureScale = 1.0f,
         .texturePath = "resources/textures/blocks/cloud.png",
-    }
+    },
+
+    [BLOCK_CRYSTAL] = {
+        .opacity = 0.85f,
+        .translucent = true,
+        .occludesOpaque = false,
+        .collidable = true,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/crystal.png",
+    },
+
+    [BLOCK_GLASS] = {
+        .opacity = 1.0f,
+        .translucent = true,
+        .occludesOpaque = false,
+        .collidable = true,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/glass.png",
+    },
+
+    [BLOCK_LANTERN] = {
+        .opacity = 1.0f,
+        .translucent = false,
+        .occludesOpaque = true,
+        .collidable = true,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/lantern.png",
+    },
+
+    [BLOCK_LEAVES] = {
+        .opacity = 1.0f,
+        .translucent = true,
+        .occludesOpaque = false,
+        .collidable = false,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/leaves.png",
+    },
+
+    [BLOCK_MARBLE] = {
+        .opacity = 1.0f,
+        .translucent = false,
+        .occludesOpaque = true,
+        .collidable = true,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/marble.png",
+        .randomTextureRotationMask = VOXEL_RANDOM_ALL_FACES,
+    },
+
+    [BLOCK_PLANKS] = {
+        .opacity = 1.0f,
+        .translucent = false,
+        .occludesOpaque = true,
+        .collidable = true,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/planks.png",
+    },
+
+    [BLOCK_WOOD] = {
+        .opacity = 1.0f,
+        .translucent = false,
+        .occludesOpaque = true,
+        .collidable = true,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/wood.png",
+        .faceTextureSlot = {
+            [VOXEL_FACE_NEG_X] = 0,
+            [VOXEL_FACE_POS_X] = 0,
+            [VOXEL_FACE_NEG_Y] = 1,
+            [VOXEL_FACE_POS_Y] = 1,
+            [VOXEL_FACE_NEG_Z] = 0,
+            [VOXEL_FACE_POS_Z] = 0
+        },
+    },
+
+    [BLOCK_BEDROCK] = {
+        .opacity = 1.0f,
+        .translucent = false,
+        .occludesOpaque = true,
+        .collidable = true,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/bedrock.png",
+        .randomTextureRotationMask = VOXEL_RANDOM_ALL_FACES,
+    },
 };
 
 const VoxelMaterial *voxelGetMaterial(BlockType type)
