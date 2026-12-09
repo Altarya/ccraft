@@ -39,4 +39,11 @@ void fluidSimulationWakeBlock(
 
 void fluidSimulationReset(void);
 
+void fluidSimulationActivateCell(
+    VoxelWorld *world,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+);
+
 #endif

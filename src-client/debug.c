@@ -1,4 +1,5 @@
 #include "debug.h"
+#include "fluid.h"
 #include "physics.h"
 #include "scene.h"
 #include "window.h"
@@ -63,6 +64,12 @@ void debugLoop() {
             break;
         case BLOCK_CLOUD:
             SDL_snprintf(block, 32, "CLOUD");
+            break;
+        case BLOCK_TYPE_COUNT + FLUID_WATER - 1:
+            SDL_snprintf(block, 32, "WATER");
+            break;
+        case BLOCK_TYPE_COUNT + FLUID_STEAM - 1:
+            SDL_snprintf(block, 32, "STEAM");
             break;
         default:
             SDL_snprintf(block, 32, "INVALID");

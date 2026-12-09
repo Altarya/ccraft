@@ -5,7 +5,7 @@
 
 #define TERRAIN_MESH_JOB_CAPACITY        128
 #define TERRAIN_MESH_RESULT_CAPACITY      64
-#define TERRAIN_MESH_MAX_WORKERS           2
+#define TERRAIN_MESH_MAX_WORKERS           4
 #define TERRAIN_MESH_MAX_COLLISION_WORKERS 2
 
 typedef struct {

@@ -2331,6 +2331,14 @@ static bool generateTerrainBlocks(
 
                 const Block block = blocks[index];
 
+                if (
+                    block.shape == BLOCK_SHAPE_SLAB &&
+                    worldY == height &&
+                    height == TERRAIN_SEA_LEVEL
+                ) {
+                    continue;
+                }
+
                 const uint16_t capacity = terrainGetFluidCapacity(
                     block,
                     fluidCapacityCache
@@ -5586,6 +5594,109 @@ static bool setTerrainBlock(
     target->hasBlocks = terrainCornerHasBlocks(target);
     voxelCornerReleaseIfEmpty(target);
 
+    fluidSimulationActivateCell(
+        &theWorld,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    return true;
+}
+
+static bool setTerrainFluid(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    FluidType type
+) {
+    if (
+        type <= FLUID_NONE ||
+        type >= FLUID_TYPE_COUNT
+    ) {
+        return false;
+    }
+
+    const FluidDefinition *definition =
+        voxelFluidGetDefinition(type);
+
+    if (!definition)
+        return false;
+
+    int64_t cornerX;
+    int64_t cornerY;
+    int64_t cornerZ;
+
+    Corner *target = getOrCreateTerrainCorner(
+        worldX,
+        worldY,
+        worldZ,
+        &cornerX,
+        &cornerY,
+        &cornerZ
+    );
+
+    if (!target)
+        return false;
+
+    int localX = (int)(
+        worldX - cornerX * CORNER_SIZE
+    );
+
+    int localY = (int)(
+        worldY - cornerY * CORNER_SIZE
+    );
+
+    int localZ = (int)(
+        worldZ - cornerZ * CORNER_SIZE
+    );
+
+    const size_t index = CORNER_BLOCK_INDEX(
+        localX,
+        localY,
+        localZ
+    );
+
+    Block block = target->blocks
+        ? target->blocks[index]
+        : voxelBlockCreate(BLOCK_AIR);
+
+    /*
+     * Respect the actual geometry's available fluid capacity.
+     * This permits fluids inside suitable partial blocks.
+     */
+    const uint16_t capacity =
+        voxelBlockFluidCapacity(block);
+
+    if (capacity == 0)
+        return false;
+
+    FluidCell current = voxelCornerGetFluid(
+        target,
+        localX,
+        localY,
+        localZ
+    );
+
+    if (!voxelFluidIsEmpty(current))
+        return false;
+
+    FluidCell fluid = {
+        .amount = capacity,
+        .type = (uint8_t)type,
+        .flags = FLUID_FLAG_SOURCE
+    };
+
+    if (!voxelCornerSetFluid(
+        target,
+        localX,
+        localY,
+        localZ,
+        fluid
+    )) {
+        return false;
+    }
+
     fluidSimulationWakeBlock(
         &theWorld,
         worldX,
@@ -5686,6 +5797,41 @@ static bool placeTargetedBlock(
 ) {
     if (!hit || !hit->hit)
         return false;
+
+    if (selectedBlockType >= BLOCK_TYPE_COUNT) {
+        if (createAssembly)
+            return false;
+
+        if (hit->source != VOXEL_SOURCE_TERRAIN)
+            return false;
+
+        FluidType selectedFluid = (FluidType)(
+            selectedBlockType - BLOCK_TYPE_COUNT + 1
+        );
+
+        int64_t targetX = hit->x + hit->normalX;
+        int64_t targetY = hit->y + hit->normalY;
+        int64_t targetZ = hit->z + hit->normalZ;
+
+        int64_t playerX = (int64_t)round(player.position.x);
+        int64_t playerY = (int64_t)round(player.position.y);
+        int64_t playerZ = (int64_t)round(player.position.z);
+
+        if (
+            playerX == targetX &&
+            playerY == targetY &&
+            playerZ == targetZ
+        ) {
+            return true;
+        }
+
+        return setTerrainFluid(
+            targetX,
+            targetY,
+            targetZ,
+            selectedFluid
+        );
+    }
 
     Block selectedBlock = getSelectedBlock(hit);
 
@@ -6441,17 +6587,18 @@ static void inputGame(void *_event) {
                 ) % BLOCK_SHAPE_COUNT;
             }
             else {
-                /* No modifier: material */
-                const int blockCount = BLOCK_TYPE_COUNT - 1;
+                    const int blockCount = BLOCK_TYPE_COUNT - 1;
+                    const int fluidCount = FLUID_TYPE_COUNT - 1;
+                    const int totalCount = blockCount + fluidCount;
 
-                int selected = selectedBlockType - 1;
+                    int selected = selectedBlockType - 1;
 
-                selected = (
-                    selected + direction + blockCount
-                ) % blockCount;
+                    selected = (
+                        selected + direction + totalCount
+                    ) % totalCount;
 
-                selectedBlockType = selected + 1;
-            }
+                    selectedBlockType = selected + 1;
+                }
 
             break;
         }

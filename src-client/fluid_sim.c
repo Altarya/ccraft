@@ -1177,3 +1177,41 @@ void fluidSimulationWakeBlock(
         );
     }
 }
+
+void fluidSimulationActivateCell(
+    VoxelWorld *world,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    if (!world)
+        return;
+
+    FluidCoord coord = {
+        worldX,
+        worldY,
+        worldZ
+    };
+
+    FluidCellRef cell;
+
+    if (!fluidFindCell(world, coord, &cell))
+        return;
+
+    if (voxelFluidIsEmpty(cell.fluid))
+        return;
+
+    if (cell.fluid.flags & FLUID_FLAG_STATIC)
+        return;
+
+    fluidCoordListPush(&activeCells, coord);
+
+    fluidCoordListPush(
+        &dirtyCorners,
+        (FluidCoord) {
+            fluidFloorDiv32(worldX),
+            fluidFloorDiv32(worldY),
+            fluidFloorDiv32(worldZ)
+        }
+    );
+}
