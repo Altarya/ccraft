@@ -3,13 +3,9 @@
 #include "district.h"
 #include "voxel_geometry.h"
 
-#include <SDL3/SDL.h>
-#include <stdlib.h>
-#include <string.h>
-
-#define FLUID_SIM_INTERVAL 0.1f
-#define FLUID_SIM_MAX_STEPS 4
-#define FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP 256
+#define FLUID_SIM_INTERVAL 0.05f
+#define FLUID_SIM_MAX_STEPS 16
+#define FLUID_SIM_MAX_ACTIVE_CELLS_PER_STEP 8198
 
 static size_t activeRead;
 
@@ -554,12 +550,8 @@ static bool fluidPlanMove(
     if (!found)
         return false;
 
-    /*
-     * Difference in fill ratios, scaled to the smaller
-     * cell capacity. Half the difference moves per tick.
-     */
     uint64_t sourceScaled =
-        (uint64_t)source->fluid.amount * bestCapacity;
+        (uint64_t)available * bestCapacity;
 
     uint64_t targetScaled =
         (uint64_t)bestAmount * sourceCapacity;
@@ -918,7 +910,10 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
             if (voxelFluidIsEmpty(cell.fluid))
                 continue;
 
-            fluidPlanMove(world, coord, &cell);
+            bool planned = fluidPlanMove(world, coord, &cell);
+
+            if (!planned && voxelFluidIsSource(cell.fluid))
+                fluidCoordListPush(&nextCells, coord);
         }
 
         size_t appliedMoves = 0;
