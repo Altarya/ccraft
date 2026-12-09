@@ -64,3 +64,12 @@
 [submodule "deps/rlottie"]
 	path = deps/rlottie
 	url = https://github.com/Samsung/rlottie.git
+[submodule "deps/AlphaSounds"]
+	path = deps/AlphaSounds
+	url = https://github.com/mullak99s-Faithful/AlphaSounds.git
+[submodule "deps/Faithful-32x-Java"]
+	path = deps/Faithful-32x-Java
+	url = https://github.com/Faithful-Resource-Pack/Faithful-32x-Java.git
+[submodule "deps/Faithful-32x-Mods"]
+	path = deps/Faithful-32x-Mods
+	url = https://github.com/Faithful-Resource-Pack/Faithful-32x-Mods.git
