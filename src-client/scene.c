@@ -819,6 +819,16 @@ static bool queueTerrainCornerFluidMesh(
     if (!corner || !corner->fluidDirty)
         return true;
 
+    /*
+     * A job already owns a snapshot of this corner.
+     * Remember that another rebuild is needed, rather
+     * than adding another queue entry.
+     */
+    if (corner->fluidInFlight) {
+        corner->fluidResubmit = true;
+        return true;
+    }
+
     if (corner->fluidQueued || terrainFluidMeshQueueFallback)
         return true;
 
@@ -931,6 +941,7 @@ static void processTerrainFluidMeshQueue(size_t maxSubmissions)
         }
 
         corner->fluidInFlight = true;
+        corner->fluidResubmit = false;
 
         ++submitted;
     }
@@ -3325,7 +3336,14 @@ static void processTerrainMeshResults(double budgetMilliseconds)
         if (result.fluidOnly) {
             corner->fluidInFlight = false;
 
+            bool needsResubmit = corner->fluidResubmit;
+            corner->fluidResubmit = false;
+
+            /*
+            * Never upload a mesh built from an outdated snapshot.
+            */
             if (
+                needsResubmit ||
                 result.revision != corner->blockRevision ||
                 result.fluidRevision != corner->fluidRevision ||
                 !corner->fluidDirty
@@ -3344,6 +3362,10 @@ static void processTerrainMeshResults(double budgetMilliseconds)
                 goto check_budget;
             }
 
+            /*
+            * Worker-side mesh generation failed.
+            * Retry using the latest fluid state.
+            */
             if (!result.success) {
                 terrainMeshResultDestroy(&result);
 
@@ -3362,6 +3384,10 @@ static void processTerrainMeshResults(double budgetMilliseconds)
             generatedFluidGPU.vertexBuffer.idx = UINT16_MAX;
             generatedFluidGPU.indexBuffer.idx = UINT16_MAX;
 
+            /*
+            * Upload the replacement mesh before destroying the
+            * currently visible one.
+            */
             if (
                 result.mesh.translucent.indexCount > 0 &&
                 !rendererUploadMesh(

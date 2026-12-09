@@ -176,6 +176,7 @@ typedef struct {
     bool fluidDirty;
     bool fluidQueued;
     bool fluidInFlight;
+    bool fluidResubmit;
 
     bool collisionDirty;
     bool collisionQueued;
