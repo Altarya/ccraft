@@ -537,6 +537,20 @@ static void throwCubeFromCamera(void) {
 #define TERRAIN_DETAIL_FREQUENCY      0.035f
 #define TERRAIN_LAKES_FREQUENCY       0.008f
 
+#define CLOUD_TERRAIN_NOISE_CONTINENTAL  10
+#define CLOUD_TERRAIN_NOISE_FORMATIONS   11
+#define CLOUD_TERRAIN_NOISE_DETAIL       12
+
+#define CLOUD_TERRAIN_BASE_HEIGHT \
+    (CLOUD_LAYER_HEIGHT + 200.0f)
+
+#define CLOUD_TERRAIN_MIN_THICKNESS      192.0f
+#define CLOUD_TERRAIN_THICKNESS_VARIATION 192.0f
+
+#define CLOUD_TERRAIN_CONTINENTAL_FREQUENCY 0.00055f
+#define CLOUD_TERRAIN_FORMATION_FREQUENCY   0.0028f
+#define CLOUD_TERRAIN_DETAIL_FREQUENCY     0.014f
+
 #define TERRAIN_WORKER_COUNT             2
 #define TERRAIN_JOB_QUEUE_CAPACITY       2048
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
@@ -585,6 +599,10 @@ typedef struct {
     uint64_t lastUse;
 
     int64_t heights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+
+    int64_t cloudTopHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+    int64_t cloudBottomHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
+
     bool dynamicWaterColumns[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
 } TerrainHeightCacheEntry;
 
@@ -1180,9 +1198,9 @@ typedef struct {
     bool caveNoiseReady;
 
     float *storage;
-    float *noise2D[5];
+    float *noise2D[8];
     float *noise3D[4];
-    float *scratch;
+    float *scratch; 
 } TerrainNoiseBatch;
 
 static bool terrainNoiseBatchInit(
@@ -1200,7 +1218,7 @@ static bool terrainNoiseBatchInit(
     batch->generator = generator;
 
     const size_t twoDCount =
-        5u * (size_t)TERRAIN_NOISE_GRID_PLANE;
+        8u * (size_t)TERRAIN_NOISE_GRID_PLANE;
 
     const size_t threeDCount =
         4u * (size_t)TERRAIN_NOISE_GRID_VOLUME;
@@ -1220,7 +1238,7 @@ static bool terrainNoiseBatchInit(
 
     float *cursor = batch->storage;
 
-    for (int i = 0; i < 5; ++i) {
+    for (int i = 0; i < 8; ++i) {
         batch->noise2D[i] = cursor;
         cursor += TERRAIN_NOISE_GRID_PLANE;
     }
@@ -1390,6 +1408,36 @@ static bool terrainNoiseBatchGenerateHeight(
         TERRAIN_NOISE_LAKES, 4
     );
 
+    terrainGenerateFractalGrid2D(
+        batch->generator,
+        batch->noise2D[5],
+        batch->scratch,
+        originX, originZ,
+        CLOUD_TERRAIN_CONTINENTAL_FREQUENCY,
+        CLOUD_TERRAIN_NOISE_CONTINENTAL,
+        4
+    );
+
+    terrainGenerateFractalGrid2D(
+        batch->generator,
+        batch->noise2D[6],
+        batch->scratch,
+        originX, originZ,
+        CLOUD_TERRAIN_FORMATION_FREQUENCY,
+        CLOUD_TERRAIN_NOISE_FORMATIONS,
+        4
+    );
+
+    terrainGenerateFractalGrid2D(
+        batch->generator,
+        batch->noise2D[7],
+        batch->scratch,
+        originX, originZ,
+        CLOUD_TERRAIN_DETAIL_FREQUENCY,
+        CLOUD_TERRAIN_NOISE_DETAIL,
+        3
+    );
+
     return true;
 }
 
@@ -1505,13 +1553,39 @@ static size_t terrainNoiseIndex3D(
     ) * TERRAIN_NOISE_GRID_SIZE + x;
 }
 
+static int terrainNoiseBatch2DSlot(uint64_t layer)
+{
+    if (
+        layer >= TERRAIN_NOISE_CONTINENTAL &&
+        layer <= TERRAIN_NOISE_LAKES
+    ) {
+        return (int)(layer - TERRAIN_NOISE_CONTINENTAL);
+    }
+
+    if (
+        layer >= CLOUD_TERRAIN_NOISE_CONTINENTAL &&
+        layer <= CLOUD_TERRAIN_NOISE_DETAIL
+    ) {
+        return 5 + (int)(
+            layer - CLOUD_TERRAIN_NOISE_CONTINENTAL
+        );
+    }
+
+    return -1;
+}
+
 static float terrainNoiseBatch2D(
     const TerrainNoiseBatch *batch,
     uint64_t layer,
     int64_t worldX,
     int64_t worldZ
 ) {
-    return batch->noise2D[layer - TERRAIN_NOISE_CONTINENTAL][
+    int slot = terrainNoiseBatch2DSlot(layer);
+
+    if (!batch || slot < 0 || slot >= 8)
+        return 0.0f;
+
+    return batch->noise2D[slot][
         terrainNoiseIndex2D(batch, worldX, worldZ)
     ];
 }
@@ -1664,6 +1738,63 @@ static int64_t getTerrainHeight(void *generator, int64_t worldX, int64_t worldZ)
     }
 
     return (int64_t)floorf(height);
+}
+
+static void getCloudTerrainHeightsBatch(
+    const TerrainNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldZ,
+    int64_t *outTop,
+    int64_t *outBottom
+) {
+    float continental = terrainNoiseBatch2D(
+        batch,
+        CLOUD_TERRAIN_NOISE_CONTINENTAL,
+        worldX,
+        worldZ
+    );
+
+    float formations = terrainNoiseBatch2D(
+        batch,
+        CLOUD_TERRAIN_NOISE_FORMATIONS,
+        worldX,
+        worldZ
+    );
+
+    float detail = terrainNoiseBatch2D(
+        batch,
+        CLOUD_TERRAIN_NOISE_DETAIL,
+        worldX,
+        worldZ
+    );
+
+    /*
+     * Large formations establish the overall cloudscape.
+     * Medium noise creates hills, ridges and valleys.
+     * Detail adds smaller surface irregularities.
+     */
+    float topHeight =
+        CLOUD_TERRAIN_BASE_HEIGHT +
+        continental * 220.0f +
+        formations * 110.0f +
+        detail * 24.0f;
+
+    /*
+     * The thickness always remains above the minimum.
+     * Formation noise also influences the underside.
+     */
+    float thicknessFactor = terrainClamp01(
+        0.5f + formations * 0.25f
+    );
+
+    float thickness =
+        CLOUD_TERRAIN_MIN_THICKNESS +
+        thicknessFactor * CLOUD_TERRAIN_THICKNESS_VARIATION;
+
+    int64_t top = (int64_t)floorf(topHeight);
+
+    *outTop = top;
+    *outBottom = top - (int64_t)floorf(thickness);
 }
 
 static int64_t getTerrainHeightBatch(
@@ -2151,6 +2282,14 @@ static bool generateTerrainBlocks(
                         baseWorldX + x,
                         baseWorldZ + z
                     );
+
+                getCloudTerrainHeightsBatch(
+                    &noiseBatch,
+                    baseWorldX + x,
+                    baseWorldZ + z,
+                    &heightEntry->cloudTopHeights[index],
+                    &heightEntry->cloudBottomHeights[index]
+                );
             }
         }
 
@@ -2236,16 +2375,32 @@ static bool generateTerrainBlocks(
                 const int64_t height =
                     heights[heightIndex];
 
-                uint8_t blockType = getGeneratedTerrainBlock(
-                    generator,
-                    worldX,
-                    worldY,
-                    worldZ,
-                    height,
-                    hasCaveEligibleTerrain
-                        ? &noiseBatch
-                        : NULL
-                );
+                const int64_t cloudTop =
+                    heightEntry->cloudTopHeights[heightIndex];
+
+                const int64_t cloudBottom =
+                    heightEntry->cloudBottomHeights[heightIndex];
+
+                uint8_t blockType;
+
+                if (
+                    worldY >= cloudBottom &&
+                    worldY <= cloudTop
+                ) {
+                    blockType = BLOCK_CLOUD;
+                }
+                else {
+                    blockType = getGeneratedTerrainBlock(
+                        generator,
+                        worldX,
+                        worldY,
+                        worldZ,
+                        height,
+                        hasCaveEligibleTerrain
+                            ? &noiseBatch
+                            : NULL
+                    );
+                }
 
                 const size_t index = CORNER_INDEX(
                     x + CORNER_PAD,
