@@ -122,7 +122,7 @@ static void createCloudQuad(
     mesh->indices[indexBase + 11] = vertexBase + 0;
 }
 
-bool cloudLayerInit(void)
+bool cloudLayerInit()
 {
     if (cloudInitialized)
         return true;
@@ -213,7 +213,7 @@ bool cloudLayerInit(void)
 
     if (!rendererLoadTexture(
         &cloudTexture,
-        "resources/textures/blocks/cloud.png"
+        "resources/textures/sky/cloud.webp"
     )) {
         SDL_Log("Failed to load cloud.png.");
 
@@ -272,30 +272,58 @@ void cloudLayerUpdate(float dt)
 
     cloudOffset[1] +=
         direction[1] * cloudWindSpeed * dt;
+
+    const float halfField = CLOUD_FIELD_SIZE * 0.5f;
+
+    cloudOffset[0] = fmodf(
+        cloudOffset[0] + halfField,
+        CLOUD_FIELD_SIZE
+    );
+
+    cloudOffset[1] = fmodf(
+        cloudOffset[1] + halfField,
+        CLOUD_FIELD_SIZE
+    );
+
+    if (cloudOffset[0] < 0.0f)
+        cloudOffset[0] += CLOUD_FIELD_SIZE;
+
+    if (cloudOffset[1] < 0.0f)
+        cloudOffset[1] += CLOUD_FIELD_SIZE;
+
+    cloudOffset[0] -= halfField;
+    cloudOffset[1] -= halfField;
 }
 
 void cloudLayerRender(void)
 {
-    if (!cloudInitialized)
+    if (!cloudInitialized || camera.position[1] < -64.0f)
         return;
 
+    vec3 cameraPosition;
+    glm_vec3_copy(camera.position, cameraPosition);
+
+    // Include camera movement offsets.
+    cameraPosition[1] +=
+        camera.bobVertical +
+        camera.landOffset +
+        camera.traversalOffset;
+
+    cameraPosition[0] += camera.right[0] * camera.bobLateral;
+    cameraPosition[2] += camera.right[2] * camera.bobLateral;
+
+    // Keep the cloud field centered around the player.
     vec3 position = {
-        cloudOffset[0],
-        CLOUD_LAYER_HEIGHT - camera.position[1],
-        cloudOffset[1]
+        cloudOffset[0] - cameraPosition[0],
+        CLOUD_LAYER_HEIGHT - cameraPosition[1],
+        cloudOffset[1] - cameraPosition[2]
     };
 
     vec3 rotation = { 0.0f, 0.0f, 0.0f };
     vec3 scale = { 1.0f, 1.0f, 1.0f };
 
     mat4 transform;
-
-    transformMesh(
-        transform,
-        position,
-        rotation,
-        scale
-    );
+    transformMesh(transform, position, rotation, scale);
 
     rendererDrawMeshTranslucent(
         &cloudMesh,

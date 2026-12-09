@@ -102,8 +102,8 @@ int main(int32_t _argc, char** _argv) {
         /* Test Meshes */
         vec4 grey = {0.5f, 0.5f, 0.5f, 1.0f};
         vec4 white = {1.0f, 1.0f, 1.0f, 1.0f};
-        vec4 red   = {1.0f, 0.0f, 0.0f, 1.0f};
-        vec4 green = {0.0f, 1.0f, 0.0f, 1.0f};
+        vec4 red   = {0.5f, 0.0f, 0.0f, 1.0f};
+        vec4 green = {0.0f, 0.5f, 0.0f, 1.0f};
 
         Mesh cubeCPU = primitiveCube(2.0f, white);
 
@@ -173,8 +173,8 @@ int main(int32_t _argc, char** _argv) {
             }
             gameSceneList[gameState].tick();
 
-            bgfx_set_view_clear(GAME_VIEW, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x5994FFFF, 1.0f, 0);
-            bgfx_set_view_clear(GAME_EFFECTS_VIEW, BGFX_CLEAR_NONE, 0x5994FFFF, 1.0f, 0);
+            bgfx_set_view_clear(GAME_VIEW, BGFX_CLEAR_COLOR|BGFX_CLEAR_DEPTH, 0x555555FF, 1.0f, 0);
+            bgfx_set_view_clear(GAME_EFFECTS_VIEW, BGFX_CLEAR_NONE, 0x00000000, 1.0f, 0);
             bgfx_set_view_clear(GUI_VIEW, BGFX_CLEAR_DEPTH, 0x00000000, 1.0f, 0);
 
             bgfx_set_view_rect(GAME_VIEW, 0, 0, (uint16_t)width, (uint16_t)height, 0.0f, 1.0f);

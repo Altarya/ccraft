@@ -1184,14 +1184,6 @@ void fluidSimulationUpdate(VoxelWorld *world, float dt)
         }
 
     if (simulationTick % 10 == 0) {
-        SDL_Log(
-            "[Fluid] tick=%llu active=%zu planned=%zu applied=%zu next=%zu",
-            (unsigned long long)simulationTick,
-            activeCells.count,
-            plannedMoves.count,
-            appliedMoves,
-            nextCells.count
-        );
 
         if (plannedMoves.count > 0) {
             const FluidMove *move = &plannedMoves.items[0];

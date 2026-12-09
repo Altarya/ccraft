@@ -3,13 +3,13 @@
 
 #include "renderer.h"
 
-#define CLOUD_LAYER_HEIGHT       5000.0f
-#define CLOUD_PARTICLE_COUNT     512
-#define CLOUD_FIELD_SIZE         8192.0f
-#define CLOUD_MIN_SIZE           120.0f
-#define CLOUD_MAX_SIZE           350.0f
-#define CLOUD_LAYER_COUNT        5
-#define CLOUD_LAYER_THICKNESS    120.0f
+#define CLOUD_LAYER_HEIGHT     2500.0f
+#define CLOUD_FIELD_SIZE       20000.0f
+#define CLOUD_PARTICLE_COUNT   4096
+#define CLOUD_MIN_SIZE         800.0f
+#define CLOUD_MAX_SIZE         5000.0f
+#define CLOUD_LAYER_COUNT      5
+#define CLOUD_LAYER_THICKNESS  120.0f
 
 extern float cloudWindSpeed;
 extern vec2 cloudWindDirection;
