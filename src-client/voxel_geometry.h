@@ -85,5 +85,6 @@ bool voxelSetMaterialFaceRandomRotation(BlockType type, VoxelFace face, bool ena
 uint16_t voxelBlockSolidVolume(Block block);
 uint16_t voxelBlockFluidCapacity(Block block);
 bool voxelBuildMeshFromBlocksAndFluids(const Block blocks[CORNER_PADDED_VOLUME], const FluidCell fluids[CORNER_PADDED_VOLUME], VoxelMesh *out, bool buildCollisionMesh);
+bool voxelBuildFluidMeshFromBlocksAndFluids(const Block blocks[CORNER_PADDED_VOLUME], const FluidCell fluids[CORNER_PADDED_VOLUME], VoxelMesh *out);
 
 #endif

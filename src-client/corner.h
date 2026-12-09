@@ -157,25 +157,31 @@ typedef struct {
 
     GPUMesh opaqueGpuMesh;
     GPUMesh translucentGpuMesh;
+    GPUMesh fluidGpuMesh;
 
     b3BodyId physicsBody;
     b3MeshData *physicsMesh;
 
     uint64_t blockRevision;
     uint64_t meshRevision;
+
     uint64_t fluidRevision;
+    uint64_t fluidMeshRevision;
 
     bool dirty;
     bool meshQueued;
     bool meshInFlight;
     bool meshPriority;
 
+    bool fluidDirty;
+    bool fluidQueued;
+    bool fluidInFlight;
+
     bool collisionDirty;
     bool collisionQueued;
 
     bool hasBlocks;
     bool hasFluids;
-    bool fluidDirty;
 } Corner;
 
 Corner *voxelCornerInit(void);

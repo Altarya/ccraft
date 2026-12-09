@@ -562,6 +562,7 @@ typedef struct {
     Block *blocks;
     FluidCell *fluids;
     VoxelMesh mesh;
+    VoxelMesh fluidMesh;
 
     bool hasBlocks;
     bool hasFluids;
@@ -717,6 +718,7 @@ static void terrainFreeResult(TerrainResult *result)
     SDL_free(result->fluids);
 
     voxelMeshDestroy(&result->mesh);
+    voxelMeshDestroy(&result->fluidMesh);
 
     SDL_memset(result, 0, sizeof(*result));
 }
@@ -728,6 +730,12 @@ static size_t terrainMeshQueueRead = 0;
 static size_t terrainMeshQueueCount = 0;
 static size_t terrainMeshQueueCapacity = 0;
 static bool terrainMeshQueueFallback = false;
+
+static TerrainCoord *terrainFluidMeshQueue = NULL;
+static size_t terrainFluidMeshQueueRead = 0;
+static size_t terrainFluidMeshQueueCount = 0;
+static size_t terrainFluidMeshQueueCapacity = 0;
+static bool terrainFluidMeshQueueFallback = false;
 
 static bool queueTerrainCornerMesh(
     Corner *corner,
@@ -800,6 +808,137 @@ static bool queueTerrainCornerMesh(
     corner->meshQueued = true;
 
     return true;
+}
+
+static bool queueTerrainCornerFluidMesh(
+    Corner *corner,
+    int64_t x,
+    int64_t y,
+    int64_t z
+) {
+    if (!corner || !corner->fluidDirty)
+        return true;
+
+    if (corner->fluidQueued || terrainFluidMeshQueueFallback)
+        return true;
+
+    if (terrainFluidMeshQueueRead == terrainFluidMeshQueueCount) {
+        terrainFluidMeshQueueRead = 0;
+        terrainFluidMeshQueueCount = 0;
+    }
+
+    if (
+        terrainFluidMeshQueueCount >= terrainFluidMeshQueueCapacity &&
+        terrainFluidMeshQueueRead > 0
+    ) {
+        size_t remaining =
+            terrainFluidMeshQueueCount - terrainFluidMeshQueueRead;
+
+        SDL_memmove(
+            terrainFluidMeshQueue,
+            terrainFluidMeshQueue + terrainFluidMeshQueueRead,
+            remaining * sizeof(TerrainCoord)
+        );
+
+        terrainFluidMeshQueueCount = remaining;
+        terrainFluidMeshQueueRead = 0;
+    }
+
+    if (terrainFluidMeshQueueCount >= terrainFluidMeshQueueCapacity) {
+        size_t newCapacity =
+            terrainFluidMeshQueueCapacity == 0
+                ? 128
+                : terrainFluidMeshQueueCapacity * 2;
+
+        if (
+            newCapacity < terrainFluidMeshQueueCapacity ||
+            newCapacity > SIZE_MAX / sizeof(TerrainCoord)
+        ) {
+            terrainFluidMeshQueueFallback = true;
+            return true;
+        }
+
+        TerrainCoord *newQueue = SDL_realloc(
+            terrainFluidMeshQueue,
+            newCapacity * sizeof(TerrainCoord)
+        );
+
+        if (!newQueue) {
+            terrainFluidMeshQueueFallback = true;
+            return true;
+        }
+
+        terrainFluidMeshQueue = newQueue;
+        terrainFluidMeshQueueCapacity = newCapacity;
+    }
+
+    terrainFluidMeshQueue[terrainFluidMeshQueueCount++] = (TerrainCoord) {
+        .x = x,
+        .y = y,
+        .z = z
+    };
+
+    corner->fluidQueued = true;
+
+    return true;
+}
+
+static void processTerrainFluidMeshQueue(size_t maxSubmissions)
+{
+    if (!theWorldInitialized || !terrainMeshJobs.initialized)
+        return;
+
+    size_t submitted = 0;
+
+    while (
+        terrainFluidMeshQueueRead < terrainFluidMeshQueueCount &&
+        submitted < maxSubmissions
+    ) {
+        TerrainCoord coord =
+            terrainFluidMeshQueue[terrainFluidMeshQueueRead++];
+
+        Corner *corner = findTerrainCorner(coord);
+
+        if (!corner)
+            continue;
+
+        corner->fluidQueued = false;
+
+        if (!corner->fluidDirty || corner->fluidInFlight)
+            continue;
+
+        if (!terrainMeshJobsSubmitFluid(
+            &terrainMeshJobs,
+            (TerrainMeshCoord) {
+                .x = coord.x,
+                .y = coord.y,
+                .z = coord.z
+            },
+            corner->blockRevision,
+            corner->fluidRevision,
+            terrainWorldEpoch,
+            corner->blocks,
+            corner->fluids
+        )) {
+            queueTerrainCornerFluidMesh(
+                corner,
+                coord.x,
+                coord.y,
+                coord.z
+            );
+
+            break;
+        }
+
+        corner->fluidInFlight = true;
+
+        ++submitted;
+    }
+
+    if (terrainFluidMeshQueueRead == terrainFluidMeshQueueCount) {
+        terrainFluidMeshQueueRead = 0;
+        terrainFluidMeshQueueCount = 0;
+    }
 }
 
 // --------------------------------------------------
@@ -2287,13 +2426,20 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
             );
 
             if (result.hasBlocks) {
-                result.meshReady =
-                    voxelBuildMeshFromBlocksAndFluids(
+                bool blockMeshReady = voxelBuildMeshFromBlocks(
+                    result.blocks,
+                    &result.mesh,
+                    true
+                );
+
+                bool fluidMeshReady = blockMeshReady &&
+                    voxelBuildFluidMeshFromBlocksAndFluids(
                         result.blocks,
                         result.fluids,
-                        &result.mesh,
-                        true
+                        &result.fluidMesh
                     );
+
+                result.meshReady = blockMeshReady && fluidMeshReady;
             }
         }
         else {
@@ -3058,7 +3204,7 @@ static void processTerrainMeshQueue(size_t maxSubmissions)
             corner->fluidRevision,
             terrainWorldEpoch,
             corner->blocks,
-            corner->fluids,
+            NULL,
             highPriority
         );
 
@@ -3176,6 +3322,76 @@ static void processTerrainMeshResults(double budgetMilliseconds)
             goto check_budget;
         }
 
+        if (result.fluidOnly) {
+            corner->fluidInFlight = false;
+
+            if (
+                result.revision != corner->blockRevision ||
+                result.fluidRevision != corner->fluidRevision ||
+                !corner->fluidDirty
+            ) {
+                terrainMeshResultDestroy(&result);
+
+                if (corner->fluidDirty) {
+                    queueTerrainCornerFluidMesh(
+                        corner,
+                        coord.x,
+                        coord.y,
+                        coord.z
+                    );
+                }
+
+                goto check_budget;
+            }
+
+            if (!result.success) {
+                terrainMeshResultDestroy(&result);
+
+                queueTerrainCornerFluidMesh(
+                    corner,
+                    coord.x,
+                    coord.y,
+                    coord.z
+                );
+
+                goto check_budget;
+            }
+
+            GPUMesh generatedFluidGPU = {0};
+
+            generatedFluidGPU.vertexBuffer.idx = UINT16_MAX;
+            generatedFluidGPU.indexBuffer.idx = UINT16_MAX;
+
+            if (
+                result.mesh.translucent.indexCount > 0 &&
+                !rendererUploadMesh(
+                    &generatedFluidGPU,
+                    &result.mesh.translucent
+                )
+            ) {
+                terrainMeshResultDestroy(&result);
+
+                queueTerrainCornerFluidMesh(
+                    corner,
+                    coord.x,
+                    coord.y,
+                    coord.z
+                );
+
+                goto check_budget;
+            }
+
+            rendererDestroyMesh(&corner->fluidGpuMesh);
+
+            corner->fluidGpuMesh = generatedFluidGPU;
+            corner->fluidMeshRevision = result.fluidRevision;
+            corner->fluidDirty = false;
+
+            terrainMeshResultDestroy(&result);
+
+            goto check_budget;
+        }
+
         /*
          * From here onward, this is a render result.
          */
@@ -3183,7 +3399,6 @@ static void processTerrainMeshResults(double budgetMilliseconds)
 
         if (
             result.revision != corner->blockRevision ||
-            result.fluidRevision != corner->fluidRevision ||
             !corner->dirty
         ) {
             terrainMeshResultDestroy(&result);
@@ -3276,6 +3491,14 @@ static void terrainMeshQueueShutdown(void) {
     terrainMeshQueueCount = 0;
     terrainMeshQueueCapacity = 0;
     terrainMeshQueueFallback = false;
+
+    SDL_free(terrainFluidMeshQueue);
+
+    terrainFluidMeshQueue = NULL;
+    terrainFluidMeshQueueRead = 0;
+    terrainFluidMeshQueueCount = 0;
+    terrainFluidMeshQueueCapacity = 0;
+    terrainFluidMeshQueueFallback = false;
 }
 
 
@@ -3485,7 +3708,27 @@ static void applyTerrainResult(TerrainResult *result)
             &generatedTranslucentGPU
         );
 
+        GPUMesh generatedFluidGPU = {0};
+
+        generatedFluidGPU.vertexBuffer.idx = UINT16_MAX;
+        generatedFluidGPU.indexBuffer.idx = UINT16_MAX;
+
+        if (
+            uploaded &&
+            result->fluidMesh.translucent.indexCount > 0
+        ) {
+            uploaded = rendererUploadMesh(
+                &generatedFluidGPU,
+                &result->fluidMesh.translucent
+            );
+        }
+
         if (uploaded) {
+            rendererDestroyMesh(&corner->fluidGpuMesh);
+            corner->fluidGpuMesh = generatedFluidGPU;
+
+            corner->fluidMeshRevision = corner->fluidRevision;
+            corner->fluidDirty = false;
             rendererDestroyMesh(&corner->opaqueGpuMesh);
             rendererDestroyMesh(&corner->translucentGpuMesh);
 
@@ -3514,8 +3757,16 @@ static void applyTerrainResult(TerrainResult *result)
             rendererDestroyMesh(&generatedTranslucentGPU);
 
             corner->dirty = true;
+            corner->fluidDirty = true;
 
             queueTerrainCornerMesh(
+                corner,
+                result->coord.x,
+                result->coord.y,
+                result->coord.z
+            );
+
+            queueTerrainCornerFluidMesh(
                 corner,
                 result->coord.x,
                 result->coord.y,
@@ -4237,6 +4488,7 @@ static void ensureTerrainAroundCamera(void) {
     processTerrainResults(centerX, centerY, centerZ);
 
     processTerrainMeshQueue(4);
+    processTerrainFluidMeshQueue(8);
     processTerrainMeshResults(1.5);
 
     processTerrainCollisionQueue(
@@ -4968,6 +5220,12 @@ static void refreshTerrainCornerPadding(
     }
 
     if (changed) {
+        if (
+            corner->hasFluids ||
+            corner->fluidGpuMesh.indexCount > 0
+        ) {
+            corner->fluidDirty = true;
+        }
         corner->dirty = true;
         corner->collisionDirty = true;
         ++corner->blockRevision;
@@ -5061,6 +5319,12 @@ static void refreshTerrainCornerNeighborPadding(
     }
 
     if (changed) {
+        if (
+            targetCorner->hasFluids ||
+            targetCorner->fluidGpuMesh.indexCount > 0
+        ) {
+            targetCorner->fluidDirty = true;
+        }
         targetCorner->dirty = true;
         targetCorner->collisionDirty = true;
         ++targetCorner->blockRevision;
@@ -5090,6 +5354,20 @@ static void refreshTerrainCornerNeighborhood(
             globalCornerY,
             globalCornerZ
         );
+
+        if (
+            sourceCorner->hasFluids ||
+            sourceCorner->fluidGpuMesh.indexCount > 0
+        ) {
+            sourceCorner->fluidDirty = true;
+
+            queueTerrainCornerFluidMesh(
+                sourceCorner,
+                globalCornerX,
+                globalCornerY,
+                globalCornerZ
+            );
+        }
 
         if (sourceCorner->dirty) {
             queueTerrainCornerMesh(
@@ -5140,6 +5418,20 @@ static void refreshTerrainCornerNeighborhood(
                     -dy,
                     -dz
                 );
+
+                if (
+                    neighbor->hasFluids ||
+                    neighbor->fluidGpuMesh.indexCount > 0
+                ) {
+                    neighbor->fluidDirty = true;
+
+                    queueTerrainCornerFluidMesh(
+                        neighbor,
+                        cx,
+                        cy,
+                        cz
+                    );
+                }
 
                 if (neighbor->dirty) {
                     queueTerrainCornerMesh(
@@ -5786,6 +6078,7 @@ static void gameRender(void) {
         ensureTerrainAroundCamera();
     } else {
         processTerrainMeshQueue(4);
+        processTerrainFluidMeshQueue(8);
         processTerrainMeshResults(1.5);
 
         processTerrainCollisionQueue(
@@ -5831,36 +6124,81 @@ static void gameRender(void) {
         for (c_each(cit, CornerMap, district->corners)) {
             Corner *corner = cit.ref->second;
 
-            if (!corner ||
-                (
-                    corner->opaqueGpuMesh.indexCount == 0 &&
-                    corner->translucentGpuMesh.indexCount == 0
-                )
-            ) {
+            if (!corner || corner->opaqueGpuMesh.indexCount == 0)
                 continue;
-            }
 
             vec3 position;
 
-            getCornerWorldPosition(
-                district,
-                corner,
-                position
-            );
+            getCornerWorldPosition(district, corner, position);
 
             if (!cornerInFrustum(position))
                 continue;
 
-            transformMesh(
-                transform,
-                position,
-                rotation,
-                scale
-            );
+            transformMesh(transform, position, rotation, scale);
 
-            const GPUTexture *atlas = voxelAtlasGetTexture();
-            rendererDrawMesh(&corner->opaqueGpuMesh, basicProgram, GAME_VIEW, transform, atlas);
-            rendererDrawMeshTranslucent(&corner->translucentGpuMesh, basicProgram, GAME_VIEW, transform, atlas);
+            rendererDrawMesh(
+                &corner->opaqueGpuMesh,
+                basicProgram,
+                GAME_VIEW,
+                transform,
+                voxelAtlasGetTexture()
+            );
+        }
+    }
+
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner || corner->translucentGpuMesh.indexCount == 0)
+                continue;
+
+            vec3 position;
+
+            getCornerWorldPosition(district, corner, position);
+
+            if (!cornerInFrustum(position))
+                continue;
+
+            transformMesh(transform, position, rotation, scale);
+
+            rendererDrawMeshTranslucent(
+                &corner->translucentGpuMesh,
+                basicProgram,
+                GAME_VIEW,
+                transform,
+                voxelAtlasGetTexture()
+            );
+        }
+    }
+
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner || corner->fluidGpuMesh.indexCount == 0)
+                continue;
+
+            vec3 position;
+
+            getCornerWorldPosition(district, corner, position);
+
+            if (!cornerInFrustum(position))
+                continue;
+
+            transformMesh(transform, position, rotation, scale);
+
+            rendererDrawMeshTranslucent(
+                &corner->fluidGpuMesh,
+                basicProgram,
+                GAME_VIEW,
+                transform,
+                voxelAtlasGetTexture()
+            );
         }
     }
 
@@ -6185,7 +6523,7 @@ static void gameTick(void) {
         });
 
         if (corner) {
-            queueTerrainCornerMesh(
+            queueTerrainCornerFluidMesh(
                 corner,
                 fluidCornerX,
                 fluidCornerY,

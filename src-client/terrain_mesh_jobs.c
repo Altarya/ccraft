@@ -116,7 +116,8 @@ static bool enqueueBackgroundCollision(
         .revision = source->revision,
         .worldEpoch = source->worldEpoch,
         .blocks = snapshot,
-        .fluids = NULL
+        .fluids = NULL,
+        .fluidOnly = false
     };
 
     SDL_LockMutex(jobs->mutex);
@@ -198,23 +199,28 @@ static int SDLCALL terrainMeshWorker(void *userdata)
             .collisionOnly = false
         };
 
-        if (job.blocks) {
-            /*
-             * Implemented in voxel_geometry.c:
-             *
-             * Solid geometry and fluid geometry are generated
-             * into the same VoxelMesh. Collision remains empty.
-             */
-            result.success =
-                voxelBuildMeshFromBlocksAndFluids(
-                    job.blocks,
-                    job.fluids,
-                    &result.mesh,
-                    false
-                );
+        result.fluidOnly = job.fluidOnly;
 
-            if (result.success)
-                enqueueBackgroundCollision(jobs, &job);
+        if (job.blocks) {
+            if (job.fluidOnly) {
+                result.success =
+                    voxelBuildFluidMeshFromBlocksAndFluids(
+                        job.blocks,
+                        job.fluids,
+                        &result.mesh
+                    );
+            }
+            else {
+                result.success =
+                    voxelBuildMeshFromBlocks(
+                        job.blocks,
+                        &result.mesh,
+                        false
+                    );
+
+                if (result.success)
+                    enqueueBackgroundCollision(jobs, &job);
+            }
         }
 
         bool published = publishResult(jobs, &result);
@@ -443,22 +449,18 @@ bool terrainMeshJobsSubmit(
     const FluidCell *fluids,
     bool highPriority
 ) {
+    (void)fluidRevision;
+    (void)fluids;
+
     if (!jobs || !jobs->initialized)
         return false;
 
     const size_t blockBytes =
         CORNER_PADDED_VOLUME * sizeof(Block);
 
-    const size_t fluidBytes =
-        CORNER_PADDED_VOLUME * sizeof(FluidCell);
-
     Block *renderBlocks = blocks
         ? SDL_malloc(blockBytes)
         : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
-
-    FluidCell *renderFluids = fluids
-        ? SDL_malloc(fluidBytes)
-        : NULL;
 
     Block *collisionBlocks = NULL;
 
@@ -468,23 +470,16 @@ bool terrainMeshJobsSubmit(
     if (blocks)
         SDL_memcpy(renderBlocks, blocks, blockBytes);
 
-    if (fluids) {
-        if (!renderFluids)
-            goto fail;
-
-        SDL_memcpy(renderFluids, fluids, fluidBytes);
-    }
-
     if (highPriority) {
-        collisionBlocks = blocks
-            ? SDL_malloc(blockBytes)
-            : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
+        collisionBlocks = SDL_malloc(blockBytes);
 
         if (!collisionBlocks)
             goto fail;
 
         if (blocks)
             SDL_memcpy(collisionBlocks, blocks, blockBytes);
+        else
+            SDL_memset(collisionBlocks, 0, blockBytes);
     }
 
     SDL_LockMutex(jobs->mutex);
@@ -504,10 +499,11 @@ bool terrainMeshJobsSubmit(
     TerrainMeshJob renderJob = {
         .coord = coord,
         .revision = revision,
-        .fluidRevision = fluidRevision,
+        .fluidRevision = 0,
         .worldEpoch = worldEpoch,
         .blocks = renderBlocks,
-        .fluids = renderFluids
+        .fluids = NULL,
+        .fluidOnly = false
     };
 
     if (!pushJob(
@@ -523,25 +519,34 @@ bool terrainMeshJobsSubmit(
     }
 
     renderBlocks = NULL;
-    renderFluids = NULL;
 
     if (highPriority) {
         TerrainMeshJob collisionJob = {
             .coord = coord,
             .revision = revision,
+            .fluidRevision = 0,
             .worldEpoch = worldEpoch,
             .blocks = collisionBlocks,
-            .fluids = NULL
+            .fluids = NULL,
+            .fluidOnly = false
         };
 
-        pushJob(
+        if (!pushJob(
             jobs->collisionJobs,
             &jobs->collisionRead,
             &jobs->collisionWrite,
             &jobs->collisionCount,
             collisionJob,
             true
-        );
+        )) {
+            /*
+             * This should be impossible because capacity was checked
+             * while holding the same mutex. Keep this defensive path
+             * so a failed collision submission cannot leak its snapshot.
+             */
+            SDL_UnlockMutex(jobs->mutex);
+            goto fail;
+        }
 
         collisionBlocks = NULL;
 
@@ -556,10 +561,93 @@ bool terrainMeshJobsSubmit(
 
 fail:
     SDL_free(renderBlocks);
-    SDL_free(renderFluids);
     SDL_free(collisionBlocks);
 
     return false;
+}
+
+bool terrainMeshJobsSubmitFluid(
+    TerrainMeshJobs *jobs,
+    TerrainMeshCoord coord,
+    uint64_t revision,
+    uint64_t fluidRevision,
+    uint64_t worldEpoch,
+    const Block *blocks,
+    const FluidCell *fluids
+) {
+    if (!jobs || !jobs->initialized)
+        return false;
+
+    const size_t blockBytes =
+        CORNER_PADDED_VOLUME * sizeof(Block);
+
+    const size_t fluidBytes =
+        CORNER_PADDED_VOLUME * sizeof(FluidCell);
+
+    Block *blockCopy = blocks
+        ? SDL_malloc(blockBytes)
+        : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
+
+    FluidCell *fluidCopy = fluids
+        ? SDL_malloc(fluidBytes)
+        : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(FluidCell));
+
+    if (!blockCopy || !fluidCopy) {
+        SDL_free(blockCopy);
+        SDL_free(fluidCopy);
+        return false;
+    }
+
+    if (blocks)
+        SDL_memcpy(blockCopy, blocks, blockBytes);
+
+    if (fluids)
+        SDL_memcpy(fluidCopy, fluids, fluidBytes);
+
+    SDL_LockMutex(jobs->mutex);
+
+    if (
+        !jobs->running ||
+        jobs->jobCount >= TERRAIN_MESH_JOB_CAPACITY
+    ) {
+        SDL_UnlockMutex(jobs->mutex);
+
+        SDL_free(blockCopy);
+        SDL_free(fluidCopy);
+
+        return false;
+    }
+
+    TerrainMeshJob job = {
+        .coord = coord,
+        .revision = revision,
+        .fluidRevision = fluidRevision,
+        .worldEpoch = worldEpoch,
+        .blocks = blockCopy,
+        .fluids = fluidCopy,
+        .fluidOnly = true
+    };
+
+    if (!pushJob(
+        jobs->jobs,
+        &jobs->jobRead,
+        &jobs->jobWrite,
+        &jobs->jobCount,
+        job,
+        true
+    )) {
+        SDL_UnlockMutex(jobs->mutex);
+
+        freeJob(&job);
+
+        return false;
+    }
+
+    SDL_SignalCondition(jobs->jobCondition);
+
+    SDL_UnlockMutex(jobs->mutex);
+
+    return true;
 }
 
 bool terrainMeshJobsPoll(

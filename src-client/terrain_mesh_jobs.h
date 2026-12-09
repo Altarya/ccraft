@@ -22,8 +22,9 @@ typedef struct {
     uint64_t worldEpoch;
 
     Block *blocks;
-
     FluidCell *fluids;
+
+    bool fluidOnly;
 } TerrainMeshJob;
 
 typedef struct {
@@ -37,6 +38,7 @@ typedef struct {
 
     bool success;
     bool collisionOnly;
+    bool fluidOnly;
 } TerrainMeshResult;
 
 typedef struct {
@@ -73,7 +75,7 @@ typedef struct {
 } TerrainMeshJobs;
 
 bool terrainMeshJobsInit(TerrainMeshJobs *jobs, int workerCount);
-
+bool terrainMeshJobsSubmitFluid(TerrainMeshJobs *jobs, TerrainMeshCoord coord, uint64_t revision, uint64_t fluidRevision, uint64_t worldEpoch, const Block *blocks, const FluidCell *fluids);
 bool terrainMeshJobsSubmit(TerrainMeshJobs *jobs, TerrainMeshCoord coord, uint64_t revision, uint64_t fluidRevision, uint64_t worldEpoch, const Block *blocks, const FluidCell *fluids, bool highPriority);
 bool terrainMeshJobsPoll(TerrainMeshJobs *jobs, TerrainMeshResult *result);
 void terrainMeshResultDestroy(TerrainMeshResult *result);

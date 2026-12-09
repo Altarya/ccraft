@@ -4381,11 +4381,10 @@ static bool buildFluidCellSurface(
     return true;
 }
 
-bool voxelBuildMeshFromBlocksAndFluids(
+bool voxelBuildFluidMeshFromBlocksAndFluids(
     const Block blocks[CORNER_PADDED_VOLUME],
     const FluidCell fluids[CORNER_PADDED_VOLUME],
-    VoxelMesh *out,
-    bool buildCollisionMesh
+    VoxelMesh *out
 ) {
     if (!out)
         return false;
@@ -4400,19 +4399,6 @@ bool voxelBuildMeshFromBlocksAndFluids(
 
     if (!fluids)
         fluids = emptyFluids;
-
-    /*
-     * Build the ordinary solid geometry first.
-     * Collision geometry is generated exclusively from blocks.
-     */
-    if (!voxelBuildMeshInternal(
-        blocks,
-        out,
-        true,
-        buildCollisionMesh
-    )) {
-        return false;
-    }
 
     FluidQuadList fluidQuads = {0};
 
@@ -4470,11 +4456,6 @@ bool voxelBuildMeshFromBlocksAndFluids(
                     &space,
                     &occupancy
                 )) {
-                    /*
-                     * An invalid fluid amount or an occupancy
-                     * calculation failure must not silently
-                     * discard volume.
-                     */
                     goto fail;
                 }
 
@@ -4503,34 +4484,9 @@ bool voxelBuildMeshFromBlocksAndFluids(
 
     SDL_free(fluidQuads.items);
     fluidQuads.items = NULL;
-    fluidQuads.count = 0;
-    fluidQuads.capacity = 0;
 
-    /*
-     * Merge fluid geometry into the translucent render mesh.
-     * Existing solid translucent geometry remains intact.
-     */
-    if (fluidBuilder.mesh.vertexCount > 0) {
-        GeometryBuilder combined = {
-            .mesh = out->translucent,
-            .vertexCapacity = out->translucent.vertexCount,
-            .indexCapacity = out->translucent.indexCount,
-            .alpha = 1.0f
-        };
-
-        if (!appendMesh(
-            &combined,
-            &fluidBuilder.mesh,
-            0.0f, 0.0f, 0.0f
-        )) {
-            out->translucent = combined.mesh;
-            goto fail;
-        }
-
-        out->translucent = combined.mesh;
-    }
-
-    voxelGeometryDestroy(&fluidBuilder.mesh);
+    out->translucent = fluidBuilder.mesh;
+    memset(&fluidBuilder.mesh, 0, sizeof(fluidBuilder.mesh));
 
     return true;
 
@@ -4540,4 +4496,67 @@ fail:
     voxelMeshDestroy(out);
 
     return false;
+}
+
+
+bool voxelBuildMeshFromBlocksAndFluids(
+    const Block blocks[CORNER_PADDED_VOLUME],
+    const FluidCell fluids[CORNER_PADDED_VOLUME],
+    VoxelMesh *out,
+    bool buildCollisionMesh
+) {
+    if (!out)
+        return false;
+
+    memset(out, 0, sizeof(*out));
+
+    static const Block emptyBlocks[CORNER_PADDED_VOLUME] = {0};
+
+    if (!blocks)
+        blocks = emptyBlocks;
+
+    if (!voxelBuildMeshFromBlocks(
+        blocks,
+        out,
+        buildCollisionMesh
+    )) {
+        return false;
+    }
+
+    VoxelMesh fluidMesh = {0};
+
+    if (!voxelBuildFluidMeshFromBlocksAndFluids(
+        blocks,
+        fluids,
+        &fluidMesh
+    )) {
+        voxelMeshDestroy(out);
+        return false;
+    }
+
+    if (fluidMesh.translucent.vertexCount > 0) {
+        GeometryBuilder combined = {
+            .mesh = out->translucent,
+            .vertexCapacity = out->translucent.vertexCount,
+            .indexCapacity = out->translucent.indexCount,
+            .alpha = 1.0f
+        };
+
+        if (!appendMesh(
+            &combined,
+            &fluidMesh.translucent,
+            0.0f, 0.0f, 0.0f
+        )) {
+            out->translucent = combined.mesh;
+            voxelMeshDestroy(&fluidMesh);
+            voxelMeshDestroy(out);
+            return false;
+        }
+
+        out->translucent = combined.mesh;
+    }
+
+    voxelMeshDestroy(&fluidMesh);
+
+    return true;
 }

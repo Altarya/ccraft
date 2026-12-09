@@ -31,6 +31,9 @@ Corner *voxelCornerInit(void)
     corner->fluidDirty = false;
     corner->fluidRevision = 1;
 
+    corner->fluidGpuMesh.vertexBuffer.idx = UINT16_MAX;
+    corner->fluidGpuMesh.indexBuffer.idx = UINT16_MAX;
+
     CUC++;
 
     return corner;
@@ -48,6 +51,7 @@ void voxelCornerDestroy(Corner *corner)
 
     rendererDestroyMesh(&corner->opaqueGpuMesh);
     rendererDestroyMesh(&corner->translucentGpuMesh);
+    rendererDestroyMesh(&corner->fluidGpuMesh);
     voxelMeshDestroy(&corner->mesh);
     SDL_free(corner->blocks);
     SDL_free(corner->fluids);
@@ -312,7 +316,6 @@ bool voxelCornerSetFluid(
     if (!voxelFluidIsEmpty(fluid)) corner->hasFluids = true;
     corner->fluidDirty = true;
     ++corner->fluidRevision;
-    corner->dirty = true;
 
     if (voxelFluidIsEmpty(fluid))
         voxelCornerReleaseFluidsIfEmpty(corner);
