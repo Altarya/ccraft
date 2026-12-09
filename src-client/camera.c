@@ -434,3 +434,27 @@ double getCameraYaw(vec3 _dir) {
 double getCameraPitch(vec3 _dir) {
     return glm_deg(asinf(-_dir[1]));
 }
+
+void updateEffectsView() {
+    vec3 cameraEye;
+
+    glm_vec3_copy(camera.position, cameraEye);
+
+    cameraEye[1] +=
+        camera.bobVertical +
+        camera.landOffset +
+        camera.traversalOffset;
+
+    cameraEye[0] += camera.right[0] * camera.bobLateral;
+    cameraEye[2] += camera.right[2] * camera.bobLateral;
+
+    mat4 relativeView;
+
+    glm_mat4_copy(camera.view, relativeView);
+
+    relativeView[3][0] = 0.0f;
+    relativeView[3][1] = 0.0f;
+    relativeView[3][2] = 0.0f;
+
+    bgfx_set_view_transform(GAME_EFFECTS_VIEW, &relativeView[0][0], &camera.proj[0][0]);
+}

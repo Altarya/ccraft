@@ -68,5 +68,6 @@ void cameraOnTraversalStart(float duration, bool vault);
 void cameraOnLand(float impactSpeed);
 double getCameraYaw(vec3 _dir);
 double getCameraPitch(vec3 _dir);
+void updateEffectsView();
 
 #endif

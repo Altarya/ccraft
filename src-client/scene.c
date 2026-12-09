@@ -16,6 +16,7 @@
 #include "terrain_mesh_jobs.h"
 #include "voxel_atlas.h"
 #include "fluid_sim.h"
+#include "cloud_layer.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -6091,6 +6092,16 @@ static void gameLoad(void) {
         lua_setglobal(LuaVM.Lua, "hudDocument");
         doFileLua("./resources/scripts/hud.lua");
     }
+
+    cloudWindSpeed = 5.0f;
+
+    // Wind moving toward positive X.
+    cloudWindDirection[0] = 1.0f;
+    cloudWindDirection[1] = 0.0f;
+
+    // Wind moving toward positive Z.
+    cloudWindDirection[0] = 0.0f;
+    cloudWindDirection[1] = 1.0f;
 }
 
 static void gameUnload(void) {
@@ -6133,6 +6144,8 @@ static void gameUnload(void) {
 
     destroyPhysicsTestScene();
     physicsDestroy();
+
+    cloudLayerShutdown();
 
     gameSceneList[MAIN_MENU].load();
 }
@@ -6206,6 +6219,9 @@ static void setupLoad(void) {
      * work until the playable bubble is fully meshed and collidable.
      */
     ensureTerrainAroundCamera();
+
+    if (!cloudLayerInit())
+        SDL_Log("Cloud layer initialization failed.");
 
     terrainGenEnabled = true;
 }
@@ -6380,6 +6396,8 @@ static void gameRender(void) {
             );
         }
     }
+
+    cloudLayerRender();
 
     selectionRender(&voxelSelection);
 
@@ -6754,6 +6772,10 @@ static void gameTick(void) {
 
         cameraUpdateEffects(dt, 0.0f, false, false, false, false);
     }
+
+    cloudLayerUpdate(
+        (float)frameDelta / 1000000000.0f
+    );
 
     doFileLua("./resources/scripts/tickUpdate.lua");
 }
