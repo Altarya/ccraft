@@ -64,22 +64,33 @@ void debugLoop() {
             break;
         case BLOCK_CLOUD:
             SDL_snprintf(block, 32, "CLOUD");
+            break;
         case BLOCK_CRYSTAL:
             SDL_snprintf(block, 32, "CRYSTAL");
+            break;
         case BLOCK_GLASS:
             SDL_snprintf(block, 32, "GLASS");
+            break;
         case BLOCK_LANTERN:
             SDL_snprintf(block, 32, "LANTERN");
+            break;
         case BLOCK_LEAVES:
             SDL_snprintf(block, 32, "LEAVES");
+            break;
         case BLOCK_MARBLE:
             SDL_snprintf(block, 32, "MARBLE");
+            break;
         case BLOCK_PLANKS:
             SDL_snprintf(block, 32, "PLANKS");
+            break;
         case BLOCK_WOOD:
             SDL_snprintf(block, 32, "WOOD");
+            break;
         case BLOCK_BEDROCK:
             SDL_snprintf(block, 32, "BEDROCK");
+            break;
+        case BLOCK_THICK_CLOUD:
+            SDL_snprintf(block, 32, "THICK CLOUD");
             break;
         case BLOCK_TYPE_COUNT + FLUID_WATER - 1:
             SDL_snprintf(block, 32, "WATER");

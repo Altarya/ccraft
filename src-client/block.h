@@ -49,21 +49,8 @@ typedef enum {
 #define BLOCK_ROT_YAW_MASK    0x03u
 #define BLOCK_ROT_FLIP_Y_MASK 0x04u
 
-/*
- * Compact block representation.
- *
- * Total: 21 bits of data, stored in a 32-bit allocation unit.
- *
- * type:     3 bits
- * shape:    3 bits
- * width:    4 bits
- * height:   4 bits
- * depth:    4 bits
- * rotation: 3 bits
- * reserved: 11 bits
- */
 typedef struct {
-    unsigned int type     : 3;
+    unsigned int type     : 4;
     unsigned int shape    : 3;
 
     unsigned int width    : 4;
@@ -72,11 +59,14 @@ typedef struct {
 
     unsigned int rotation : 3;
 
-    unsigned int reserved : 11;
+    unsigned int reserved : 10;
 } Block;
 
 _Static_assert(sizeof(Block) == 4,
     "Block must occupy exactly 4 bytes");
+
+_Static_assert(BLOCK_TYPE_COUNT <= (1u << 4),
+    "Block type field is too small for BLOCK_TYPE_COUNT");
 
 static inline BlockRotation blockYawRotation(Block block)
 {
