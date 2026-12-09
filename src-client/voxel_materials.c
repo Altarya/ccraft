@@ -166,6 +166,15 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .texturePath = "resources/textures/blocks/bedrock.png",
         .randomTextureRotationMask = VOXEL_RANDOM_ALL_FACES,
     },
+
+    [BLOCK_THICK_CLOUD] = {
+        .opacity = 1.0f,
+        .translucent = false,
+        .occludesOpaque = true,
+        .collidable = true,
+        .textureScale = 1.0f,
+        .texturePath = "resources/textures/blocks/thick_cloud.png",
+    },
 };
 
 const VoxelMaterial *voxelGetMaterial(BlockType type)

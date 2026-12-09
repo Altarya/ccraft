@@ -122,6 +122,18 @@ static void createCloudQuad(
     mesh->indices[indexBase + 11] = vertexBase + 0;
 }
 
+static float cloudSmoothstep(
+    float edge0,
+    float edge1,
+    float value
+) {
+    float t = (value - edge0) / (edge1 - edge0);
+
+    t = fmaxf(0.0f, fminf(1.0f, t));
+
+    return t * t * (3.0f - 2.0f * t);
+}
+
 bool cloudLayerInit()
 {
     if (cloudInitialized)
@@ -297,7 +309,7 @@ void cloudLayerUpdate(float dt)
 
 void cloudLayerRender(void)
 {
-    if (!cloudInitialized || camera.position[1] < -64.0f)
+    if (!cloudInitialized)
         return;
 
     vec3 cameraPosition;
@@ -312,6 +324,44 @@ void cloudLayerRender(void)
     cameraPosition[0] += camera.right[0] * camera.bobLateral;
     cameraPosition[2] += camera.right[2] * camera.bobLateral;
 
+    /*
+     * Fade out when approaching the cloud terrain.
+     *
+     * Fully visible below CLOUD_LAYER_HEIGHT -
+     * CLOUD_PARTICLE_FADE_DISTANCE.
+     *
+     * Completely invisible at CLOUD_LAYER_HEIGHT
+     * and above.
+     */
+    const float cloudFadeStart =
+        CLOUD_LAYER_HEIGHT - CLOUD_PARTICLE_FADE_DISTANCE;
+
+    const float cloudFade = 1.0f - cloudSmoothstep(
+        cloudFadeStart,
+        CLOUD_LAYER_HEIGHT,
+        cameraPosition[1]
+    );
+
+    /*
+     * Fade out when descending underground.
+     *
+     * Fully invisible at CLOUD_PARTICLE_UNDERGROUND_END
+     * and fully visible at CLOUD_PARTICLE_UNDERGROUND_START.
+     */
+    const float undergroundFade = cloudSmoothstep(
+        CLOUD_PARTICLE_UNDERGROUND_END,
+        CLOUD_PARTICLE_UNDERGROUND_START,
+        cameraPosition[1]
+    );
+
+    /*
+     * Both conditions must permit visibility.
+     */
+    const float alpha = cloudFade * undergroundFade;
+
+    if (alpha <= 0.001f)
+        return;
+
     // Keep the cloud field centered around the player.
     vec3 position = {
         cloudOffset[0] - cameraPosition[0],
@@ -325,12 +375,13 @@ void cloudLayerRender(void)
     mat4 transform;
     transformMesh(transform, position, rotation, scale);
 
-    rendererDrawMeshTranslucent(
+    rendererDrawMeshTranslucentAlpha(
         &cloudMesh,
         basicProgram,
         GAME_EFFECTS_VIEW,
         transform,
-        &cloudTexture
+        &cloudTexture,
+        alpha
     );
 }
 

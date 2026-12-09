@@ -10,6 +10,9 @@
 #define CLOUD_MAX_SIZE         5000.0f
 #define CLOUD_LAYER_COUNT      5
 #define CLOUD_LAYER_THICKNESS  120.0f
+#define CLOUD_PARTICLE_FADE_DISTANCE       2000.0f
+#define CLOUD_PARTICLE_UNDERGROUND_START  -16.0f
+#define CLOUD_PARTICLE_UNDERGROUND_END    -192.0f
 
 extern float cloudWindSpeed;
 extern vec2 cloudWindDirection;

@@ -4,6 +4,8 @@ $input v_normal, v_texcoord0, v_texcoord1, v_color0
 
 SAMPLER2D(s_texColor, 0);
 
+uniform vec4 u_meshParams;
+
 void main()
 {
     vec3 normal = normalize(v_normal);
@@ -26,6 +28,6 @@ void main()
 
     gl_FragColor = vec4(
         tex_color.rgb * lighting,
-        tex_color.a
+        tex_color.a * u_meshParams.x
     ) * v_color0;
 }

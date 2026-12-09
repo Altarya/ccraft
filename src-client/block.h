@@ -17,6 +17,7 @@ typedef enum {
     BLOCK_PLANKS,
     BLOCK_WOOD,
     BLOCK_BEDROCK,
+    BLOCK_THICK_CLOUD,
     BLOCK_TYPE_COUNT
 } BlockType;
 

@@ -24,6 +24,7 @@ typedef struct {
 extern bgfx_vertex_layout_t vertexLayout;
 extern bgfx_program_handle_t basicProgram;
 extern bgfx_uniform_handle_t textureSampler;
+extern bgfx_uniform_handle_t meshParamsUniform;
 extern GPUTexture testTexture;
 
 bgfx_shader_handle_t loadShader(const char *path);
@@ -32,6 +33,7 @@ void transformMesh(mat4 out, vec3 position, vec3 rotation, vec3 scale);
 bool rendererUploadMesh(GPUMesh* gpu, const Mesh* mesh);
 void rendererDestroyMesh(GPUMesh* gpu);
 void rendererDrawMeshTranslucent(const GPUMesh *mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture);
+void rendererDrawMeshTranslucentAlpha(const GPUMesh *mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture, float alpha);
 void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture);
 bool rendererLoadTexture(GPUTexture *texture, const char *path);
 void rendererDestroyTexture(GPUTexture *texture);

@@ -80,7 +80,7 @@
 - Mining things takes forever aside from the specific components you need for your vehicles
 - Water bodies are not drinkable you need purified water(or a purifier which uses vehicle energy)
 - Vehicles have a limited power capacity and will break down over time
-- Most recipies will require machines or power tools that the player will only be able to scavenge
+- Most recipes will require machines or power tools that the player will only be able to scavenge
 - Districts can only spawn a fixed amount of mobs, after the cap is hit they enter a 7 day cooldown(more than enough time for the player to starve)
 - Sleeping speeds up time, leaving you vulnerable
 

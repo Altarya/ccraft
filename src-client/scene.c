@@ -2016,9 +2016,6 @@ static void terrainShapeExposedBlock(
     if (!voxelBlockHasCollision(*block))
         return;
 
-    if (block->type == BLOCK_CLOUD)
-        return;
-
     if (terrainCountCoveredFaces(blocks, x, y, z) >= 4)
         return;
 
@@ -2387,7 +2384,7 @@ static bool generateTerrainBlocks(
                     worldY >= cloudBottom &&
                     worldY <= cloudTop
                 ) {
-                    blockType = BLOCK_CLOUD;
+                    blockType = BLOCK_THICK_CLOUD;
                 }
                 else {
                     blockType = getGeneratedTerrainBlock(

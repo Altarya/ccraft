@@ -3,6 +3,8 @@
 bgfx_vertex_layout_t vertexLayout = BGFX_INVALID_HANDLE;
 bgfx_program_handle_t basicProgram = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t textureSampler = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t meshParamsUniform = BGFX_INVALID_HANDLE;
+
 GPUTexture testTexture = {0};
 
 static GPUTexture default_white_texture = {
@@ -129,6 +131,15 @@ void rendererInit() {
     );
 
     if (textureSampler.idx == (uint16_t)BGFX_INVALID_HANDLE)
+        return;
+
+    meshParamsUniform = bgfx_create_uniform(
+        "u_meshParams",
+        BGFX_UNIFORM_TYPE_VEC4,
+        1
+    );
+
+    if (meshParamsUniform.idx == (uint16_t)BGFX_INVALID_HANDLE)
         return;
 
     bgfx_vertex_layout_begin(
@@ -308,6 +319,12 @@ void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_v
         );
     }
 
+    const float meshParams[4] = {
+        1.0f, 0.0f, 0.0f, 0.0f
+    };
+
+    bgfx_set_uniform(meshParamsUniform, meshParams, 1);
+
     bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
 }
 
@@ -318,6 +335,24 @@ void rendererDrawMeshTranslucent(
     const mat4 transform,
     const GPUTexture *texture
 ) {
+    rendererDrawMeshTranslucentAlpha(
+        mesh,
+        program,
+        view,
+        transform,
+        texture,
+        1.0f
+    );
+}
+
+void rendererDrawMeshTranslucentAlpha(
+    const GPUMesh *mesh,
+    bgfx_program_handle_t program,
+    bgfx_view_id_t view,
+    const mat4 transform,
+    const GPUTexture *texture,
+    float alpha
+) {
     if (!mesh || !transform)
         return;
 
@@ -327,6 +362,8 @@ void rendererDrawMeshTranslucent(
         mesh->indexCount == 0
     )
         return;
+
+    alpha = fmaxf(0.0f, fminf(1.0f, alpha));
 
     bgfx_set_transform(transform, 1);
 
@@ -343,14 +380,6 @@ void rendererDrawMeshTranslucent(
         mesh->indexCount
     );
 
-    /*
-     * Translucent geometry:
-     *
-     * - Depth testing remains enabled.
-     * - Depth writing is disabled.
-     * - Standard source-alpha blending is enabled.
-     * - Both RGB and alpha are written.
-     */
     bgfx_set_state(
         BGFX_STATE_WRITE_RGB |
         BGFX_STATE_WRITE_A |
@@ -380,6 +409,12 @@ void rendererDrawMeshTranslucent(
             UINT32_MAX
         );
     }
+
+    const float meshParams[4] = {
+        alpha, 0.0f, 0.0f, 0.0f
+    };
+
+    bgfx_set_uniform(meshParamsUniform, meshParams, 1);
 
     bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
 }
@@ -505,6 +540,11 @@ void rendererShutdown() {
     if (textureSampler.idx != (uint16_t)BGFX_INVALID_HANDLE) {
         bgfx_destroy_uniform(textureSampler);
         textureSampler.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    }
+
+    if (meshParamsUniform.idx != (uint16_t)BGFX_INVALID_HANDLE) {
+        bgfx_destroy_uniform(meshParamsUniform);
+        meshParamsUniform.idx = (uint16_t)BGFX_INVALID_HANDLE;
     }
 
     // Default white texture

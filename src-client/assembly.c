@@ -45,6 +45,46 @@ static const BlockPhysicsProperties blockPhysicsProperties[BLOCK_TYPE_COUNT] = {
         .collidable = true,
         .cancelsGravity = false
     },
+    [BLOCK_CRYSTAL] = {
+        .density = 1.3f,
+        .collidable = true,
+        .cancelsGravity = false
+    },
+    [BLOCK_GLASS] = {
+        .density = 0.9f,
+        .collidable = true,
+        .cancelsGravity = false
+    },
+    [BLOCK_LANTERN] = {
+        .density = 0.8f,
+        .collidable = true,
+        .cancelsGravity = false
+    },
+    [BLOCK_LEAVES] = {
+        .density = 0.2f,
+        .collidable = false,
+        .cancelsGravity = false
+    },
+    [BLOCK_MARBLE] = {
+        .density = 2.0f,
+        .collidable = true,
+        .cancelsGravity = false
+    },
+    [BLOCK_PLANKS] = {
+        .density = 0.5f,
+        .collidable = true,
+        .cancelsGravity = false
+    },
+    [BLOCK_WOOD] = {
+        .density = 0.75f,
+        .collidable = true,
+        .cancelsGravity = false
+    },
+    [BLOCK_BEDROCK] = {
+        .density = 8.5f,
+        .collidable = true,
+        .cancelsGravity = false
+    },
     [BLOCK_SAND] = {
         .density = 1.6f,
         .collidable = true,
@@ -54,7 +94,12 @@ static const BlockPhysicsProperties blockPhysicsProperties[BLOCK_TYPE_COUNT] = {
         .density = 1.0f,
         .collidable = true,
         .cancelsGravity = true
-    }
+    },
+    [BLOCK_THICK_CLOUD] = {
+        .density = 1.0f,
+        .collidable = true,
+        .cancelsGravity = true
+    },
 };
 
 // --------------------------------------------------
