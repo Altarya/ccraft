@@ -4022,6 +4022,131 @@ static bool buildFluidCellSurface(
         fluids, cellX, cellY, cellZ + 1, type
     );
 
+        /*
+     * Fast path for flat water in air.
+     *
+     * Air blocks have a uniform fluid volume. If the resulting
+     * occupancy has a flat top and bottom, we can emit one quad
+     * per exposed face instead of 100 micro-quads per face.
+     *
+     * This bypasses FluidQuadList and its global sorting pass.
+     */
+    if (
+        type == FLUID_WATER &&
+        blocks[CORNER_BLOCK_INDEX(cellX, cellY, cellZ)].type == BLOCK_AIR
+    ) {
+        bool flat = true;
+
+        const float surface = top[0][0];
+        const float floor = bottom[0][0];
+
+        for (int z = 0; z < VOXEL_FLUID_GRID_SIZE && flat; ++z) {
+            for (int x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+                if (
+                    fabsf(top[x][z] - surface) > 0.00001f ||
+                    fabsf(bottom[x][z] - floor) > 0.00001f
+                ) {
+                    flat = false;
+                    break;
+                }
+            }
+        }
+
+        /*
+         * Only use this path when all potentially exposed
+         * neighboring block faces are unobstructed.
+         * The block below does not need checking: water has
+         * no lower cap.
+         */
+        bool neighborsAreAir =
+            blocks[CORNER_BLOCK_INDEX(cellX,     cellY + 1, cellZ    )].type == BLOCK_AIR &&
+            blocks[CORNER_BLOCK_INDEX(cellX - 1, cellY,     cellZ    )].type == BLOCK_AIR &&
+            blocks[CORNER_BLOCK_INDEX(cellX + 1, cellY,     cellZ    )].type == BLOCK_AIR &&
+            blocks[CORNER_BLOCK_INDEX(cellX,     cellY,     cellZ - 1)].type == BLOCK_AIR &&
+            blocks[CORNER_BLOCK_INDEX(cellX,     cellY,     cellZ + 1)].type == BLOCK_AIR;
+
+        if (flat && neighborsAreAir && surface > floor) {
+            builder->alpha = material->opacity;
+
+            /*
+             * Top.
+             */
+            if (!hasFluidAbove) {
+                addFluidOrientedQuadImmediate(
+                    builder,
+                    point(cellX,     cellY + surface, cellZ),
+                    point(cellX + 1, cellY + surface, cellZ),
+                    point(cellX + 1, cellY + surface, cellZ + 1),
+                    point(cellX,     cellY + surface, cellZ + 1),
+                    point(cellX + 0.5f, cellY + surface - 0.05f, cellZ + 0.5f),
+                    r, g, blue, texture
+                );
+            }
+
+            /*
+             * Negative X.
+             */
+            if (!hasFluidNegX) {
+                addFluidOrientedQuadImmediate(
+                    builder,
+                    point(cellX, cellY + floor, cellZ),
+                    point(cellX, cellY + floor, cellZ + 1),
+                    point(cellX, cellY + surface, cellZ + 1),
+                    point(cellX, cellY + surface, cellZ),
+                    point(cellX + 0.05f, cellY + (floor + surface) * 0.5f, cellZ + 0.5f),
+                    r, g, blue, texture
+                );
+            }
+
+            /*
+             * Positive X.
+             */
+            if (!hasFluidPosX) {
+                addFluidOrientedQuadImmediate(
+                    builder,
+                    point(cellX + 1, cellY + floor, cellZ + 1),
+                    point(cellX + 1, cellY + floor, cellZ),
+                    point(cellX + 1, cellY + surface, cellZ),
+                    point(cellX + 1, cellY + surface, cellZ + 1),
+                    point(cellX + 0.95f, cellY + (floor + surface) * 0.5f, cellZ + 0.5f),
+                    r, g, blue, texture
+                );
+            }
+
+            /*
+             * Negative Z.
+             */
+            if (!hasFluidNegZ) {
+                addFluidOrientedQuadImmediate(
+                    builder,
+                    point(cellX + 1, cellY + floor, cellZ),
+                    point(cellX,     cellY + floor, cellZ),
+                    point(cellX,     cellY + surface, cellZ),
+                    point(cellX + 1, cellY + surface, cellZ),
+                    point(cellX + 0.5f, cellY + (floor + surface) * 0.5f, cellZ + 0.05f),
+                    r, g, blue, texture
+                );
+            }
+
+            /*
+             * Positive Z.
+             */
+            if (!hasFluidPosZ) {
+                addFluidOrientedQuadImmediate(
+                    builder,
+                    point(cellX,     cellY + floor, cellZ + 1),
+                    point(cellX + 1, cellY + floor, cellZ + 1),
+                    point(cellX + 1, cellY + surface, cellZ + 1),
+                    point(cellX,     cellY + surface, cellZ + 1),
+                    point(cellX + 0.5f, cellY + (floor + surface) * 0.5f, cellZ + 0.95f),
+                    r, g, blue, texture
+                );
+            }
+
+            return !builder->failed;
+        }
+    }
+
     /*
      * Top surface.
      *
