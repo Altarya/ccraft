@@ -551,6 +551,16 @@ static void throwCubeFromCamera(void) {
 #define CLOUD_TERRAIN_FORMATION_FREQUENCY   0.0028f
 #define CLOUD_TERRAIN_DETAIL_FREQUENCY     0.014f
 
+#define FLOATING_TERRAIN_BASE_HEIGHT \
+    (CLOUD_LAYER_HEIGHT + 200.0f)
+
+#define FLOATING_TERRAIN_MAX_RELIEF        72
+#define FLOATING_TERRAIN_MIN_THICKNESS     24
+#define FLOATING_TERRAIN_MAX_THICKNESS     64
+
+#define FLOATING_TERRAIN_LAKE_DEPTH        8
+#define FLOATING_TERRAIN_TREE_CELL_SIZE    16
+
 #define FLOATING_TERRAIN_NOISE_CONTINENTAL 13
 #define FLOATING_TERRAIN_NOISE_ISLANDS     14
 #define FLOATING_TERRAIN_NOISE_DETAIL      15
@@ -1877,7 +1887,6 @@ static bool getFloatingTerrainHeightsBatch(
     const TerrainNoiseBatch *batch,
     int64_t worldX,
     int64_t worldZ,
-    int64_t cloudTop,
     int64_t *outTop,
     int64_t *outBottom,
     int64_t *outLake
@@ -1947,17 +1956,13 @@ static bool getFloatingTerrainHeightsBatch(
     );
 
     float relief =
-        continental * 0.30f +
+        continental * 0.25f +
         islands * 0.50f +
-        detail * 0.20f;
+        detail * 0.25f;
 
     float surfaceHeight =
-        (float)cloudTop +
-        FLOATING_TERRAIN_BASE_OFFSET +
-        edgeMask * (
-            FLOATING_TERRAIN_MAX_RELIEF +
-            relief * 48.0f
-        );
+        FLOATING_TERRAIN_BASE_HEIGHT +
+        relief * FLOATING_TERRAIN_MAX_RELIEF;
 
     /*
      * Islands taper toward their edges.
@@ -1965,7 +1970,7 @@ static bool getFloatingTerrainHeightsBatch(
      * below the island's top surface.
      */
     float thicknessFactor = terrainClamp01(
-        edgeMask * (0.65f + islands * 0.20f)
+        edgeMask * 0.75f + 0.25f
     );
 
     float thickness =
@@ -2238,7 +2243,8 @@ static void terrainShapeExposedBlock(
 
     if (
         block->type == BLOCK_CLOUD ||
-        block->type == BLOCK_THICK_CLOUD
+        block->type == BLOCK_THICK_CLOUD ||
+        block->type == BLOCK_WOOD
     ) {
         return;
     }
@@ -2438,6 +2444,11 @@ static uint64_t terrainHashCoordinates(
     return hash;
 }
 
+static int terrainPositiveMod(int value, int divisor) {
+    int result = value % divisor;
+    return result < 0 ? result + divisor : result;
+}
+
 static bool generateTerrainBlocks(
     TerrainWorkerContext *context,
     Block *blocks,
@@ -2535,7 +2546,6 @@ static bool generateTerrainBlocks(
                     &noiseBatch,
                     baseWorldX + x,
                     baseWorldZ + z,
-                    heightEntry->cloudTopHeights[index],
                     &heightEntry->floatingTopHeights[index],
                     &heightEntry->floatingBottomHeights[index],
                     &heightEntry->floatingLakeHeights[index]
@@ -2723,6 +2733,199 @@ static bool generateTerrainBlocks(
                 ) {
                     if (blockType != BLOCK_AIR)
                         hasBlocks = true;
+                }
+            }
+        }
+    }
+
+    /*
+    * Tree pass:
+    * Trees are placed on a deterministic world-space grid.
+    * Each horizontal corner independently generates the trees
+    * whose trunks or canopies intersect its padded block area.
+    */
+    for (int z = -CORNER_PAD;
+        z < CORNER_SIZE + CORNER_PAD;
+        ++z) {
+        for (int x = -CORNER_PAD;
+            x < CORNER_SIZE + CORNER_PAD;
+            ++x) {
+
+            const int64_t worldX = baseWorldX + x;
+            const int64_t worldZ = baseWorldZ + z;
+
+            /*
+            * One possible tree location per 16x16 world-space cell.
+            */
+            if (
+                terrainPositiveMod((int)worldX, FLOATING_TERRAIN_TREE_CELL_SIZE) != 8 ||
+                terrainPositiveMod((int)worldZ, FLOATING_TERRAIN_TREE_CELL_SIZE) != 8
+            ) {
+                continue;
+            }
+
+            const size_t heightIndex =
+                (size_t)(z + CORNER_PAD) *
+                TERRAIN_NOISE_GRID_SIZE +
+                (size_t)(x + CORNER_PAD);
+
+            const int64_t treeBase =
+                floatingTop[heightIndex];
+
+            if (treeBase == INT64_MIN)
+                continue;
+
+            /*
+            * Avoid planting trees in lake columns.
+            */
+            if (floatingLake[heightIndex] != INT64_MIN)
+                continue;
+
+            const uint64_t hash =
+                terrainHashCoordinates(worldX, worldZ);
+
+            if (hash % 100 >= FLOATING_TREE_CHANCE)
+                continue;
+
+            /*
+            * Keep trees away from the island's very thin edges.
+            */
+            float continental = terrainNoiseBatch2D(
+                &noiseBatch,
+                FLOATING_TERRAIN_NOISE_CONTINENTAL,
+                worldX,
+                worldZ
+            );
+
+            float islands = terrainNoiseBatch2D(
+                &noiseBatch,
+                FLOATING_TERRAIN_NOISE_ISLANDS,
+                worldX,
+                worldZ
+            );
+
+            float islandMask =
+                terrainSmoothstep(-0.12f, 0.38f, islands) *
+                terrainSmoothstep(-0.35f, 0.30f, continental);
+
+            float edgeMask = terrainClamp01(
+                (islandMask - 0.08f) / 0.72f
+            );
+
+            if (edgeMask < 0.55f)
+                continue;
+
+            const int treeHeight =
+                FLOATING_TREE_MIN_HEIGHT +
+                (int)(
+                    (hash >> 8) %
+                    (
+                        FLOATING_TREE_MAX_HEIGHT -
+                        FLOATING_TREE_MIN_HEIGHT + 1
+                    )
+                );
+
+            /*
+            * Trunk.
+            */
+            for (int ty = 1; ty <= treeHeight; ++ty) {
+                const int localY =
+                    (int)(treeBase - baseWorldY) + ty;
+
+                if (
+                    localY < -CORNER_PAD ||
+                    localY >= CORNER_SIZE + CORNER_PAD
+                ) {
+                    continue;
+                }
+
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    localY + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                if (blocks[index].type != BLOCK_AIR)
+                    continue;
+
+                blocks[index] = voxelBlockCreate(BLOCK_WOOD);
+
+                if (
+                    x >= 0 && x < CORNER_SIZE &&
+                    localY >= 0 && localY < CORNER_SIZE &&
+                    z >= 0 && z < CORNER_SIZE
+                ) {
+                    hasBlocks = true;
+                }
+            }
+
+            /*
+            * Rounded canopy.
+            */
+            const int canopyBase =
+                (int)(treeBase - baseWorldY) +
+                treeHeight - 1;
+
+            for (
+                int dy = -1;
+                dy <= FLOATING_TREE_CANOPY_RADIUS;
+                ++dy
+            ) {
+                for (
+                    int dz = -FLOATING_TREE_CANOPY_RADIUS;
+                    dz <= FLOATING_TREE_CANOPY_RADIUS;
+                    ++dz
+                ) {
+                    for (
+                        int dx = -FLOATING_TREE_CANOPY_RADIUS;
+                        dx <= FLOATING_TREE_CANOPY_RADIUS;
+                        ++dx
+                    ) {
+                        /*
+                        * Slightly flattened spherical canopy.
+                        */
+                        const int distance =
+                            dx * dx +
+                            dz * dz +
+                            dy * dy;
+
+                        if (distance > 6)
+                            continue;
+
+                        const int tx = x + dx;
+                        const int ty = canopyBase + dy;
+                        const int tz = z + dz;
+
+                        if (
+                            tx < -CORNER_PAD ||
+                            tx >= CORNER_SIZE + CORNER_PAD ||
+                            ty < -CORNER_PAD ||
+                            ty >= CORNER_SIZE + CORNER_PAD ||
+                            tz < -CORNER_PAD ||
+                            tz >= CORNER_SIZE + CORNER_PAD
+                        ) {
+                            continue;
+                        }
+
+                        const size_t index = CORNER_INDEX(
+                            tx + CORNER_PAD,
+                            ty + CORNER_PAD,
+                            tz + CORNER_PAD
+                        );
+
+                        if (blocks[index].type != BLOCK_AIR)
+                            continue;
+
+                        blocks[index] = voxelBlockCreate(BLOCK_LEAVES);
+
+                        if (
+                            tx >= 0 && tx < CORNER_SIZE &&
+                            ty >= 0 && ty < CORNER_SIZE &&
+                            tz >= 0 && tz < CORNER_SIZE
+                        ) {
+                            hasBlocks = true;
+                        }
+                    }
                 }
             }
         }
