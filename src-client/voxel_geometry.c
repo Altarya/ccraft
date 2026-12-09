@@ -4512,6 +4512,12 @@ static bool buildFluidCellSurface(
 typedef struct {
     uint32_t key;
     VoxelFluidSpace space;
+    uint8_t availableIndices[VOXEL_FLUID_GRID_SIZE]
+                            [VOXEL_FLUID_GRID_SIZE *
+                             VOXEL_FLUID_GRID_SIZE];
+
+    uint8_t availableCount[VOXEL_FLUID_GRID_SIZE];
+
     bool valid;
     bool occupied;
 } FluidSpaceCacheEntry;
@@ -4539,10 +4545,9 @@ static uint32_t fluidSpaceCacheHash(Block block)
     return key & FLUID_SPACE_CACHE_MASK;
 }
 
-static bool fluidSpaceCacheGet(
+static const FluidSpaceCacheEntry *fluidSpaceCacheGet(
     FluidSpaceCache *cache,
-    Block block,
-    VoxelFluidSpace *out
+    Block block
 ) {
     uint32_t key;
     memcpy(&key, &block, sizeof(key));
@@ -4550,18 +4555,9 @@ static bool fluidSpaceCacheGet(
     FluidSpaceCacheEntry *entry =
         &cache->entries[fluidSpaceCacheHash(block)];
 
-    if (entry->occupied && entry->key == key) {
-        if (!entry->valid)
-            return false;
+    if (entry->occupied && entry->key == key)
+        return entry->valid ? entry : NULL;
 
-        *out = entry->space;
-        return true;
-    }
-
-    /*
-     * Cache miss: calculate the expensive geometry-derived
-     * occupancy mask only once for this cache slot.
-     */
     VoxelFluidSpace space;
     bool valid = voxelBuildFluidSpace(block, &space);
 
@@ -4570,11 +4566,119 @@ static bool fluidSpaceCacheGet(
     entry->valid = valid;
     entry->occupied = true;
 
+    memset(entry->availableCount, 0, sizeof(entry->availableCount));
+
     if (!valid)
+        return NULL;
+
+    /*
+     * Precompute the available samples for every horizontal
+     * layer. This is the expensive scanning that previously
+     * happened for every individual fluid cell.
+     */
+    for (uint8_t y = 0; y < VOXEL_FLUID_GRID_SIZE; ++y) {
+        uint8_t count = 0;
+
+        for (uint8_t z = 0; z < VOXEL_FLUID_GRID_SIZE; ++z) {
+            for (uint8_t x = 0; x < VOXEL_FLUID_GRID_SIZE; ++x) {
+                if (voxelFluidSpaceIsSolid(&entry->space, x, y, z))
+                    continue;
+
+                entry->availableIndices[y][count++] =
+                    (uint8_t)(x + z * VOXEL_FLUID_GRID_SIZE);
+            }
+        }
+
+        entry->availableCount[y] = count;
+    }
+
+    return entry;
+}
+
+static bool voxelBuildFluidOccupancyCached(
+    const FluidSpaceCacheEntry *entry,
+    uint16_t amount,
+    int8_t flowY,
+    VoxelFluidOccupancy *out
+) {
+    if (!entry || !entry->valid || !out)
         return false;
 
-    *out = space;
-    return true;
+    memset(out, 0, sizeof(*out));
+
+    if (flowY < -1 || flowY > 1)
+        return false;
+
+    if (amount > entry->space.capacity)
+        return false;
+
+    out->amount = amount;
+
+    if (amount == 0)
+        return true;
+
+    uint32_t remaining = amount;
+
+    for (int layer = 0; layer < VOXEL_FLUID_GRID_SIZE; ++layer) {
+        int y = flowY > 0
+            ? VOXEL_FLUID_GRID_SIZE - 1 - layer
+            : layer;
+
+        uint32_t availableCount = entry->availableCount[y];
+
+        if (availableCount == 0)
+            continue;
+
+        uint32_t fillCount = remaining < availableCount
+            ? remaining
+            : availableCount;
+
+        const uint8_t *available =
+            entry->availableIndices[y];
+
+        for (uint32_t i = 0; i < fillCount; ++i) {
+            uint32_t selected;
+
+            if (fillCount == availableCount) {
+                selected = i;
+            }
+            else {
+                /*
+                 * Preserve the original even distribution
+                 * across partially filled layers.
+                 */
+                selected =
+                    ((2u * i + 1u) * availableCount) /
+                    (2u * fillCount);
+
+                if (selected >= availableCount)
+                    selected = availableCount - 1;
+            }
+
+            uint32_t localIndex = available[selected];
+
+            uint32_t x =
+                localIndex % VOXEL_FLUID_GRID_SIZE;
+
+            uint32_t z =
+                localIndex / VOXEL_FLUID_GRID_SIZE;
+
+            uint32_t index =
+                x +
+                (uint32_t)y * VOXEL_FLUID_GRID_SIZE +
+                z * VOXEL_FLUID_GRID_SIZE *
+                    VOXEL_FLUID_GRID_SIZE;
+
+            fluidOccupancySet(out, index);
+        }
+
+        remaining -= fillCount;
+
+        if (remaining == 0)
+            break;
+    }
+
+    return remaining == 0;
 }
 
 bool voxelBuildFluidMeshFromBlocksAndFluids(
@@ -4644,22 +4748,15 @@ bool voxelBuildFluidMeshFromBlocksAndFluids(
                 if (!definition || !material)
                     goto fail;
 
-                VoxelFluidSpace space;
                 VoxelFluidOccupancy occupancy;
+                const FluidSpaceCacheEntry *spaceEntry =
+                    fluidSpaceCacheGet(&spaceCache, blocks[index]);
 
-                /*
-                * Reuse the block's solid-space mask whenever possible.
-                */
-                if (!fluidSpaceCacheGet(
-                    &spaceCache,
-                    blocks[index],
-                    &space
-                )) {
+                if (!spaceEntry)
                     goto fail;
-                }
 
-                if (!voxelBuildFluidOccupancy(
-                    &space,
+                if (!voxelBuildFluidOccupancyCached(
+                    spaceEntry,
                     fluid.amount,
                     definition->flowY,
                     &occupancy
