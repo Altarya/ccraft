@@ -551,7 +551,7 @@ static void throwCubeFromCamera(void) {
 #define CLOUD_TERRAIN_FORMATION_FREQUENCY   0.0028f
 #define CLOUD_TERRAIN_DETAIL_FREQUENCY     0.014f
 
-#define SKYLANDS_NOISE_VERTICAL_PAD 5
+#define SKYLANDS_NOISE_VERTICAL_PAD 8
 
 #define SKYLANDS_NOISE_HEIGHT \
     (CORNER_SIZE + SKYLANDS_NOISE_VERTICAL_PAD * 2)
@@ -576,10 +576,18 @@ static void throwCubeFromCamera(void) {
 #define SKYLANDS_CLOUD_FREQUENCY       0.004f
 #define SKYLANDS_LAKE_FREQUENCY        0.008f
 
-#define FLOATING_TREE_CHANCE       65
-#define FLOATING_TREE_MIN_HEIGHT    5
-#define FLOATING_TREE_MAX_HEIGHT    9
-#define FLOATING_TREE_CANOPY_RADIUS 2
+#define SKYLANDS_TRANSITION_MIN_Y \
+    ((int64_t)(CLOUD_TERRAIN_BASE_HEIGHT - 900.0f))
+
+#define SKYLANDS_TRANSITION_MAX_Y \
+    (SKYLANDS_MAX_Y + 768)
+
+#define SKYLANDS_BLEND_MIN_Y 3000
+#define SKYLANDS_BLEND_MAX_Y (SKYLANDS_MAX_Y + 256)
+
+#define SKYLANDS_CLOUD_BRIDGE_HEIGHT 560.0f
+#define SKYLANDS_CLOUD_BLEND_DISTANCE 96.0f
+#define SKYLANDS_DENSITY_SCALE 96.0f
 
 #define SURFACE_TREE_CELL_SIZE       24
 #define SURFACE_DEAD_TREE_CHANCE     18
@@ -1616,10 +1624,13 @@ static float skylandsNoiseBatchGet(
 }
 
 /*
- * Three-dimensional density field.
+ * Three-dimensional skylands density.
  *
- * Positive density represents solid terrain.
- * Negative density represents empty space.
+ * The original density profile is preserved inside the
+ * original skylands range.
+ *
+ * Below and above that range, density smoothly tapers
+ * instead of terminating at a hard boundary.
  */
 static float skylandsDensity(
     const SkylandsNoiseBatch *batch,
@@ -1628,8 +1639,8 @@ static float skylandsDensity(
     int64_t worldZ
 ) {
     if (
-        worldY < SKYLANDS_MIN_Y ||
-        worldY > SKYLANDS_MAX_Y
+        worldY < SKYLANDS_BLEND_MIN_Y ||
+        worldY > SKYLANDS_BLEND_MAX_Y
     ) {
         return -1.0f;
     }
@@ -1658,27 +1669,128 @@ static float skylandsDensity(
         worldZ
     );
 
-    /*
-     * The vertical gradient confines the skylands to one layer.
-     * It also encourages thicker landmasses near the middle.
-     */
-    const float verticalDistance =
-        fabsf((float)(worldY - SKYLANDS_CENTER_Y))/(float)SKYLANDS_HALF_HEIGHT;
+    float verticalGradient;
 
-    const float verticalGradient =
-        0.28f -
-        verticalDistance * verticalDistance * 0.85f;
+    if (worldY < SKYLANDS_MIN_Y) {
+        /*
+         * Lower transition.
+         *
+         * At SKYLANDS_MIN_Y, the original density is preserved.
+         * Moving downward progressively suppresses the islands.
+         */
+        const float fade = 1.0f - terrainSmoothstep(
+            (float)SKYLANDS_BLEND_MIN_Y,
+            (float)SKYLANDS_MIN_Y,
+            (float)worldY
+        );
 
-    /*
-     * Continental noise groups the islands into broad regions.
-     * Mass noise creates the actual three-dimensional silhouettes.
-     * Detail noise breaks up their surfaces and undersides.
-     */
+        verticalGradient =
+            -0.57f - fade * 3.0f;
+    }
+    else if (worldY > SKYLANDS_MAX_Y) {
+        /*
+         * Upper transition.
+         */
+        const float fade = terrainSmoothstep(
+            (float)SKYLANDS_MAX_Y,
+            (float)SKYLANDS_BLEND_MAX_Y,
+            (float)worldY
+        );
+
+        verticalGradient =
+            -0.57f - fade * 3.0f;
+    }
+    else {
+        /*
+         * Original skylands vertical profile.
+         */
+        const float verticalDistance =
+            fabsf((float)(worldY - SKYLANDS_CENTER_Y)) /
+            (float)SKYLANDS_HALF_HEIGHT;
+
+        verticalGradient =
+            0.28f -
+            verticalDistance * verticalDistance * 0.85f;
+    }
+
     return
         continental * 0.55f +
         mass * 0.80f +
         detail * 0.12f +
         verticalGradient;
+}
+
+/*
+ * Smooth maximum.
+ *
+ * This is the density equivalent of a smooth union:
+ * two nearby solid fields merge without a sharp seam.
+ */
+static float terrainSmoothMax(
+    float a,
+    float b,
+    float blendDistance
+) {
+    float h = fmaxf(
+        blendDistance - fabsf(a - b),
+        0.0f
+    ) / blendDistance;
+
+    return fmaxf(a, b) +
+        h * h * blendDistance * 0.25f;
+}
+
+/*
+ * Signed density of the original thick cloud cover.
+ *
+ * Positive values are inside the cloud layer.
+ * Negative values are outside it.
+ */
+static float cloudCoverTerrainDensity(
+    int64_t worldY,
+    int64_t cloudTop,
+    int64_t cloudBottom
+) {
+    const float distanceFromBottom =
+        (float)(worldY - cloudBottom) + 0.5f;
+
+    const float distanceFromTop =
+        (float)(cloudTop - worldY) + 0.5f;
+
+    return fminf(
+        distanceFromBottom,
+        distanceFromTop
+    );
+}
+
+/*
+ * Extend the cloud cover upward using the skylands'
+ * independent 3D cloud noise.
+ *
+ * This produces irregular cloud formations rather than
+ * simply extending the entire cloud layer vertically.
+ */
+static float cloudCoverBridgeDensity(
+    const SkylandsNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    int64_t cloudTop
+) {
+    if (worldY <= cloudTop)
+        return -1000000.0f;
+
+    const float cloudNoise = skylandsNoiseBatchGet(
+        batch,
+        batch->clouds,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    return
+        cloudNoise * SKYLANDS_CLOUD_BRIDGE_HEIGHT -
+        (float)(worldY - cloudTop);
 }
 
 #define SKYLANDS_DENSITY_THRESHOLD 0.35f
@@ -2866,8 +2978,8 @@ static bool generateTerrainBlocks(
         baseWorldY + CORNER_SIZE + CORNER_PAD - 1;
 
     const bool skylandsActive =
-        cornerMaxY >= SKYLANDS_MIN_Y &&
-        cornerMinY <= SKYLANDS_MAX_Y;
+        cornerMaxY >= SKYLANDS_TRANSITION_MIN_Y &&
+        cornerMinY <= SKYLANDS_TRANSITION_MAX_Y;
 
     if (skylandsActive) {
         if (!skylandsNoiseBatchInit(
@@ -2936,30 +3048,103 @@ static bool generateTerrainBlocks(
                 );
 
                 /*
-                * Solid cloud cover.
+                * Cloud cover and skylands.
+                *
+                * The two generators contribute to a shared density field.
+                * Their union creates a continuous transition between
+                * the cloud layer and the floating islands.
                 */
-                if (
-                    worldY >= cloudBottom &&
-                    worldY <= cloudTop
-                ) {
-                    blockType = BLOCK_THICK_CLOUD;
-                }
+                const float cloudCoreDensity =
+                    cloudCoverTerrainDensity(
+                        worldY,
+                        cloudTop,
+                        cloudBottom
+                    );
 
                 /*
-                * Skylands are generated independently of the overworld
-                * and cloud-cover heightmaps.
+                * Outside the transition region, retain the original
+                * cloud-cover behavior.
                 */
-                if (
-                    skylandsActive &&
-                    worldY >= SKYLANDS_MIN_Y &&
-                    worldY <= SKYLANDS_MAX_Y
-                ) {
-                    blockType = getSkylandsTerrainBlock(
-                        &skylandsBatch,
-                        worldX,
-                        worldY,
-                        worldZ
+                if (!skylandsActive) {
+                    if (
+                        worldY >= cloudBottom &&
+                        worldY <= cloudTop
+                    ) {
+                        blockType = BLOCK_THICK_CLOUD;
+                    }
+                }
+                else {
+                    const float cloudBridgeDensity =
+                        cloudCoverBridgeDensity(
+                            &skylandsBatch,
+                            worldX,
+                            worldY,
+                            worldZ,
+                            cloudTop
+                        );
+
+                    /*
+                    * First combine the solid cloud layer with its
+                    * upward-extending cloud formations.
+                    */
+                    const float cloudDensity = terrainSmoothMax(
+                        cloudCoreDensity,
+                        cloudBridgeDensity,
+                        SKYLANDS_CLOUD_BLEND_DISTANCE
                     );
+
+                    /*
+                    * Convert skylands density to approximately the
+                    * same distance scale as the cloud density.
+                    */
+                    const float skylandsFieldDensity =
+                        (
+                            skylandsDensity(
+                                &skylandsBatch,
+                                worldX,
+                                worldY,
+                                worldZ
+                            ) - SKYLANDS_DENSITY_THRESHOLD
+                        ) * SKYLANDS_DENSITY_SCALE;
+
+                    /*
+                    * Smoothly merge the two terrain fields.
+                    */
+                    const float combinedDensity = terrainSmoothMax(
+                        cloudDensity,
+                        skylandsFieldDensity,
+                        SKYLANDS_CLOUD_BLEND_DISTANCE
+                    );
+
+                    if (combinedDensity >= 0.0f) {
+                        /*
+                        * Preserve the original material identities
+                        * wherever one of the two fields dominates.
+                        */
+                        if (
+                            skylandsFieldDensity > cloudDensity &&
+                            skylandsFieldDensity > 0.0f
+                        ) {
+                            blockType = getSkylandsTerrainBlock(
+                                &skylandsBatch,
+                                worldX,
+                                worldY,
+                                worldZ
+                            );
+                        }
+                        else if (
+                            cloudCoreDensity > cloudBridgeDensity &&
+                            cloudCoreDensity > 0.0f
+                        ) {
+                            blockType = BLOCK_THICK_CLOUD;
+                        }
+                        else {
+                            /*
+                            * Newly blended and extended cloud formations.
+                            */
+                            blockType = BLOCK_CLOUD;
+                        }
+                    }
                 }
 
                 const size_t index = CORNER_INDEX(
