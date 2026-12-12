@@ -1580,7 +1580,7 @@ static size_t skylandsNoiseIndex(
         (size_t)(worldZ - batch->baseZ + CORNER_PAD);
 
     return (
-        z * (size_t)TERRAIN_NOISE_GRID_SIZE + y
+        z * (size_t)SKYLANDS_NOISE_HEIGHT + y
     ) * (size_t)TERRAIN_NOISE_GRID_SIZE + x;
 }
 
@@ -1663,8 +1663,7 @@ static float skylandsDensity(
      * It also encourages thicker landmasses near the middle.
      */
     const float verticalDistance =
-        fabsf((float)(worldY - SKYLANDS_CENTER_Y)) /
-        (float)SKYLANDS_HALF_HEIGHT;
+        fabsf((float)(worldY - SKYLANDS_CENTER_Y))/(float)SKYLANDS_HALF_HEIGHT;
 
     const float verticalGradient =
         0.28f -
@@ -2816,9 +2815,7 @@ static bool generateTerrainBlocks(
                 /*
                 * Always generate the ordinary overworld first.
                 *
-                * Floating terrain and clouds are overlays. Their presence
-                * or absence must never determine whether overworld terrain
-                * exists at this position.
+                * Floating terrain must never influence overworld generation.
                 */
                 uint8_t blockType = getGeneratedTerrainBlock(
                     generator,
@@ -2833,8 +2830,6 @@ static bool generateTerrainBlocks(
 
                 /*
                 * Solid cloud cover.
-                *
-                * This is independent of both overworld and floating terrain.
                 */
                 if (
                     worldY >= cloudBottom &&
@@ -2843,19 +2838,9 @@ static bool generateTerrainBlocks(
                     blockType = BLOCK_THICK_CLOUD;
                 }
 
-                const size_t index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    y + CORNER_PAD,
-                    z + CORNER_PAD
-                );
-
-                blocks[index] = voxelBlockCreate(
-                    (BlockType)blockType
-                );
-
                 /*
-                * Skylands are generated independently of the overworld
-                * and cloud-cover heightmaps.
+                * Skylands are an independent overlay, confined to their
+                * own vertical band. They do not use the overworld heightmap.
                 */
                 if (
                     skylandsActive &&
@@ -2870,10 +2855,18 @@ static bool generateTerrainBlocks(
                     );
                 }
 
-                /*
-                 * Fluids are generated in the third pass, after
-                 * terrain shaping has finalized block geometry.
-                 */
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                /* Write the final block after every terrain overlay. */
+                blocks[index] = voxelBlockCreate(
+                    (BlockType)blockType
+                );
+
+                /* Fluids are populated in a later pass. */
                 fluids[index] = (FluidCell){0};
 
                 if (
