@@ -551,7 +551,7 @@ static void throwCubeFromCamera(void) {
 #define CLOUD_TERRAIN_FORMATION_FREQUENCY   0.0028f
 #define CLOUD_TERRAIN_DETAIL_FREQUENCY     0.014f
 
-#define SKYLANDS_NOISE_VERTICAL_PAD 4
+#define SKYLANDS_NOISE_VERTICAL_PAD 5
 
 #define SKYLANDS_NOISE_HEIGHT \
     (CORNER_SIZE + SKYLANDS_NOISE_VERTICAL_PAD * 2)
@@ -559,8 +559,8 @@ static void throwCubeFromCamera(void) {
 #define SKYLANDS_NOISE_VOLUME \
     (TERRAIN_NOISE_GRID_SIZE * SKYLANDS_NOISE_HEIGHT * TERRAIN_NOISE_GRID_SIZE)
 
-#define SKYLANDS_MIN_Y             3456
-#define SKYLANDS_MAX_Y             3968
+#define SKYLANDS_MIN_Y             CLOUD_TERRAIN_BASE_HEIGHT + 100.0f
+#define SKYLANDS_MAX_Y             SKYLANDS_MIN_Y + 500.0f
 #define SKYLANDS_CENTER_Y          ((SKYLANDS_MIN_Y + SKYLANDS_MAX_Y) / 2)
 #define SKYLANDS_HALF_HEIGHT       ((SKYLANDS_MAX_Y - SKYLANDS_MIN_Y) / 2)
 
@@ -1730,6 +1730,113 @@ static uint8_t getSkylandsTerrainBlock(
     return BLOCK_STONE;
 }
 
+#define SKYLANDS_CLOUD_SUPPORT_DEPTH 4
+
+#define SKYLANDS_CLOUD_SUPPORT_THRESHOLD -0.15f
+#define SKYLANDS_CLOUD_SUPPORT_DEPTH_STEP 0.10f
+
+#define SKYLANDS_CLOUD_DETACHED_THRESHOLD 0.55f
+
+static bool skylandsShouldPlaceCloud(
+    const SkylandsNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    if (
+        worldY < SKYLANDS_MIN_Y ||
+        worldY > SKYLANDS_MAX_Y
+    ) {
+        return false;
+    }
+
+    /*
+     * Never place clouds inside solid terrain.
+     */
+    if (
+        skylandsDensity(
+            batch,
+            worldX,
+            worldY,
+            worldZ
+        ) >= SKYLANDS_DENSITY_THRESHOLD
+    ) {
+        return false;
+    }
+
+    const float cloudNoise = skylandsNoiseBatchGet(
+        batch,
+        batch->clouds,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    /*
+     * Support clouds.
+     *
+     * Search upward for nearby solid terrain. The further
+     * away the underside is, the more selective placement
+     * becomes.
+     */
+    for (
+        int depth = 1;
+        depth <= SKYLANDS_CLOUD_SUPPORT_DEPTH;
+        ++depth
+    ) {
+        const float above = skylandsDensity(
+            batch,
+            worldX,
+            worldY + depth,
+            worldZ
+        );
+
+        if (above >= SKYLANDS_DENSITY_THRESHOLD) {
+            const float threshold =
+                SKYLANDS_CLOUD_SUPPORT_THRESHOLD +
+                (float)(depth - 1) *
+                SKYLANDS_CLOUD_SUPPORT_DEPTH_STEP;
+
+            return cloudNoise > threshold;
+        }
+    }
+
+    /*
+     * Detached cloud formations.
+     *
+     * These use their own 3D noise field, with a small
+     * contribution from the other fields to create
+     * broad, irregular cloud clusters.
+     */
+    const float continental = skylandsNoiseBatchGet(
+        batch,
+        batch->continental,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    const float detail = skylandsNoiseBatchGet(
+        batch,
+        batch->detail,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    const float verticalDistance =
+        fabsf((float)(worldY - SKYLANDS_CENTER_Y)) /
+        (float)SKYLANDS_HALF_HEIGHT;
+
+    const float cloudDensity =
+        cloudNoise * 0.70f +
+        continental * 0.20f +
+        detail * 0.10f -
+        verticalDistance * 0.12f;
+
+    return cloudDensity > SKYLANDS_CLOUD_DETACHED_THRESHOLD;
+}
+
 static bool terrainNoiseBatchGenerateHeight(
     TerrainNoiseBatch *batch
 ) {
@@ -2839,8 +2946,8 @@ static bool generateTerrainBlocks(
                 }
 
                 /*
-                * Skylands are an independent overlay, confined to their
-                * own vertical band. They do not use the overworld heightmap.
+                * Skylands are generated independently of the overworld
+                * and cloud-cover heightmaps.
                 */
                 if (
                     skylandsActive &&
@@ -2861,12 +2968,11 @@ static bool generateTerrainBlocks(
                     z + CORNER_PAD
                 );
 
-                /* Write the final block after every terrain overlay. */
+                /* Store the final terrain block. */
                 blocks[index] = voxelBlockCreate(
                     (BlockType)blockType
                 );
 
-                /* Fluids are populated in a later pass. */
                 fluids[index] = (FluidCell){0};
 
                 if (
@@ -2876,6 +2982,69 @@ static bool generateTerrainBlocks(
                 ) {
                     if (blockType != BLOCK_AIR)
                         hasBlocks = true;
+                }
+            }
+        }
+    }
+
+    /*
+    * Skylands cloud formations.
+    *
+    * This pass only fills existing air voxels. It never replaces
+    * terrain, cloud cover, or any other previously generated block.
+    */
+    if (skylandsActive) {
+        for (
+            int z = -CORNER_PAD;
+            z < CORNER_SIZE + CORNER_PAD;
+            ++z
+        ) {
+            for (
+                int y = -CORNER_PAD;
+                y < CORNER_SIZE + CORNER_PAD;
+                ++y
+            ) {
+                const int64_t worldY = baseWorldY + y;
+
+                if (
+                    worldY < SKYLANDS_MIN_Y ||
+                    worldY > SKYLANDS_MAX_Y
+                ) {
+                    continue;
+                }
+
+                for (
+                    int x = -CORNER_PAD;
+                    x < CORNER_SIZE + CORNER_PAD;
+                    ++x
+                ) {
+                    const size_t index = CORNER_INDEX(
+                        x + CORNER_PAD,
+                        y + CORNER_PAD,
+                        z + CORNER_PAD
+                    );
+
+                    if (blocks[index].type != BLOCK_AIR)
+                        continue;
+
+                    if (!skylandsShouldPlaceCloud(
+                        &skylandsBatch,
+                        baseWorldX + x,
+                        worldY,
+                        baseWorldZ + z
+                    )) {
+                        continue;
+                    }
+
+                    blocks[index] = voxelBlockCreate(BLOCK_CLOUD);
+
+                    if (
+                        x >= 0 && x < CORNER_SIZE &&
+                        y >= 0 && y < CORNER_SIZE &&
+                        z >= 0 && z < CORNER_SIZE
+                    ) {
+                        hasBlocks = true;
+                    }
                 }
             }
         }
