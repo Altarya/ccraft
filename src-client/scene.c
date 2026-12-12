@@ -3289,12 +3289,7 @@ static bool generateTerrainBlocks(
     }
 
     /*
-    * Skylands lake generation.
-    *
-    * Lakes are carved into exposed grass surfaces and filled
-    * with static water. They do not use overworld water levels
-    * or the overworld water-column classification.
-    */
+    //TODO FIX LAKES
     if (skylandsActive) {
         for (int z = 0; z < CORNER_SIZE; ++z) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
@@ -3316,10 +3311,7 @@ static bool generateTerrainBlocks(
                 if (lakeStrength <= 0.05f)
                     continue;
 
-                /*
-                * Find the highest exposed skylands grass block
-                * in this vertical corner.
-                */
+
                 int surfaceY = -1;
 
                 for (
@@ -3363,10 +3355,7 @@ static bool generateTerrainBlocks(
                 if (surfaceY < 0)
                     continue;
 
-                /*
-                * Deeper lakes occur near the center of the
-                * lake noise regions.
-                */
+
                 const int depth =
                     SKYLANDS_LAKE_MIN_DEPTH +
                     (int)(
@@ -3380,20 +3369,11 @@ static bool generateTerrainBlocks(
                 const int floorY = surfaceY - depth;
                 const int waterTopY = surfaceY - 1;
 
-                /*
-                * Keep the complete basin inside this vertical
-                * corner. This avoids incomplete basins at seams.
-                */
+
                 if (floorY < 0)
                     continue;
 
-                /*
-                * Carve the basin and fill it with water.
-                *
-                * The uppermost carved voxel remains air, leaving
-                * the water surface one block below the surrounding
-                * terrain.
-                */
+
                 for (
                     int y = floorY + 1;
                     y <= surfaceY;
@@ -3420,7 +3400,7 @@ static bool generateTerrainBlocks(
                 }
             }
         }
-    }
+    }*/
 
     /*
     * Living skylands trees.
