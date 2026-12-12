@@ -551,29 +551,22 @@ static void throwCubeFromCamera(void) {
 #define CLOUD_TERRAIN_FORMATION_FREQUENCY   0.0028f
 #define CLOUD_TERRAIN_DETAIL_FREQUENCY     0.014f
 
-#define FLOATING_TERRAIN_BASE_OFFSET       96
-#define FLOATING_TERRAIN_BASE_HEIGHT \
-    (CLOUD_COVER_HEIGHT + 340.0f)
+#define SKYLANDS_MIN_Y             3456
+#define SKYLANDS_MAX_Y             3968
+#define SKYLANDS_CENTER_Y          ((SKYLANDS_MIN_Y + SKYLANDS_MAX_Y) / 2)
+#define SKYLANDS_HALF_HEIGHT       ((SKYLANDS_MAX_Y - SKYLANDS_MIN_Y) / 2)
 
-#define FLOATING_TERRAIN_MAX_RELIEF        24
-#define FLOATING_TERRAIN_MIN_THICKNESS     20
-#define FLOATING_TERRAIN_MAX_THICKNESS     48
+#define SKYLANDS_NOISE_CONTINENTAL 17
+#define SKYLANDS_NOISE_MASS        18
+#define SKYLANDS_NOISE_DETAIL      19
+#define SKYLANDS_NOISE_CLOUDS      20
+#define SKYLANDS_NOISE_LAKES       21
 
-#define FLOATING_TERRAIN_LAKE_DEPTH        8
-#define FLOATING_TERRAIN_TREE_CELL_SIZE    16
-
-#define FLOATING_TERRAIN_NOISE_CONTINENTAL 13
-#define FLOATING_TERRAIN_NOISE_ISLANDS     14
-#define FLOATING_TERRAIN_NOISE_DETAIL      15
-#define FLOATING_TERRAIN_NOISE_LAKES       16
-
-#define FLOATING_TERRAIN_CONTINENTAL_FREQUENCY 0.00035f
-#define FLOATING_TERRAIN_ISLANDS_FREQUENCY     0.0018f
-#define FLOATING_TERRAIN_DETAIL_FREQUENCY      0.018f
-#define FLOATING_TERRAIN_LAKES_FREQUENCY       0.0045f
-
-#define FLOATING_TERRAIN_LAKE_DEPTH        8
-#define FLOATING_TERRAIN_TREE_CELL_SIZE    16
+#define SKYLANDS_CONTINENTAL_FREQUENCY 0.00035f
+#define SKYLANDS_MASS_FREQUENCY        0.0018f
+#define SKYLANDS_DETAIL_FREQUENCY      0.012f
+#define SKYLANDS_CLOUD_FREQUENCY       0.004f
+#define SKYLANDS_LAKE_FREQUENCY        0.008f
 
 #define FLOATING_TREE_CHANCE       65
 #define FLOATING_TREE_MIN_HEIGHT    5
@@ -643,10 +636,6 @@ typedef struct {
 
     int64_t cloudTopHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
     int64_t cloudBottomHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
-
-    int64_t floatingTopHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
-    int64_t floatingBottomHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
-    int64_t floatingLakeHeights[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
 
     bool dynamicWaterColumns[TERRAIN_HEIGHT_CACHE_GRID_PLANE];
 } TerrainHeightCacheEntry;
@@ -1248,6 +1237,22 @@ typedef struct {
     float *scratch; 
 } TerrainNoiseBatch;
 
+typedef struct {
+    void *generator;
+
+    int64_t baseX;
+    int64_t baseY;
+    int64_t baseZ;
+
+    float *storage;
+
+    float *continental;
+    float *mass;
+    float *detail;
+    float *clouds;
+    float *scratch;
+} SkylandsNoiseBatch;
+
 static bool terrainNoiseBatchInit(
     TerrainNoiseBatch *batch,
     void *generator,
@@ -1480,46 +1485,6 @@ static bool terrainNoiseBatchGenerateHeight(
         originX, originZ,
         CLOUD_TERRAIN_DETAIL_FREQUENCY,
         CLOUD_TERRAIN_NOISE_DETAIL,
-        3
-    );
-
-    terrainGenerateFractalGrid2D(
-        batch->generator,
-        batch->noise2D[8],
-        batch->scratch,
-        originX, originZ,
-        FLOATING_TERRAIN_CONTINENTAL_FREQUENCY,
-        FLOATING_TERRAIN_NOISE_CONTINENTAL,
-        4
-    );
-
-    terrainGenerateFractalGrid2D(
-        batch->generator,
-        batch->noise2D[9],
-        batch->scratch,
-        originX, originZ,
-        FLOATING_TERRAIN_ISLANDS_FREQUENCY,
-        FLOATING_TERRAIN_NOISE_ISLANDS,
-        4
-    );
-
-    terrainGenerateFractalGrid2D(
-        batch->generator,
-        batch->noise2D[10],
-        batch->scratch,
-        originX, originZ,
-        FLOATING_TERRAIN_DETAIL_FREQUENCY,
-        FLOATING_TERRAIN_NOISE_DETAIL,
-        3
-    );
-
-    terrainGenerateFractalGrid2D(
-        batch->generator,
-        batch->noise2D[11],
-        batch->scratch,
-        originX, originZ,
-        FLOATING_TERRAIN_LAKES_FREQUENCY,
-        FLOATING_TERRAIN_NOISE_LAKES,
         3
     );
 
@@ -1891,128 +1856,6 @@ static void getCloudTerrainHeightsBatch(
     *outBottom = top - (int64_t)floorf(thickness);
 }
 
-static bool getFloatingTerrainHeightsBatch(
-    const TerrainNoiseBatch *batch,
-    int64_t worldX,
-    int64_t worldZ,
-    int64_t *outTop,
-    int64_t *outBottom,
-    int64_t *outLake
-) {
-    float continental = terrainNoiseBatch2D(
-        batch,
-        FLOATING_TERRAIN_NOISE_CONTINENTAL,
-        worldX,
-        worldZ
-    );
-
-    float islands = terrainNoiseBatch2D(
-        batch,
-        FLOATING_TERRAIN_NOISE_ISLANDS,
-        worldX,
-        worldZ
-    );
-
-    float detail = terrainNoiseBatch2D(
-        batch,
-        FLOATING_TERRAIN_NOISE_DETAIL,
-        worldX,
-        worldZ
-    );
-
-    float lakeNoise = terrainNoiseBatch2D(
-        batch,
-        FLOATING_TERRAIN_NOISE_LAKES,
-        worldX,
-        worldZ
-    );
-
-    /*
-     * Continental noise creates broad regions where
-     * island groups are more likely to appear.
-     */
-    float continentalMask = terrainSmoothstep(
-        -0.35f,
-        0.30f,
-        continental
-    );
-
-    /*
-     * Island noise creates individual irregular landmasses.
-     * The continental mask prevents islands from being
-     * distributed uniformly across the entire world.
-     */
-    float islandMask = terrainSmoothstep(
-        -0.12f,
-        0.38f,
-        islands
-    ) * continentalMask;
-
-    if (islandMask < 0.08f) {
-        *outTop = INT64_MIN;
-        *outBottom = INT64_MIN;
-        *outLake = INT64_MIN;
-        return false;
-    }
-
-    /*
-     * Fade the island edges into a rounded silhouette.
-     * Detail noise breaks up the otherwise smooth boundary.
-     */
-    float edgeMask = terrainClamp01(
-        (islandMask - 0.08f) / 0.72f
-    );
-
-    float relief =
-        continental * 0.25f +
-        islands * 0.50f +
-        detail * 0.25f;
-
-    float surfaceHeight =
-        FLOATING_TERRAIN_BASE_HEIGHT +
-        relief * FLOATING_TERRAIN_MAX_RELIEF;
-
-    /*
-     * Islands taper toward their edges.
-     * The underside is irregular, but always remains
-     * below the island's top surface.
-     */
-    float thicknessFactor = terrainClamp01(
-        edgeMask * 0.75f + 0.25f
-    );
-
-    float thickness =
-        FLOATING_TERRAIN_MIN_THICKNESS +
-        thicknessFactor * (
-            FLOATING_TERRAIN_MAX_THICKNESS -
-            FLOATING_TERRAIN_MIN_THICKNESS
-        );
-
-    int64_t top = (int64_t)floorf(surfaceHeight);
-    int64_t bottom = top - (int64_t)floorf(thickness);
-
-    /*
-     * Lakes only occur on sufficiently broad, elevated
-     * portions of islands.
-     */
-    bool hasLake =
-        edgeMask > 0.65f &&
-        lakeNoise > 0.48f &&
-        continental > -0.1f;
-
-    int64_t lakeHeight = INT64_MIN;
-
-    if (hasLake) {
-        lakeHeight = top - FLOATING_TERRAIN_LAKE_DEPTH;
-    }
-
-    *outTop = top;
-    *outBottom = bottom;
-    *outLake = lakeHeight;
-
-    return true;
-}
-
 static int64_t getTerrainHeightBatch(
     const TerrainNoiseBatch *batch,
     int64_t worldX,
@@ -2173,26 +2016,6 @@ static uint8_t getGeneratedTerrainBlock(
     }
 
     return blockType;
-}
-
-static uint8_t getFloatingTerrainBlock(
-    int64_t worldY,
-    int64_t top,
-    int64_t bottom
-) {
-    if (top == INT64_MIN || bottom == INT64_MIN)
-        return BLOCK_AIR;
-
-    if (worldY > top || worldY < bottom)
-        return BLOCK_AIR;
-
-    if (worldY == top)
-        return BLOCK_GRASS;
-
-    if (worldY >= top - 3)
-        return BLOCK_DIRT;
-
-    return BLOCK_STONE;
 }
 
 /*
