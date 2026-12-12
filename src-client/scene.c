@@ -589,6 +589,17 @@ static void throwCubeFromCamera(void) {
 #define SKYLANDS_CLOUD_BLEND_DISTANCE 96.0f
 #define SKYLANDS_DENSITY_SCALE 48.0f
 
+#define SKYLANDS_TREE_CELL_SIZE       24
+#define SKYLANDS_TREE_CHANCE          42
+
+#define SKYLANDS_TREE_MIN_HEIGHT      5
+#define SKYLANDS_TREE_MAX_HEIGHT      8
+
+#define SKYLANDS_LAKE_THRESHOLD       0.60f
+#define SKYLANDS_LAKE_FULL_THRESHOLD  1.15f
+#define SKYLANDS_LAKE_MIN_DEPTH       2
+#define SKYLANDS_LAKE_MAX_DEPTH       5
+
 #define SURFACE_TREE_CELL_SIZE       24
 #define SURFACE_DEAD_TREE_CHANCE     18
 
@@ -601,7 +612,7 @@ static void throwCubeFromCamera(void) {
 #define SURFACE_DEAD_TREE_MIN_LENGTH 2
 #define SURFACE_DEAD_TREE_MAX_LENGTH 4
 
-#define TERRAIN_WORKER_COUNT             2
+#define TERRAIN_WORKER_COUNT             3
 #define TERRAIN_JOB_QUEUE_CAPACITY       2048
 #define TERRAIN_RESULT_QUEUE_CAPACITY    64
 #define TERRAIN_PENDING_CAPACITY         8192
@@ -1267,6 +1278,8 @@ typedef struct {
     float *detail;
     float *clouds;
     float *scratch;
+
+    float *lakes;
 } SkylandsNoiseBatch;
 
 static bool terrainNoiseBatchInit(
@@ -1445,11 +1458,12 @@ static bool skylandsNoiseBatchInit(
 
     const size_t volume = (size_t)SKYLANDS_NOISE_VOLUME;
 
-    /*
-     * Four independent noise fields and one reusable scratch grid.
-     */
+    const size_t plane =
+        (size_t)TERRAIN_NOISE_GRID_SIZE *
+        (size_t)TERRAIN_NOISE_GRID_SIZE;
+
     batch->storage = SDL_malloc(
-        volume * 5u * sizeof(float)
+        (volume * 5u + plane) * sizeof(float)
     );
 
     if (!batch->storage) {
@@ -1472,6 +1486,9 @@ static bool skylandsNoiseBatchInit(
     cursor += volume;
 
     batch->scratch = cursor;
+    cursor += volume;
+
+    batch->lakes = cursor;
 
     return true;
 }
@@ -1569,7 +1586,52 @@ static bool skylandsNoiseBatchGenerate(
         SKYLANDS_NOISE_HEIGHT
     );
 
+    /*
+    * Two-dimensional lake distribution.
+    *
+    * This determines where the upper surfaces of islands
+    * develop lakes. It is independent of the overworld.
+    */
+    terrainGenerateFractalGrid2D(
+        batch->generator,
+        batch->lakes,
+        batch->scratch,
+        originX,
+        originZ,
+        SKYLANDS_LAKE_FREQUENCY,
+        SKYLANDS_NOISE_LAKES,
+        3
+    );
+
     return true;
+}
+
+static float skylandsLakeNoiseGet(
+    const SkylandsNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldZ
+) {
+    if (!batch || !batch->lakes)
+        return 0.0f;
+
+    if (
+        worldX < batch->baseX - CORNER_PAD ||
+        worldX >= batch->baseX + CORNER_SIZE + CORNER_PAD ||
+        worldZ < batch->baseZ - CORNER_PAD ||
+        worldZ >= batch->baseZ + CORNER_SIZE + CORNER_PAD
+    ) {
+        return 0.0f;
+    }
+
+    const size_t x =
+        (size_t)(worldX - batch->baseX + CORNER_PAD);
+
+    const size_t z =
+        (size_t)(worldZ - batch->baseZ + CORNER_PAD);
+
+    return batch->lakes[
+        z * (size_t)TERRAIN_NOISE_GRID_SIZE + x
+    ];
 }
 
 static size_t skylandsNoiseIndex(
@@ -3220,6 +3282,324 @@ static bool generateTerrainBlocks(
                         z >= 0 && z < CORNER_SIZE
                     ) {
                         hasBlocks = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /*
+    * Skylands lake generation.
+    *
+    * Lakes are carved into exposed grass surfaces and filled
+    * with static water. They do not use overworld water levels
+    * or the overworld water-column classification.
+    */
+    if (skylandsActive) {
+        for (int z = 0; z < CORNER_SIZE; ++z) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                const int64_t worldX = baseWorldX + x;
+                const int64_t worldZ = baseWorldZ + z;
+
+                const float lakeNoise = skylandsLakeNoiseGet(
+                    &skylandsBatch,
+                    worldX,
+                    worldZ
+                );
+
+                const float lakeStrength = terrainSmoothstep(
+                    SKYLANDS_LAKE_THRESHOLD,
+                    SKYLANDS_LAKE_FULL_THRESHOLD,
+                    lakeNoise
+                );
+
+                if (lakeStrength <= 0.05f)
+                    continue;
+
+                /*
+                * Find the highest exposed skylands grass block
+                * in this vertical corner.
+                */
+                int surfaceY = -1;
+
+                for (
+                    int y = CORNER_SIZE - 2;
+                    y >= 1;
+                    --y
+                ) {
+                    const int64_t worldY = baseWorldY + y;
+
+                    if (
+                        worldY < SKYLANDS_MIN_Y ||
+                        worldY > SKYLANDS_MAX_Y
+                    ) {
+                        continue;
+                    }
+
+                    const size_t index = CORNER_INDEX(
+                        x + CORNER_PAD,
+                        y + CORNER_PAD,
+                        z + CORNER_PAD
+                    );
+
+                    if (blocks[index].type != BLOCK_GRASS)
+                        continue;
+
+                    if (
+                        skylandsDensity(
+                            &skylandsBatch,
+                            worldX,
+                            worldY + 1,
+                            worldZ
+                        ) >= SKYLANDS_DENSITY_THRESHOLD
+                    ) {
+                        continue;
+                    }
+
+                    surfaceY = y;
+                    break;
+                }
+
+                if (surfaceY < 0)
+                    continue;
+
+                /*
+                * Deeper lakes occur near the center of the
+                * lake noise regions.
+                */
+                const int depth =
+                    SKYLANDS_LAKE_MIN_DEPTH +
+                    (int)(
+                        lakeStrength *
+                        (
+                            SKYLANDS_LAKE_MAX_DEPTH -
+                            SKYLANDS_LAKE_MIN_DEPTH
+                        )
+                    );
+
+                const int floorY = surfaceY - depth;
+                const int waterTopY = surfaceY - 1;
+
+                /*
+                * Keep the complete basin inside this vertical
+                * corner. This avoids incomplete basins at seams.
+                */
+                if (floorY < 0)
+                    continue;
+
+                /*
+                * Carve the basin and fill it with water.
+                *
+                * The uppermost carved voxel remains air, leaving
+                * the water surface one block below the surrounding
+                * terrain.
+                */
+                for (
+                    int y = floorY + 1;
+                    y <= surfaceY;
+                    ++y
+                ) {
+                    const size_t index = CORNER_INDEX(
+                        x + CORNER_PAD,
+                        y + CORNER_PAD,
+                        z + CORNER_PAD
+                    );
+
+                    blocks[index] = voxelBlockCreate(BLOCK_AIR);
+
+                    if (y > waterTopY)
+                        continue;
+
+                    fluids[index] = (FluidCell) {
+                        .amount = FLUID_MAX_AMOUNT,
+                        .type = FLUID_WATER,
+                        .flags = FLUID_FLAG_STATIC
+                    };
+
+                    hasFluids = true;
+                }
+            }
+        }
+    }
+
+    /*
+    * Living skylands trees.
+    *
+    * These are separate from the overworld dead trees.
+    * Their positions are deterministic in world space.
+    */
+    if (skylandsActive) {
+        for (int z = 0; z < CORNER_SIZE; ++z) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                const int64_t worldX = baseWorldX + x;
+                const int64_t worldZ = baseWorldZ + z;
+
+                /*
+                * One candidate per world-space grid cell.
+                */
+                if (
+                    (worldX % SKYLANDS_TREE_CELL_SIZE +
+                        SKYLANDS_TREE_CELL_SIZE) %
+                        SKYLANDS_TREE_CELL_SIZE !=
+                        SKYLANDS_TREE_CELL_SIZE / 2 ||
+                    (worldZ % SKYLANDS_TREE_CELL_SIZE +
+                        SKYLANDS_TREE_CELL_SIZE) %
+                        SKYLANDS_TREE_CELL_SIZE !=
+                        SKYLANDS_TREE_CELL_SIZE / 2
+                ) {
+                    continue;
+                }
+
+                const uint64_t hash =
+                    terrainHashCoordinates(worldX, worldZ);
+
+                if (hash % 100 >= SKYLANDS_TREE_CHANCE)
+                    continue;
+
+                /*
+                * Don't grow trees in lake regions.
+                */
+                const float lakeNoise = skylandsLakeNoiseGet(
+                    &skylandsBatch,
+                    worldX,
+                    worldZ
+                );
+
+                if (lakeNoise > SKYLANDS_LAKE_THRESHOLD)
+                    continue;
+
+                /*
+                * Find the highest exposed grass surface.
+                */
+                int surfaceY = -1;
+
+                for (
+                    int y = CORNER_SIZE - 2;
+                    y >= 1;
+                    --y
+                ) {
+                    const int64_t worldY = baseWorldY + y;
+
+                    if (
+                        worldY < SKYLANDS_MIN_Y ||
+                        worldY > SKYLANDS_MAX_Y
+                    ) {
+                        continue;
+                    }
+
+                    const size_t index = CORNER_INDEX(
+                        x + CORNER_PAD,
+                        y + CORNER_PAD,
+                        z + CORNER_PAD
+                    );
+
+                    if (blocks[index].type != BLOCK_GRASS)
+                        continue;
+
+                    if (
+                        skylandsDensity(
+                            &skylandsBatch,
+                            worldX,
+                            worldY + 1,
+                            worldZ
+                        ) >= SKYLANDS_DENSITY_THRESHOLD
+                    ) {
+                        continue;
+                    }
+
+                    surfaceY = y;
+                    break;
+                }
+
+                if (surfaceY < 0)
+                    continue;
+
+                const int treeHeight =
+                    SKYLANDS_TREE_MIN_HEIGHT +
+                    (int)(
+                        (hash >> 8) %
+                        (
+                            SKYLANDS_TREE_MAX_HEIGHT -
+                            SKYLANDS_TREE_MIN_HEIGHT + 1
+                        )
+                    );
+
+                const int treeTopY = surfaceY + treeHeight;
+
+                /*
+                * Keep the entire tree inside this vertical corner.
+                * The canopy needs two additional blocks of headroom.
+                */
+                if (treeTopY + 2 >= CORNER_SIZE)
+                    continue;
+
+                /*
+                * Trunk.
+                */
+                for (
+                    int y = surfaceY + 1;
+                    y <= treeTopY;
+                    ++y
+                ) {
+                    const size_t index = CORNER_INDEX(
+                        x + CORNER_PAD,
+                        y + CORNER_PAD,
+                        z + CORNER_PAD
+                    );
+
+                    if (blocks[index].type != BLOCK_AIR)
+                        continue;
+
+                    blocks[index] = voxelBlockCreate(BLOCK_WOOD);
+                    hasBlocks = true;
+                }
+
+                /*
+                * Rounded leaf canopy.
+                *
+                * The middle layers are wider, while the top
+                * and bottom taper toward the center.
+                */
+                for (int dy = -2; dy <= 2; ++dy) {
+                    const int radius = abs(dy) == 2 ? 1 : 2;
+
+                    for (int dz = -radius; dz <= radius; ++dz) {
+                        for (int dx = -radius; dx <= radius; ++dx) {
+                            if (
+                                dx * dx + dz * dz >
+                                radius * radius + 1
+                            ) {
+                                continue;
+                            }
+
+                            const int tx = x + dx;
+                            const int ty = treeTopY + dy;
+                            const int tz = z + dz;
+
+                            if (
+                                tx < 0 || tx >= CORNER_SIZE ||
+                                ty < 0 || ty >= CORNER_SIZE ||
+                                tz < 0 || tz >= CORNER_SIZE
+                            ) {
+                                continue;
+                            }
+
+                            const size_t index = CORNER_INDEX(
+                                tx + CORNER_PAD,
+                                ty + CORNER_PAD,
+                                tz + CORNER_PAD
+                            );
+
+                            /*
+                            * Never replace terrain, clouds, or
+                            * the tree's wooden trunk.
+                            */
+                            if (blocks[index].type != BLOCK_AIR)
+                                continue;
+
+                            blocks[index] = voxelBlockCreate(BLOCK_LEAVES);
+                            hasBlocks = true;
+                        }
                     }
                 }
             }
