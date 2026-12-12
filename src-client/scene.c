@@ -582,12 +582,12 @@ static void throwCubeFromCamera(void) {
 #define SKYLANDS_TRANSITION_MAX_Y \
     (SKYLANDS_MAX_Y + 768)
 
-#define SKYLANDS_BLEND_MIN_Y 3000
-#define SKYLANDS_BLEND_MAX_Y (SKYLANDS_MAX_Y + 256)
+#define SKYLANDS_BLEND_MIN_Y SKYLANDS_MIN_Y - 150.0f
+#define SKYLANDS_BLEND_MAX_Y (SKYLANDS_MAX_Y + 256.0f)
 
-#define SKYLANDS_CLOUD_BRIDGE_HEIGHT 560.0f
+#define SKYLANDS_CLOUD_BRIDGE_HEIGHT 90.0f
 #define SKYLANDS_CLOUD_BLEND_DISTANCE 96.0f
-#define SKYLANDS_DENSITY_SCALE 96.0f
+#define SKYLANDS_DENSITY_SCALE 48.0f
 
 #define SURFACE_TREE_CELL_SIZE       24
 #define SURFACE_DEAD_TREE_CHANCE     18
@@ -3121,15 +3121,9 @@ static bool generateTerrainBlocks(
                         * Preserve the original material identities
                         * wherever one of the two fields dominates.
                         */
-                        if (
-                            skylandsFieldDensity > cloudDensity &&
-                            skylandsFieldDensity > 0.0f
-                        ) {
+                        if (skylandsFieldDensity > 0.0f) {
                             blockType = getSkylandsTerrainBlock(
-                                &skylandsBatch,
-                                worldX,
-                                worldY,
-                                worldZ
+                                &skylandsBatch, worldX, worldY, worldZ
                             );
                         }
                         else if (
@@ -3139,9 +3133,6 @@ static bool generateTerrainBlocks(
                             blockType = BLOCK_THICK_CLOUD;
                         }
                         else {
-                            /*
-                            * Newly blended and extended cloud formations.
-                            */
                             blockType = BLOCK_CLOUD;
                         }
                     }
