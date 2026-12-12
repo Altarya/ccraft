@@ -545,11 +545,19 @@ static void throwCubeFromCamera(void) {
     (CLOUD_COVER_HEIGHT + 200.0f)
 
 #define CLOUD_TERRAIN_MIN_THICKNESS      192.0f
-#define CLOUD_TERRAIN_THICKNESS_VARIATION 192.0f
+#define CLOUD_TERRAIN_THICKNESS_VARIATION 92.0f
 
 #define CLOUD_TERRAIN_CONTINENTAL_FREQUENCY 0.00055f
 #define CLOUD_TERRAIN_FORMATION_FREQUENCY   0.0028f
 #define CLOUD_TERRAIN_DETAIL_FREQUENCY     0.014f
+
+#define SKYLANDS_NOISE_VERTICAL_PAD 4
+
+#define SKYLANDS_NOISE_HEIGHT \
+    (CORNER_SIZE + SKYLANDS_NOISE_VERTICAL_PAD * 2)
+
+#define SKYLANDS_NOISE_VOLUME \
+    (TERRAIN_NOISE_GRID_SIZE * SKYLANDS_NOISE_HEIGHT * TERRAIN_NOISE_GRID_SIZE)
 
 #define SKYLANDS_MIN_Y             3456
 #define SKYLANDS_MAX_Y             3968
@@ -1409,6 +1417,320 @@ static void terrainGenerateFractalGrid3D(
     }
 }
 
+
+static bool skylandsNoiseBatchInit(
+    SkylandsNoiseBatch *batch,
+    void *generator,
+    int64_t baseX,
+    int64_t baseY,
+    int64_t baseZ
+) {
+    if (!batch || !generator)
+        return false;
+
+    SDL_memset(batch, 0, sizeof(*batch));
+
+    batch->generator = generator;
+    batch->baseX = baseX;
+    batch->baseY = baseY;
+    batch->baseZ = baseZ;
+
+    const size_t volume = (size_t)SKYLANDS_NOISE_VOLUME;
+
+    /*
+     * Four independent noise fields and one reusable scratch grid.
+     */
+    batch->storage = SDL_malloc(
+        volume * 5u * sizeof(float)
+    );
+
+    if (!batch->storage) {
+        SDL_memset(batch, 0, sizeof(*batch));
+        return false;
+    }
+
+    float *cursor = batch->storage;
+
+    batch->continental = cursor;
+    cursor += volume;
+
+    batch->mass = cursor;
+    cursor += volume;
+
+    batch->detail = cursor;
+    cursor += volume;
+
+    batch->clouds = cursor;
+    cursor += volume;
+
+    batch->scratch = cursor;
+
+    return true;
+}
+
+static void skylandsNoiseBatchDestroy(
+    SkylandsNoiseBatch *batch
+) {
+    if (!batch)
+        return;
+
+    SDL_free(batch->storage);
+    SDL_memset(batch, 0, sizeof(*batch));
+}
+
+static bool skylandsNoiseBatchGenerate(
+    SkylandsNoiseBatch *batch
+) {
+    if (
+        !batch ||
+        !batch->generator ||
+        !batch->storage
+    ) {
+        return false;
+    }
+
+    const int64_t originX =
+        batch->baseX - CORNER_PAD;
+
+    const int64_t originY = batch->baseY - SKYLANDS_NOISE_VERTICAL_PAD;
+
+    const int64_t originZ =
+        batch->baseZ - CORNER_PAD;
+
+    /*
+     * Broad regional landmass distribution.
+     */
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        batch->continental,
+        batch->scratch,
+        originX,
+        originY,
+        originZ,
+        SKYLANDS_CONTINENTAL_FREQUENCY,
+        SKYLANDS_NOISE_CONTINENTAL,
+        3,
+        SKYLANDS_NOISE_HEIGHT
+    );
+
+    /*
+     * Main island shapes.
+     */
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        batch->mass,
+        batch->scratch,
+        originX,
+        originY,
+        originZ,
+        SKYLANDS_MASS_FREQUENCY,
+        SKYLANDS_NOISE_MASS,
+        4,
+        SKYLANDS_NOISE_HEIGHT
+    );
+
+    /*
+     * Smaller irregularities in the terrain density.
+     */
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        batch->detail,
+        batch->scratch,
+        originX,
+        originY,
+        originZ,
+        SKYLANDS_DETAIL_FREQUENCY,
+        SKYLANDS_NOISE_DETAIL,
+        3,
+        SKYLANDS_NOISE_HEIGHT
+    );
+
+    /*
+     * Separate field reserved for the cloud formations.
+     */
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        batch->clouds,
+        batch->scratch,
+        originX,
+        originY,
+        originZ,
+        SKYLANDS_CLOUD_FREQUENCY,
+        SKYLANDS_NOISE_CLOUDS,
+        3,
+        SKYLANDS_NOISE_HEIGHT
+    );
+
+    return true;
+}
+
+static size_t skylandsNoiseIndex(
+    const SkylandsNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    const size_t x =
+        (size_t)(worldX - batch->baseX + CORNER_PAD);
+
+    const size_t y =
+        (size_t)(worldY - batch->baseY + SKYLANDS_NOISE_VERTICAL_PAD);
+
+    const size_t z =
+        (size_t)(worldZ - batch->baseZ + CORNER_PAD);
+
+    return (
+        z * (size_t)TERRAIN_NOISE_GRID_SIZE + y
+    ) * (size_t)TERRAIN_NOISE_GRID_SIZE + x;
+}
+
+static float skylandsNoiseBatchGet(
+    const SkylandsNoiseBatch *batch,
+    const float *field,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    if (!batch || !field)
+        return 0.0f;
+
+    if (
+        worldX < batch->baseX - CORNER_PAD ||
+        worldX >= batch->baseX + CORNER_SIZE + CORNER_PAD ||
+        worldY < batch->baseY - SKYLANDS_NOISE_VERTICAL_PAD ||
+        worldY >= batch->baseY + CORNER_SIZE + SKYLANDS_NOISE_VERTICAL_PAD ||
+        worldZ < batch->baseZ - CORNER_PAD ||
+        worldZ >= batch->baseZ + CORNER_SIZE + CORNER_PAD
+    ) {
+        return 0.0f;
+    }
+
+    return field[
+        skylandsNoiseIndex(
+            batch,
+            worldX,
+            worldY,
+            worldZ
+        )
+    ];
+}
+
+/*
+ * Three-dimensional density field.
+ *
+ * Positive density represents solid terrain.
+ * Negative density represents empty space.
+ */
+static float skylandsDensity(
+    const SkylandsNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    if (
+        worldY < SKYLANDS_MIN_Y ||
+        worldY > SKYLANDS_MAX_Y
+    ) {
+        return -1.0f;
+    }
+
+    const float continental = skylandsNoiseBatchGet(
+        batch,
+        batch->continental,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    const float mass = skylandsNoiseBatchGet(
+        batch,
+        batch->mass,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    const float detail = skylandsNoiseBatchGet(
+        batch,
+        batch->detail,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    /*
+     * The vertical gradient confines the skylands to one layer.
+     * It also encourages thicker landmasses near the middle.
+     */
+    const float verticalDistance =
+        fabsf((float)(worldY - SKYLANDS_CENTER_Y)) /
+        (float)SKYLANDS_HALF_HEIGHT;
+
+    const float verticalGradient =
+        0.28f -
+        verticalDistance * verticalDistance * 0.85f;
+
+    /*
+     * Continental noise groups the islands into broad regions.
+     * Mass noise creates the actual three-dimensional silhouettes.
+     * Detail noise breaks up their surfaces and undersides.
+     */
+    return
+        continental * 0.55f +
+        mass * 0.80f +
+        detail * 0.12f +
+        verticalGradient;
+}
+
+#define SKYLANDS_DENSITY_THRESHOLD 0.35f
+
+static uint8_t getSkylandsTerrainBlock(
+    const SkylandsNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    const float density = skylandsDensity(
+        batch,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    if (density < SKYLANDS_DENSITY_THRESHOLD)
+        return BLOCK_AIR;
+
+    /*
+     * Grass is only used on exposed upper surfaces.
+     */
+    const float above1 = skylandsDensity(
+        batch,
+        worldX,
+        worldY + 1,
+        worldZ
+    );
+
+    if (above1 < SKYLANDS_DENSITY_THRESHOLD)
+        return BLOCK_GRASS;
+
+    /*
+     * A short dirt layer beneath the grass.
+     */
+    for (int depth = 2; depth <= 4; ++depth) {
+        const float above = skylandsDensity(
+            batch,
+            worldX,
+            worldY + depth,
+            worldZ
+        );
+
+        if (above < SKYLANDS_DENSITY_THRESHOLD)
+            return BLOCK_DIRT;
+    }
+
+    return BLOCK_STONE;
+}
+
 static bool terrainNoiseBatchGenerateHeight(
     TerrainNoiseBatch *batch
 ) {
@@ -1618,15 +1940,6 @@ static int terrainNoiseBatch2DSlot(uint64_t layer)
     ) {
         return 5 + (int)(
             layer - CLOUD_TERRAIN_NOISE_CONTINENTAL
-        );
-    }
-
-    if (
-        layer >= FLOATING_TERRAIN_NOISE_CONTINENTAL &&
-        layer <= FLOATING_TERRAIN_NOISE_LAKES
-    ) {
-        return 8 + (int)(
-            layer - FLOATING_TERRAIN_NOISE_CONTINENTAL
         );
     }
 
@@ -2373,14 +2686,7 @@ static bool generateTerrainBlocks(
                     &heightEntry->cloudBottomHeights[index]
                 );
 
-                getFloatingTerrainHeightsBatch(
-                    &noiseBatch,
-                    baseWorldX + x,
-                    baseWorldZ + z,
-                    &heightEntry->floatingTopHeights[index],
-                    &heightEntry->floatingBottomHeights[index],
-                    &heightEntry->floatingLakeHeights[index]
-                );
+                
             }
         }
 
@@ -2399,9 +2705,6 @@ static bool generateTerrainBlocks(
 
     const int64_t *heights = heightEntry->heights;
     const bool *dynamicWaterColumns = heightEntry->dynamicWaterColumns;
-    const int64_t *floatingTop = heightEntry->floatingTopHeights;
-    const int64_t *floatingBottom = heightEntry->floatingBottomHeights;
-    const int64_t *floatingLake = heightEntry->floatingLakeHeights;
 
     /*
      * Find the highest surface in the padded heightmap.
@@ -2443,6 +2746,42 @@ static bool generateTerrainBlocks(
         }
     }
 
+
+    /*
+     * Skylands have their own 3D density batch.
+     * Only allocate it for corners intersecting the skylands layer.
+     */
+    SkylandsNoiseBatch skylandsBatch = {0};
+
+    const int64_t cornerMinY =
+        baseWorldY - CORNER_PAD;
+
+    const int64_t cornerMaxY =
+        baseWorldY + CORNER_SIZE + CORNER_PAD - 1;
+
+    const bool skylandsActive =
+        cornerMaxY >= SKYLANDS_MIN_Y &&
+        cornerMinY <= SKYLANDS_MAX_Y;
+
+    if (skylandsActive) {
+        if (!skylandsNoiseBatchInit(
+            &skylandsBatch,
+            generator,
+            baseWorldX,
+            baseWorldY,
+            baseWorldZ
+        )) {
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
+        }
+
+        if (!skylandsNoiseBatchGenerate(&skylandsBatch)) {
+            skylandsNoiseBatchDestroy(&skylandsBatch);
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
+        }
+    }
+
     /*
      * First pass: populate the entire padded block and fluid arrays.
      */
@@ -2474,15 +2813,6 @@ static bool generateTerrainBlocks(
                 const int64_t cloudBottom =
                     heightEntry->cloudBottomHeights[heightIndex];
 
-                const int64_t islandTop =
-                    floatingTop[heightIndex];
-
-                const int64_t islandBottom =
-                    floatingBottom[heightIndex];
-
-                const int64_t lakeHeight =
-                    floatingLake[heightIndex];
-
                 /*
                 * Always generate the ordinary overworld first.
                 *
@@ -2513,59 +2843,6 @@ static bool generateTerrainBlocks(
                     blockType = BLOCK_THICK_CLOUD;
                 }
 
-                /*
-                * Floating island terrain.
-                */
-                else if (
-                    islandTop != INT64_MIN &&
-                    worldY >= islandBottom &&
-                    worldY <= islandTop
-                ) {
-                    blockType = getFloatingTerrainBlock(
-                        worldY,
-                        islandTop,
-                        islandBottom
-                    );
-
-                    /*
-                    * Carve floating-island lakes.
-                    */
-                    if (
-                        lakeHeight != INT64_MIN &&
-                        worldY > lakeHeight &&
-                        worldY <= islandTop
-                    ) {
-                        blockType = BLOCK_AIR;
-                    }
-                }
-
-                /*
-                * Island support clouds.
-                *
-                * Crucially, this is now an independent overlay.
-                * If the block is outside the cloud band, the previously
-                * generated overworld block remains untouched.
-                */
-                else if (
-                    islandBottom != INT64_MIN &&
-                    worldY < islandBottom
-                ) {
-                    float detail = terrainNoiseBatch2D(
-                        &noiseBatch,
-                        FLOATING_TERRAIN_NOISE_DETAIL,
-                        worldX,
-                        worldZ
-                    );
-
-                    const int cloudDepth = 5 + (int)(
-                        terrainClamp01(0.5f + detail * 0.5f) * 10.0f
-                    );
-
-                    if (worldY >= islandBottom - cloudDepth) {
-                        blockType = BLOCK_CLOUD;
-                    }
-                }
-
                 const size_t index = CORNER_INDEX(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
@@ -2575,6 +2852,23 @@ static bool generateTerrainBlocks(
                 blocks[index] = voxelBlockCreate(
                     (BlockType)blockType
                 );
+
+                /*
+                * Skylands are generated independently of the overworld
+                * and cloud-cover heightmaps.
+                */
+                if (
+                    skylandsActive &&
+                    worldY >= SKYLANDS_MIN_Y &&
+                    worldY <= SKYLANDS_MAX_Y
+                ) {
+                    blockType = getSkylandsTerrainBlock(
+                        &skylandsBatch,
+                        worldX,
+                        worldY,
+                        worldZ
+                    );
+                }
 
                 /*
                  * Fluids are generated in the third pass, after
@@ -2589,199 +2883,6 @@ static bool generateTerrainBlocks(
                 ) {
                     if (blockType != BLOCK_AIR)
                         hasBlocks = true;
-                }
-            }
-        }
-    }
-
-    /*
-    * Tree pass:
-    * Trees are placed on a deterministic world-space grid.
-    * Each horizontal corner independently generates the trees
-    * whose trunks or canopies intersect its padded block area.
-    */
-    for (int z = -CORNER_PAD;
-        z < CORNER_SIZE + CORNER_PAD;
-        ++z) {
-        for (int x = -CORNER_PAD;
-            x < CORNER_SIZE + CORNER_PAD;
-            ++x) {
-
-            const int64_t worldX = baseWorldX + x;
-            const int64_t worldZ = baseWorldZ + z;
-
-            /*
-            * One possible tree location per 16x16 world-space cell.
-            */
-            if (
-                terrainPositiveMod((int)worldX, FLOATING_TERRAIN_TREE_CELL_SIZE) != 8 ||
-                terrainPositiveMod((int)worldZ, FLOATING_TERRAIN_TREE_CELL_SIZE) != 8
-            ) {
-                continue;
-            }
-
-            const size_t heightIndex =
-                (size_t)(z + CORNER_PAD) *
-                TERRAIN_NOISE_GRID_SIZE +
-                (size_t)(x + CORNER_PAD);
-
-            const int64_t treeBase =
-                floatingTop[heightIndex];
-
-            if (treeBase == INT64_MIN)
-                continue;
-
-            /*
-            * Avoid planting trees in lake columns.
-            */
-            if (floatingLake[heightIndex] != INT64_MIN)
-                continue;
-
-            const uint64_t hash =
-                terrainHashCoordinates(worldX, worldZ);
-
-            if (hash % 100 >= FLOATING_TREE_CHANCE)
-                continue;
-
-            /*
-            * Keep trees away from the island's very thin edges.
-            */
-            float continental = terrainNoiseBatch2D(
-                &noiseBatch,
-                FLOATING_TERRAIN_NOISE_CONTINENTAL,
-                worldX,
-                worldZ
-            );
-
-            float islands = terrainNoiseBatch2D(
-                &noiseBatch,
-                FLOATING_TERRAIN_NOISE_ISLANDS,
-                worldX,
-                worldZ
-            );
-
-            float islandMask =
-                terrainSmoothstep(-0.12f, 0.38f, islands) *
-                terrainSmoothstep(-0.35f, 0.30f, continental);
-
-            float edgeMask = terrainClamp01(
-                (islandMask - 0.08f) / 0.72f
-            );
-
-            if (edgeMask < 0.55f)
-                continue;
-
-            const int treeHeight =
-                FLOATING_TREE_MIN_HEIGHT +
-                (int)(
-                    (hash >> 8) %
-                    (
-                        FLOATING_TREE_MAX_HEIGHT -
-                        FLOATING_TREE_MIN_HEIGHT + 1
-                    )
-                );
-
-            /*
-            * Trunk.
-            */
-            for (int ty = 1; ty <= treeHeight; ++ty) {
-                const int localY =
-                    (int)(treeBase - baseWorldY) + ty;
-
-                if (
-                    localY < -CORNER_PAD ||
-                    localY >= CORNER_SIZE + CORNER_PAD
-                ) {
-                    continue;
-                }
-
-                const size_t index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    localY + CORNER_PAD,
-                    z + CORNER_PAD
-                );
-
-                if (blocks[index].type != BLOCK_AIR)
-                    continue;
-
-                blocks[index] = voxelBlockCreate(BLOCK_WOOD);
-
-                if (
-                    x >= 0 && x < CORNER_SIZE &&
-                    localY >= 0 && localY < CORNER_SIZE &&
-                    z >= 0 && z < CORNER_SIZE
-                ) {
-                    hasBlocks = true;
-                }
-            }
-
-            /*
-            * Rounded canopy.
-            */
-            const int canopyBase =
-                (int)(treeBase - baseWorldY) +
-                treeHeight - 1;
-
-            for (
-                int dy = -1;
-                dy <= FLOATING_TREE_CANOPY_RADIUS;
-                ++dy
-            ) {
-                for (
-                    int dz = -FLOATING_TREE_CANOPY_RADIUS;
-                    dz <= FLOATING_TREE_CANOPY_RADIUS;
-                    ++dz
-                ) {
-                    for (
-                        int dx = -FLOATING_TREE_CANOPY_RADIUS;
-                        dx <= FLOATING_TREE_CANOPY_RADIUS;
-                        ++dx
-                    ) {
-                        /*
-                        * Slightly flattened spherical canopy.
-                        */
-                        const int distance =
-                            dx * dx +
-                            dz * dz +
-                            dy * dy;
-
-                        if (distance > 6)
-                            continue;
-
-                        const int tx = x + dx;
-                        const int ty = canopyBase + dy;
-                        const int tz = z + dz;
-
-                        if (
-                            tx < -CORNER_PAD ||
-                            tx >= CORNER_SIZE + CORNER_PAD ||
-                            ty < -CORNER_PAD ||
-                            ty >= CORNER_SIZE + CORNER_PAD ||
-                            tz < -CORNER_PAD ||
-                            tz >= CORNER_SIZE + CORNER_PAD
-                        ) {
-                            continue;
-                        }
-
-                        const size_t index = CORNER_INDEX(
-                            tx + CORNER_PAD,
-                            ty + CORNER_PAD,
-                            tz + CORNER_PAD
-                        );
-
-                        if (blocks[index].type != BLOCK_AIR)
-                            continue;
-
-                        blocks[index] = voxelBlockCreate(BLOCK_LEAVES);
-
-                        if (
-                            tx >= 0 && tx < CORNER_SIZE &&
-                            ty >= 0 && ty < CORNER_SIZE &&
-                            tz >= 0 && tz < CORNER_SIZE
-                        ) {
-                            hasBlocks = true;
-                        }
-                    }
                 }
             }
         }
@@ -3103,65 +3204,7 @@ static bool generateTerrainBlocks(
         }
     }
 
-    /*
-    * Fourth pass: fill floating-island lake basins.
-    *
-    * These lakes are static water. They do not participate
-    * in the overworld's dynamic pond classification.
-    */
-    for (int z = 0; z < CORNER_SIZE; ++z) {
-        for (int x = 0; x < CORNER_SIZE; ++x) {
-            const size_t heightIndex =
-                (size_t)(z + CORNER_PAD) *
-                TERRAIN_NOISE_GRID_SIZE +
-                (size_t)(x + CORNER_PAD);
-
-            const int64_t lakeHeight =
-                floatingLake[heightIndex];
-
-            const int64_t islandTop =
-                floatingTop[heightIndex];
-
-            if (
-                lakeHeight == INT64_MIN ||
-                islandTop == INT64_MIN
-            ) {
-                continue;
-            }
-
-            for (int y = 0; y < CORNER_SIZE; ++y) {
-                const int64_t worldY = baseWorldY + y;
-
-                if (
-                    worldY <= lakeHeight ||
-                    worldY >= islandTop
-                ) {
-                    continue;
-                }
-
-                const size_t index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    y + CORNER_PAD,
-                    z + CORNER_PAD
-                );
-
-                /*
-                * Only fill the carved basin, never overwrite
-                * a solid block.
-                */
-                if (blocks[index].type != BLOCK_AIR)
-                    continue;
-
-                fluids[index] = (FluidCell) {
-                    .amount = FLUID_MAX_AMOUNT,
-                    .type = FLUID_WATER,
-                    .flags = FLUID_FLAG_STATIC
-                };
-
-                hasFluids = true;
-            }
-        }
-    }
+    if (skylandsActive) skylandsNoiseBatchDestroy(&skylandsBatch);
 
     terrainNoiseBatchDestroy(&noiseBatch);
 
