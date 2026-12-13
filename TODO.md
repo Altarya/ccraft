@@ -49,9 +49,9 @@
 - Aperture style esque ruins underground(science balls, test chambers)
 - Aether style static terrain in the sky at very high levels (then asteroids at the top?)
 - Deep dark at lower cave levels(then a hell layer, then maybe a void layer thats not empty)
-- turn down amount of floating islands (and make them not all be the same shape and have trees ofc)
 - figure out how the fuck fluids should work on assemblies, if at all
 - Other urban/rural Wasteland ruins
+- Funicular/cable car ruins at the base of mountains that can go up (if repaired) past the cloud cover
 # Blocks/props/items/entities
 - enemies(ghouls, raiders, and such)
 - crafting system of some kind(shouldn't be super involved, this isn't Vintage Story)
@@ -81,6 +81,7 @@
 - Most recipes will require machines or power tools that the player will only be able to scavenge
 - Districts can only spawn a fixed amount of mobs, after the cap is hit they enter a 7 day cooldown(more than enough time for the player to starve)
 - Sleeping speeds up time, leaving you vulnerable
+- When hanging from walls allow the player to go left/right (shimming)
 
 # Trains (also do cars and such)
 - Add trains, uses the assembly system but sticks to a static rail
