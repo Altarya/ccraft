@@ -1881,164 +1881,6 @@ static inline float skylandsDensityCached(
 }
 
 
-static void skylandsNoiseBatchGenerateRange(
-    SkylandsNoiseBatch *batch,
-    float *output,
-    float frequency,
-    uint64_t layer,
-    int octaves,
-    int64_t originY,
-    int destinationY,
-    int height
-) {
-    const size_t plane = TERRAIN_NOISE_GRID_PLANE;
-    const int width = TERRAIN_NOISE_GRID_SIZE;
-    terrainGenerateFractalGrid3D(
-        batch->generator,
-        batch->rangeScratch,
-        batch->scratch,
-        batch->baseX - CORNER_PAD,
-        originY,
-        batch->baseZ - CORNER_PAD,
-        frequency,
-        layer,
-        octaves,
-        height
-    );
-
-    for (int z = 0; z < TERRAIN_NOISE_GRID_SIZE; ++z) {
-        const size_t sourceOffset =
-            (size_t)z * (size_t)height * (size_t)width;
-
-        const size_t destinationOffset =
-            (
-                (size_t)z * (size_t)SKYLANDS_NOISE_HEIGHT +
-                (size_t)destinationY
-            ) * (size_t)width;
-
-        SDL_memcpy(
-            output + destinationOffset,
-            batch->rangeScratch + sourceOffset,
-            (size_t)height * plane * sizeof(float)
-        );
-    }
-}
-
-
-static void skylandsNoiseBatchShiftVertical(
-    SkylandsNoiseBatch *batch,
-    int64_t newBaseY
-) {
-    const size_t width = TERRAIN_NOISE_GRID_SIZE;
-    const size_t height = SKYLANDS_NOISE_HEIGHT;
-
-    const size_t retainedSlices =
-        SKYLANDS_NOISE_VERTICAL_PAD * 2u;
-
-    const bool movingUp =
-        newBaseY > batch->baseY;
-
-    const size_t sourceY = movingUp
-        ? (size_t)CORNER_SIZE
-        : 0;
-
-    const size_t destinationY = movingUp
-        ? 0
-        : (size_t)CORNER_SIZE;
-
-    const int64_t originY = movingUp
-        ? batch->baseY + CORNER_SIZE +
-            SKYLANDS_NOISE_VERTICAL_PAD
-        : newBaseY - SKYLANDS_NOISE_VERTICAL_PAD;
-
-    float *fields[4] = {
-        batch->continental,
-        batch->mass,
-        batch->detail,
-        batch->clouds
-    };
-
-    /*
-     * The noise volume is Z-major:
-     *
-     * index = (z * height + y) * width + x
-     *
-     * Consequently, vertical slices are NOT contiguous
-     * across the entire volume. Preserve the overlap
-     * independently for every Z row.
-     */
-    for (size_t z = 0; z < TERRAIN_NOISE_GRID_SIZE; ++z) {
-        const size_t sourceOffset =
-            (z * height + sourceY) * width;
-
-        const size_t destinationOffset =
-            (z * height + destinationY) * width;
-
-        const size_t retainedElements =
-            retainedSlices * width;
-
-        for (int i = 0; i < 4; ++i) {
-            SDL_memmove(
-                fields[i] + destinationOffset,
-                fields[i] + sourceOffset,
-                retainedElements * sizeof(float)
-            );
-        }
-    }
-
-    batch->baseY = newBaseY;
-    batch->densityReady = false;
-
-    /*
-     * Generate only the newly exposed vertical slices.
-     */
-    skylandsNoiseBatchGenerateRange(
-        batch,
-        batch->continental,
-        SKYLANDS_CONTINENTAL_FREQUENCY,
-        SKYLANDS_NOISE_CONTINENTAL,
-        3,
-        originY,
-        (int)(movingUp ? retainedSlices : 0),
-        CORNER_SIZE
-    );
-
-    skylandsNoiseBatchGenerateRange(
-        batch,
-        batch->mass,
-        SKYLANDS_MASS_FREQUENCY,
-        SKYLANDS_NOISE_MASS,
-        4,
-        originY,
-        (int)(movingUp ? retainedSlices : 0),
-        CORNER_SIZE
-    );
-
-    skylandsNoiseBatchGenerateRange(
-        batch,
-        batch->detail,
-        SKYLANDS_DETAIL_FREQUENCY,
-        SKYLANDS_NOISE_DETAIL,
-        3,
-        originY,
-        (int)(movingUp ? retainedSlices : 0),
-        CORNER_SIZE
-    );
-
-    skylandsNoiseBatchGenerateRange(
-        batch,
-        batch->clouds,
-        SKYLANDS_CLOUD_FREQUENCY,
-        SKYLANDS_NOISE_CLOUDS,
-        3,
-        originY,
-        (int)(movingUp ? retainedSlices : 0),
-        CORNER_SIZE
-    );
-}
-
-
-
 static bool skylandsNoiseBatchPrepare(
     SkylandsNoiseBatch *batch,
     void *generator,
@@ -2090,26 +1932,11 @@ static bool skylandsNoiseBatchPrepare(
         return true;
     }
 
-    /*
-     * Adjacent vertical corner: preserve the overlap.
-     */
     if (
-        sameHorizontalPosition &&
-        (
-            verticalDifference == CORNER_SIZE ||
-            verticalDifference == -CORNER_SIZE
-        )
+        !sameHorizontalPosition ||
+        verticalDifference != 0 ||
+        !batch->densityReady
     ) {
-        skylandsNoiseBatchShiftVertical(
-            batch,
-            baseY
-        );
-    }
-    else {
-        /*
-         * Different horizontal position or a non-adjacent
-         * vertical corner: regenerate the complete batch.
-         */
         batch->baseX = baseX;
         batch->baseY = baseY;
         batch->baseZ = baseZ;
@@ -2117,13 +1944,9 @@ static bool skylandsNoiseBatchPrepare(
 
         if (!skylandsNoiseBatchGenerate(batch))
             return false;
-    }
 
-    /*
-     * scratch was used while generating the new noise slices.
-     * Rebuild the density cache for the updated window.
-     */
-    skylandsDensityCacheGenerate(batch);
+        skylandsDensityCacheGenerate(batch);
+    }
 
     return batch->densityReady;
 }
