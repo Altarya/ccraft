@@ -17,6 +17,135 @@ PortalSystem portalSystem = {0};
 static bool physicsInitialized = false;
 static float physicsAccumulator = 0.0f;
 
+#define PORTAL_CONTACT_DEPTH 0.20f
+#define PORTAL_CONTACT_EPSILON 0.001f
+
+static bool physicsPortalContactAllowsPassage(
+    PortalSystem *system,
+    b3BodyId body,
+    b3Pos contactPoint
+)
+{
+    if (!system || !b3Body_IsValid(body))
+        return false;
+
+    b3WorldTransform bodyTransform =
+        b3Body_GetTransform(body);
+
+    b3Vec3 velocity =
+        b3Body_GetLinearVelocity(body);
+
+    for (size_t i = 0; i < system->count; ++i) {
+        const Portal *portal = &system->portals[i];
+
+        if (!portal->active ||
+            portal->linked_id == PORTAL_NULL_ID) {
+            continue;
+        }
+
+        const Portal *destination = portalGetConst(
+            system,
+            portal->linked_id
+        );
+
+        if (!destination || !destination->active)
+            continue;
+
+        b3Vec3 localPoint = b3InvTransformWorldPoint(
+            portal->transform,
+            contactPoint
+        );
+
+        /*
+         * The contact must be close to the portal plane.
+         */
+        if (fabsf(localPoint.z) > PORTAL_CONTACT_DEPTH)
+            continue;
+
+        /*
+         * The contact must be inside the aperture.
+         */
+        if (fabsf(localPoint.x) >= portal->width * 0.5f ||
+            fabsf(localPoint.y) >= portal->height * 0.5f) {
+            continue;
+        }
+
+        /*
+         * Only allow movement from the portal's front
+         * toward its back.
+         */
+        b3Vec3 normal = portalGetNormal(portal);
+
+        float approachSpeed =
+            velocity.x * normal.x +
+            velocity.y * normal.y +
+            velocity.z * normal.z;
+
+        if (approachSpeed >= -PORTAL_CONTACT_EPSILON)
+            continue;
+
+        /*
+         * This contact belongs to an object entering
+         * the portal through its valid side.
+         */
+        return true;
+    }
+
+    return false;
+}
+
+static bool physicsPortalPreSolve(
+    b3ShapeId shapeA,
+    b3ShapeId shapeB,
+    b3Pos contactPoint,
+    b3Vec3 normal,
+    void *context
+)
+{
+    (void)normal;
+
+    PortalSystem *system = context;
+
+    if (!system)
+        return true;
+
+    b3BodyId bodyA = b3Shape_GetBody(shapeA);
+    b3BodyId bodyB = b3Shape_GetBody(shapeB);
+
+    /*
+     * Only suppress dynamic-versus-static contacts.
+     * Objects must still collide with one another.
+     */
+    if (b3Body_IsValid(bodyA) &&
+        b3Body_IsValid(bodyB)) {
+
+        b3BodyType typeA = b3Body_GetType(bodyA);
+        b3BodyType typeB = b3Body_GetType(bodyB);
+
+        if (typeA == b3_dynamicBody &&
+            typeB == b3_staticBody) {
+
+            return !physicsPortalContactAllowsPassage(
+                system,
+                bodyA,
+                contactPoint
+            );
+        }
+
+        if (typeB == b3_dynamicBody &&
+            typeA == b3_staticBody) {
+
+            return !physicsPortalContactAllowsPassage(
+                system,
+                bodyB,
+                contactPoint
+            );
+        }
+    }
+
+    return true;
+}
+
 typedef void b3TaskCallback(void* taskContext);
 
 typedef void* b3EnqueueTaskCallback(
@@ -322,6 +451,11 @@ bool physicsInit() {
     physicsInitialized = true;
 
     portalSystemInit(&portalSystem);
+    b3World_SetPreSolveCallback(
+        physicsWorld,
+        physicsPortalPreSolve,
+        &portalSystem
+    );
 
     return true;
 }
@@ -410,6 +544,7 @@ b3BodyId physicsCreateDynamicBox(b3Pos position, b3Vec3 halfExtents, float densi
 
     b3ShapeDef shapeDef = b3DefaultShapeDef();
     shapeDef.density = density;
+    shapeDef.enablePreSolveEvents = true;
 
     b3ShapeId shapeId = b3CreateHullShape(
         bodyId,
@@ -439,6 +574,7 @@ b3BodyId physicsCreateDynamicSphere(b3Pos position, float radius, float density)
 
     b3ShapeDef shapeDef = b3DefaultShapeDef();
     shapeDef.density = density;
+    shapeDef.enablePreSolveEvents = true;
 
     b3ShapeId shapeId = b3CreateSphereShape(
         bodyId,
@@ -516,6 +652,7 @@ b3BodyId physicsCreateDynamicCapsule(b3Pos position, float radius, float halfSeg
 
     b3ShapeDef shapeDef = b3DefaultShapeDef();
     shapeDef.density = density;
+    shapeDef.enablePreSolveEvents = true;
 
     b3ShapeId shapeId = b3CreateCapsuleShape(
         bodyId,
@@ -766,6 +903,7 @@ b3BodyId physicsCreateDynamicCompoundBoxes(b3Pos position, const PhysicsBox *box
         b3ShapeDef shapeDef = b3DefaultShapeDef();
         shapeDef.density = box->density;
         shapeDef.updateBodyMass = false;
+        shapeDef.enablePreSolveEvents = true;
 
         b3ShapeId shapeId = b3CreateHullShape(
             bodyId,
@@ -849,6 +987,7 @@ b3BodyId physicsCreateDynamicCompoundHulls(b3Pos position, const PhysicsConvexHu
         }
 
         b3ShapeDef shapeDef = b3DefaultShapeDef();
+        shapeDef.enablePreSolveEvents = true;
 
         shapeDef.density = source->density;
         shapeDef.updateBodyMass = false;
@@ -923,6 +1062,7 @@ b3BodyId physicsCreateDynamicCompound(
         );
 
         b3ShapeDef shapeDef = b3DefaultShapeDef();
+        shapeDef.enablePreSolveEvents = true;
         shapeDef.density = box->density;
         shapeDef.updateBodyMass = false;
 
@@ -975,6 +1115,7 @@ b3BodyId physicsCreateDynamicCompound(
         b3ShapeDef shapeDef = b3DefaultShapeDef();
         shapeDef.density = source->density;
         shapeDef.updateBodyMass = false;
+        shapeDef.enablePreSolveEvents = true;
 
         b3ShapeId shapeId = b3CreateHullShape(
             bodyId,

@@ -61,11 +61,11 @@ void portalSystemInit(PortalSystem *system)
 
 void portalSystemDestroy(PortalSystem *system)
 {
-    if (!system) {
+    if (!system)
         return;
-    }
 
     free(system->portals);
+    free(system->body_tracks);
 
     memset(system, 0, sizeof(*system));
 }
