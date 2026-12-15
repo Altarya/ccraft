@@ -8375,22 +8375,43 @@ static bool portalApplyObliqueNearPlane(
             worldNormal.z * clipBias - camera->position[2]
     };
 
-    float plane[4];
-
-    plane[0] = glm_vec3_dot(normal, camera->right);
-    plane[1] = glm_vec3_dot(normal, camera->up);
-    plane[2] = -glm_vec3_dot(normal, camera->direction);
-
-    float pointCamera[3] = {
-        glm_vec3_dot(relativePosition, camera->right),
-        glm_vec3_dot(relativePosition, camera->up),
-        -glm_vec3_dot(relativePosition, camera->direction)
+    float planeWorld[4] = {
+        normal[0],
+        normal[1],
+        normal[2],
+        0.0f
     };
 
-    plane[3] = -(
-        plane[0] * pointCamera[0] +
-        plane[1] * pointCamera[1] +
-        plane[2] * pointCamera[2]
+    planeWorld[3] = -(
+        normal[0] * (
+            (float)destinationPortal->transform.p.x +
+            normal[0] * clipBias
+        ) +
+        normal[1] * (
+            (float)destinationPortal->transform.p.y +
+            normal[1] * clipBias
+        ) +
+        normal[2] * (
+            (float)destinationPortal->transform.p.z +
+            normal[2] * clipBias
+        )
+    );
+
+    mat4 inverseView;
+
+    glm_mat4_inv(
+        camera->view,
+        inverseView
+    );
+
+    glm_mat4_transpose(inverseView);
+
+    float plane[4];
+
+    glm_mat4_mulv(
+        inverseView,
+        planeWorld,
+        plane
     );
 
     // Find the far clip-space corner opposite the clipping plane.
