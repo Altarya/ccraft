@@ -412,6 +412,57 @@ static bool pmFindGround(
     return grounded;
 }
 
+static bool pmHasHoofSupportAt(
+    PlayerMovement *movement,
+    b3Vec3 position
+)
+{
+    /*
+     * Use a small sphere near the bottom of the player's
+     * capsule. This checks support beneath the player's
+     * center rather than support anywhere along the body.
+     */
+    b3Capsule hoof = {
+        .center1 = pmVec3(
+            0.0f,
+            -movement->capsule.radius + 0.04f,
+            0.0f
+        ),
+        .center2 = pmVec3(
+            0.0f,
+            -movement->capsule.radius + 0.04f,
+            0.0f
+        ),
+        .radius = 0.06f
+    };
+
+    PMContactContext contacts = {0};
+
+    b3World_CollideMover(
+        movement->world,
+        position,
+        &hoof,
+        movement->query_filter,
+        pmCollectPlanes,
+        &contacts
+    );
+
+    const float min_ground_normal = cosf(
+        movement->config.max_walkable_slope *
+        (PM_PI / 180.0f)
+    );
+
+    for (int i = 0; i < contacts.count; ++i) {
+        float up_dot = contacts.planes[i].plane.normal.y;
+
+        if (up_dot >= min_ground_normal) {
+            return true;
+        }
+    }
+
+    return false;
+}
+
 static bool pmTryStep(
     PlayerMovement *movement,
     b3Vec3 start,
@@ -804,6 +855,52 @@ static void pmMoveCapsule(
     );
 
     b3Vec3 start = movement->position;
+
+    /*
+    * Prone edge protection.
+    *
+    * Clamp horizontal movement to the last position where
+    * the player's feet still have ground beneath them.
+    */
+    if (movement->prone &&
+        movement->was_grounded &&
+        movement->velocity.y <= PM_EPSILON)
+    {
+        b3Vec3 horizontal = pmHorizontal(translation);
+
+        b3Vec3 target = pmAdd(start, horizontal);
+
+        if (!pmHasHoofSupportAt(movement, target)) {
+            float safe_fraction = 0.0f;
+            float unsafe_fraction = 1.0f;
+
+            /*
+            * Binary-search the furthest supported position.
+            */
+            for (int i = 0; i < 8; ++i) {
+                float test_fraction =
+                    (safe_fraction + unsafe_fraction) * 0.5f;
+
+                b3Vec3 test_position = pmAdd(
+                    start,
+                    pmScale(horizontal, test_fraction)
+                );
+
+                if (pmHasHoofSupportAt(
+                    movement,
+                    test_position
+                )) {
+                    safe_fraction = test_fraction;
+                }
+                else {
+                    unsafe_fraction = test_fraction;
+                }
+            }
+
+            translation.x = horizontal.x * safe_fraction;
+            translation.z = horizontal.z * safe_fraction;
+        }
+    }
 
     float fraction = b3World_CastMover(
         movement->world,
