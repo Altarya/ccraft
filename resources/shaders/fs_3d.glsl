@@ -1,10 +1,53 @@
-$input v_normal, v_texcoord0, v_texcoord1, v_color0
+
+$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0
 
 #include <bgfx_shader.sh>
 
 SAMPLER2D(s_texColor, 0);
 
 uniform vec4 u_meshParams;
+
+uint hashTexturePosition(ivec3 cell, uint face)
+{
+    uint h =
+        uint(cell.x) * 0x8DA6B343u ^
+        uint(cell.y) * 0xD8163841u ^
+        uint(cell.z) * 0xCB1AB31Fu ^
+        face * 0x165667B1u;
+
+    h ^= h >> 16;
+    h *= 0x7FEB352Du;
+    h ^= h >> 15;
+    h *= 0x846CA68Bu;
+    h ^= h >> 16;
+
+    return h;
+}
+
+uint getFaceIndex(vec3 normal)
+{
+    if (normal.x < -0.5) return 0u;
+    if (normal.x >  0.5) return 1u;
+    if (normal.y < -0.5) return 2u;
+    if (normal.y >  0.5) return 3u;
+    if (normal.z < -0.5) return 4u;
+
+    return 5u;
+}
+
+vec2 rotateTextureUV(vec2 uv, int rotation)
+{
+    if (rotation == 1)
+        return vec2(uv.y, 1.0 - uv.x);
+
+    if (rotation == 2)
+        return vec2(1.0 - uv.x, 1.0 - uv.y);
+
+    if (rotation == 3)
+        return vec2(1.0 - uv.y, uv.x);
+
+    return uv;
+}
 
 void main()
 {
@@ -21,7 +64,34 @@ void main()
     {
         vec2 repeatedUV = fract(v_texcoord0);
 
-        uv = v_texcoord1.xy + repeatedUV * v_texcoord1.zw;
+        int textureMode = int(floor(v_texcoord2 + 0.5));
+        int rotation = textureMode & 3;
+
+        /*
+         * Bit 2 indicates randomized per-block rotation.
+         * Calculate the owning block from the interpolated
+         * mesh-local position.
+         */
+        if ((textureMode & 4) != 0)
+        {
+            ivec3 cell = ivec3(
+                floor(v_position - normal * 0.001)
+            );
+
+            uint face = getFaceIndex(normal);
+
+            uint hash = hashTexturePosition(cell, face);
+
+            rotation = (rotation + int(hash & 3u)) & 3;
+        }
+
+        repeatedUV = rotateTextureUV(
+            repeatedUV,
+            rotation
+        );
+
+        uv = v_texcoord1.xy +
+            repeatedUV * v_texcoord1.zw;
     }
 
     vec4 tex_color = texture2D(s_texColor, uv);

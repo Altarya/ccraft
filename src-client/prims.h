@@ -16,6 +16,7 @@ typedef struct
     float atlasWidth, atlasHeight;
 
     float r, g, b, a;
+    float textureMode;
 } Vertex3D;
 
 typedef struct

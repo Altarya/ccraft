@@ -1,14 +1,5 @@
 #include "voxel_geometry.h"
 
-#define VOXEL_MASK_TYPE(value) \
-    ((uint8_t)((value) & 0xFFu))
-
-#define VOXEL_MASK_ROTATION(value) \
-    ((uint8_t)(((value) >> 8) & 3u))
-
-#define VOXEL_MAKE_MASK(type, rotation) \
-    ((uint16_t)(type) | ((uint16_t)(rotation) << 8))
-
 typedef struct {
     float x, y, z;
 } GeometryPoint;
@@ -332,6 +323,101 @@ static uint8_t getMaterialTextureRotation(
     }
 
     return rotation & 3u;
+}
+
+static uint8_t getMaterialTextureMode(
+    const VoxelMaterial *material,
+    VoxelFace face
+) {
+    if (!material || face < 0 || face >= VOXEL_FACE_COUNT)
+        return 0;
+
+    uint8_t mode = material->textureRotation[face] & 3u;
+
+    if (material->randomTextureRotationMask & (1u << face))
+        mode |= 4u;
+
+    return mode;
+}
+
+static bool atlasRectsEqual(
+    VoxelAtlasRect a,
+    VoxelAtlasRect b
+) {
+    return
+        a.u == b.u &&
+        a.v == b.v &&
+        a.width == b.width &&
+        a.height == b.height;
+}
+
+static bool materialsShareGreedyFace(
+    const VoxelMaterial *a,
+    const VoxelMaterial *b,
+    VoxelFace face
+) {
+    if (!a || !b)
+        return false;
+
+    if (
+        a->translucent != b->translucent ||
+        a->opacity != b->opacity
+    ) {
+        return false;
+    }
+
+    if (
+        getMaterialTextureMode(a, face) !=
+        getMaterialTextureMode(b, face)
+    ) {
+        return false;
+    }
+
+    return atlasRectsEqual(
+        getFaceAtlasRect(a, face),
+        getFaceAtlasRect(b, face)
+    );
+}
+
+static void buildGreedyMaterialKeys(
+    uint8_t keys[BLOCK_TYPE_COUNT][VOXEL_FACE_COUNT],
+    bool collidableOnly
+) {
+    for (uint8_t type = BLOCK_AIR + 1;
+         type < BLOCK_TYPE_COUNT;
+         ++type) {
+
+        const VoxelMaterial *material =
+            voxelGetMaterial((BlockType)type);
+
+        for (int face = 0; face < VOXEL_FACE_COUNT; ++face) {
+            keys[type][face] = type;
+
+            /*
+             * Collision geometry does not need texture matching.
+             * Keep its existing block-type grouping.
+             */
+            if (collidableOnly)
+                continue;
+
+            for (uint8_t candidate = BLOCK_AIR + 1;
+                 candidate < type;
+                 ++candidate) {
+
+                const VoxelMaterial *other =
+                    voxelGetMaterial((BlockType)candidate);
+
+                if (materialsShareGreedyFace(
+                    material,
+                    other,
+                    (VoxelFace)face
+                )) {
+                    keys[type][face] = keys[candidate][face];
+                    break;
+                }
+            }
+        }
+    }
 }
 
 static void rotateTextureUV(Vertex3D *vertex, uint8_t rotation)
@@ -1394,7 +1480,7 @@ static void addIndexedQuad(
     GeometryPoint d,
     GeometryPoint normal,
     VoxelAtlasRect atlasRect,
-    uint8_t textureRotation,
+    uint8_t textureMode,
     float r,
     float g,
     float blue
@@ -1439,10 +1525,10 @@ static void addIndexedQuad(
             .atlasU = atlasRect.u,
             .atlasV = atlasRect.v,
             .atlasWidth = atlasRect.width,
-            .atlasHeight = atlasRect.height
-        };
+            .atlasHeight = atlasRect.height,
 
-        rotateTextureUV(v, textureRotation);
+            .textureMode = (float)textureMode
+        };
     }
 
     uint32_t *indices =
@@ -1469,7 +1555,7 @@ static void emitGreedySlabTopFace(
     int width,
     int depth,
     uint8_t blockType,
-    uint8_t textureRotation
+    uint8_t textureMode
 ) {
     float r, g, blue;
 
@@ -1512,7 +1598,7 @@ static void emitGreedySlabTopFace(
         a, b, c, d,
         point(0.0f, 1.0f, 0.0f),
         atlasRect,
-        textureRotation,
+        textureMode,
         r, g, blue
     );
 }
@@ -1533,7 +1619,7 @@ static void emitGreedyCubeFace(
     int width,
     int height,
     uint8_t blockType,
-    uint8_t textureRotation
+    uint8_t textureMode
 ) {
     float r, g, blue;
 
@@ -1672,7 +1758,7 @@ static void emitGreedyCubeFace(
         a, b, c, d,
         normal,
         atlasRect,
-        textureRotation,
+        textureMode,
         r, g, blue
     );
 }
@@ -1683,7 +1769,16 @@ static void buildGreedyCubeFaces(
     bool translucentBatch,
     bool collidableOnly
 ) {
-    uint16_t mask[CORNER_SIZE * CORNER_SIZE];
+    uint8_t mask[CORNER_SIZE * CORNER_SIZE];
+
+    uint8_t materialKeys[
+        BLOCK_TYPE_COUNT
+    ][VOXEL_FACE_COUNT];
+
+    buildGreedyMaterialKeys(
+        materialKeys,
+        collidableOnly
+    );
 
     /*
      * Process all three axes, both directions, and every
@@ -1782,16 +1877,8 @@ static void buildGreedyCubeFaces(
                                 : VOXEL_FACE_POS_Z;
                         }
 
-                        uint8_t rotation = collidableOnly
-                            ? 0
-                            : getMaterialTextureRotation(
-                                material,
-                                face,
-                                x, y, z
-                            );
-
                         mask[v * CORNER_SIZE + u] =
-                            VOXEL_MAKE_MASK(block.type, rotation);
+                            materialKeys[block.type][face];
                     }
                 }
 
@@ -1801,15 +1888,8 @@ static void buildGreedyCubeFaces(
                  */
                 for (int v = 0; v < CORNER_SIZE; ++v) {
                     for (int u = 0; u < CORNER_SIZE;) {
-                        uint16_t maskValue = mask[v * CORNER_SIZE + u];
-
-                        if (maskValue == 0) {
-                            ++u;
-                            continue;
-                        }
-
-                        uint8_t blockType = VOXEL_MASK_TYPE(maskValue);
-                        uint8_t textureRotation = VOXEL_MASK_ROTATION(maskValue);
+                        uint8_t blockType =
+                            mask[v * CORNER_SIZE + u];
 
                         if (blockType == BLOCK_AIR) {
                             ++u;
@@ -1847,8 +1927,7 @@ static void buildGreedyCubeFaces(
                             for (int dx = 0; dx < width; ++dx) {
                                 if (
                                     mask[
-                                        (v + height) *
-                                        CORNER_SIZE +
+                                        (v + height) * CORNER_SIZE +
                                         u + dx
                                     ] != blockType
                                 ) {
@@ -1876,6 +1955,31 @@ static void buildGreedyCubeFaces(
                             }
                         }
 
+                        const VoxelMaterial *material =
+                            voxelGetMaterial((BlockType)blockType);
+
+                        VoxelFace face;
+
+                        if (axis == 0) {
+                            face = side < 0
+                                ? VOXEL_FACE_NEG_X
+                                : VOXEL_FACE_POS_X;
+                        }
+                        else if (axis == 1) {
+                            face = side < 0
+                                ? VOXEL_FACE_NEG_Y
+                                : VOXEL_FACE_POS_Y;
+                        }
+                        else {
+                            face = side < 0
+                                ? VOXEL_FACE_NEG_Z
+                                : VOXEL_FACE_POS_Z;
+                        }
+
+                        uint8_t textureMode = collidableOnly
+                            ? 0
+                            : getMaterialTextureMode(material, face);
+
                         emitGreedyCubeFace(
                             builder,
                             axis,
@@ -1886,7 +1990,7 @@ static void buildGreedyCubeFaces(
                             width,
                             height,
                             blockType,
-                            textureRotation
+                            textureMode
                         );
 
                         if (builder->failed)
@@ -1906,7 +2010,16 @@ static void buildGreedySlabTopFaces(
     bool translucentBatch,
     bool collidableOnly
 ) {
-    uint16_t mask[CORNER_SIZE * CORNER_SIZE];
+    uint8_t mask[CORNER_SIZE * CORNER_SIZE];
+
+    uint8_t materialKeys[
+        BLOCK_TYPE_COUNT
+    ][VOXEL_FACE_COUNT];
+
+    buildGreedyMaterialKeys(
+        materialKeys,
+        collidableOnly
+    );
     for (int y = 0; y < CORNER_SIZE; ++y) {
         for (
             int topOffset = 1;
@@ -1959,18 +2072,10 @@ static void buildGreedySlabTopFaces(
                     if (!(faceMask & topFace))
                         continue;
 
-                    uint8_t textureRotation =
-                        getMaterialTextureRotation(
-                            material,
-                            VOXEL_FACE_POS_Y,
-                            x, y, z
-                        );
-
                     mask[z * CORNER_SIZE + x] =
-                        VOXEL_MAKE_MASK(
-                            block.type,
-                            textureRotation
-                        );
+                        materialKeys[
+                            block.type
+                        ][VOXEL_FACE_POS_Y];
                 }
             }
 
@@ -1980,14 +2085,8 @@ static void buildGreedySlabTopFaces(
              */
             for (int z = 0; z < CORNER_SIZE; ++z) {
                 for (int x = 0; x < CORNER_SIZE;) {
-                    uint16_t maskValue =
+                   uint8_t blockType =
                         mask[z * CORNER_SIZE + x];
-
-                    uint8_t blockType =
-                        VOXEL_MASK_TYPE(maskValue);
-
-                    uint8_t textureRotation =
-                        VOXEL_MASK_ROTATION(maskValue);
 
                     if (blockType == BLOCK_AIR) {
                         ++x;
@@ -2003,7 +2102,7 @@ static void buildGreedySlabTopFaces(
                         x + width < CORNER_SIZE &&
                         mask[
                             z * CORNER_SIZE + x + width
-                        ] == maskValue
+                        ] == blockType
                     ) {
                         ++width;
                     }
@@ -2025,7 +2124,7 @@ static void buildGreedySlabTopFaces(
                                 mask[
                                     (z + depth) * CORNER_SIZE +
                                     x + dx
-                                ] != maskValue
+                                ] != blockType
                             ) {
                                 matches = false;
                                 break;
@@ -2050,6 +2149,16 @@ static void buildGreedySlabTopFaces(
                         }
                     }
 
+                    const VoxelMaterial *material =
+                        voxelGetMaterial((BlockType)blockType);
+
+                    uint8_t textureMode = collidableOnly
+                        ? 0
+                        : getMaterialTextureMode(
+                            material,
+                            VOXEL_FACE_POS_Y
+                        );
+
                     emitGreedySlabTopFace(
                         builder,
                         y,
@@ -2059,7 +2168,7 @@ static void buildGreedySlabTopFaces(
                         width,
                         depth,
                         blockType,
-                        textureRotation
+                        textureMode
                     );
 
                     if (builder->failed)

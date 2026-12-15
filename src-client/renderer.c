@@ -192,6 +192,15 @@ void rendererInit() {
         false
     );
 
+    bgfx_vertex_layout_add(
+        &vertexLayout,
+        BGFX_ATTRIB_TEXCOORD2,
+        1,
+        BGFX_ATTRIB_TYPE_FLOAT,
+        false,
+        false
+    );
+
     bgfx_vertex_layout_end(&vertexLayout);
 
     create_default_texture();

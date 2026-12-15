@@ -152,6 +152,7 @@ Mesh primitiveSphere(float radius, uint32_t segments, uint32_t rings, vec4 rgba)
             vertex->atlasV = 0.0f;
             vertex->atlasWidth = 0.0f;
             vertex->atlasHeight = 0.0f;
+            vertex->textureMode = 0.0f;
         }
     }
 
@@ -350,6 +351,7 @@ Mesh primitiveCapsule(float radius, float halfSegmentLength, uint32_t segments, 
             vertex->atlasV = 0.0f;
             vertex->atlasWidth = 0.0f;
             vertex->atlasHeight = 0.0f;
+            vertex->textureMode = 0.0f;
         }
     }
 
