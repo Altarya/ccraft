@@ -4,6 +4,7 @@ vec3 v_position      : POSITION  = vec3(0.0, 0.0, 0.0);
 vec3 v_normal        : NORMAL    = vec3(0.0, 0.0, 0.0);
 vec4 v_texcoord1     : TEXCOORD1 = vec4(0.0, 0.0, 0.0, 0.0);
 float v_texcoord2    : TEXCOORD2 = 0.0;
+float v_clipW        : TEXCOORD3 = 1.0;
 
 float a_texcoord2    : TEXCOORD2;
 vec4 a_texcoord1     : TEXCOORD1;

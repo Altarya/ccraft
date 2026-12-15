@@ -7,6 +7,7 @@ bgfx_uniform_handle_t meshParamsUniform = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t graphicsParamsUniform = BGFX_INVALID_HANDLE;
 
 static bool affineTextureMappingEnabled = false;
+static bool uvPixelationEnabled = false;
 
 GPUTexture testTexture = {0};
 
@@ -237,6 +238,10 @@ void rendererSetAffineTextureMapping(bool enabled) {
     affineTextureMappingEnabled = enabled;
 }
 
+void rendererSetUVPixelation(bool enabled) {
+    uvPixelationEnabled = enabled;
+}
+
 bool rendererUploadMesh(GPUMesh* gpu, const Mesh* mesh) {
     
     if (!gpu || !mesh ||
@@ -352,8 +357,8 @@ void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_v
     bgfx_set_uniform(meshParamsUniform, meshParams, 1);
 
     const float graphicsParams[4] = {
+        uvPixelationEnabled ? 1.0f : 0.0f,
         affineTextureMappingEnabled ? 1.0f : 0.0f,
-        0.0f,
         0.0f,
         0.0f
     };
@@ -453,8 +458,8 @@ void rendererDrawMeshTranslucentAlpha(
     bgfx_set_uniform(meshParamsUniform, meshParams, 1);
 
     const float graphicsParams[4] = {
+        uvPixelationEnabled ? 1.0f : 0.0f,
         affineTextureMappingEnabled ? 1.0f : 0.0f,
-        0.0f,
         0.0f,
         0.0f
     };

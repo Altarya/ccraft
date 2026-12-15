@@ -1,5 +1,4 @@
-
-$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0
+$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0, v_clipW
 
 #include <bgfx_shader.sh>
 
@@ -59,14 +58,28 @@ void main()
     float lighting = max(dot(normal, light_direction), 0.0);
     lighting = 0.2 + lighting * 0.8;
 
-    vec2 repeatedUV = fract(v_texcoord0);
+    vec2 baseUV;
+    vec4 atlasRect;
+
+    if (u_graphicsParams.y > 0.5)
+    {
+        // Recover affine-interpolated UVs.
+        float clipW = max(v_clipW, 0.000001);
+
+        baseUV = v_texcoord0 / clipW;
+        atlasRect = v_texcoord1 / clipW;
+    }
+    else
+    {
+        baseUV = v_texcoord0;
+        atlasRect = v_texcoord1;
+    }
+
+    vec2 repeatedUV = fract(baseUV);
 
     int textureMode = int(floor(v_texcoord2 + 0.5));
     int rotation = textureMode & 3;
 
-    /*
-     * Bit 2 indicates randomized per-block rotation.
-     */
     if ((textureMode & 4) != 0)
     {
         ivec3 cell = ivec3(
@@ -83,19 +96,19 @@ void main()
 
     if (u_graphicsParams.x > 0.5)
     {
-        const float uvSteps = 32.0;
+        const float uvSteps = 16.0;
 
         repeatedUV =
             floor(repeatedUV * uvSteps + 0.5) / uvSteps;
     }
 
-    vec2 uv = v_texcoord0;
+    vec2 uv = baseUV;
 
-    if (v_texcoord1.z > 0.0 && v_texcoord1.w > 0.0)
+    if (atlasRect.z > 0.0 && atlasRect.w > 0.0)
     {
         uv =
-            v_texcoord1.xy +
-            repeatedUV * v_texcoord1.zw;
+            atlasRect.xy +
+            repeatedUV * atlasRect.zw;
     }
 
     vec4 tex_color = texture2D(s_texColor, uv);

@@ -101,6 +101,7 @@ int main(int32_t _argc, char** _argv) {
         rendererInit();
 
         rendererSetAffineTextureMapping(true);
+        rendererSetUVPixelation(true);
 
         /* Test Meshes */
         vec4 grey = {0.5f, 0.5f, 0.5f, 1.0f};
