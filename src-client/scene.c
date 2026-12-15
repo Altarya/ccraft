@@ -1072,9 +1072,17 @@ static int terrainNoiseSeed(uint64_t layer, int octave) {
 }
 
 static bool terrainNoiseInit(void) {
-    if (terrainNoiseInitialized)
+    if (terrainNoiseInitialized && terrainPerlinMetadataId >= 0)
         return true;
 
+    terrainNoiseInitialized = false;
+    terrainPerlinMetadataId = -1;
+
+    SDL_Log(
+        "[TerrainNoise] Init entry: initialized=%d, metadata=%d",
+        terrainNoiseInitialized,
+        terrainPerlinMetadataId
+    );
     terrainPerlinMetadataId = -1;
 
     const int metadataCount = fnGetMetadataCount();
