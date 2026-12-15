@@ -211,153 +211,47 @@ static void pmDebugRay(
     }
 }
 
-static b3Vec3 pmPortalTransformVector(
-    const Portal *from,
-    const Portal *to,
-    b3Vec3 vector
-)
-{
-    return portalTransformVector(from, to, vector);
-}
 
-static bool pmPortalCheckCrossing(
-    const Portal *source,
-    const Portal *destination,
-    b3Vec3 previous_position,
-    b3Vec3 current_position,
-    const b3Capsule *capsule,
-    b3Vec3 *result_position
-)
-{
-    b3Vec3 up = pmVec3(0.0f, 1.0f, 0.0f);
-
-    float capsule_height =
-        capsule->center2.y + capsule->radius * 2.0f;
-
-    b3Vec3 capsule_offset = pmVec3(
-        0.0f,
-        capsule_height * 0.5f,
-        0.0f
-    );
-
-    b3Vec3 previous_center = pmAdd(
-        previous_position,
-        capsule_offset
-    );
-
-    b3Vec3 current_center = pmAdd(
-        current_position,
-        capsule_offset
-    );
-
-    b3Vec3 previous_local = b3InvTransformWorldPoint(
-        source->transform,
-        (b3Pos){
-            previous_center.x,
-            previous_center.y,
-            previous_center.z
-        }
-    );
-
-    b3Vec3 current_local = b3InvTransformWorldPoint(
-        source->transform,
-        (b3Pos){
-            current_center.x,
-            current_center.y,
-            current_center.z
-        }
-    );
-
-    // Only enter through the front.
-    if (previous_local.z <= 0.0f ||
-        current_local.z > 0.0f) {
-        return false;
-    }
-
-    float denominator =
-        previous_local.z - current_local.z;
-
-    if (denominator <= PM_EPSILON) {
-        return false;
-    }
-
-    float t = previous_local.z / denominator;
-
-    float crossing_x =
-        previous_local.x +
-        (current_local.x - previous_local.x) * t;
-
-    float crossing_y =
-        previous_local.y +
-        (current_local.y - previous_local.y) * t;
-
-    /*
-     * Account for the capsule's projected dimensions.
-     *
-     * This is important for portals that aren't vertical.
-     */
-    b3Vec3 portal_right = b3RotateVector(
-        source->transform.q,
-        pmVec3(1.0f, 0.0f, 0.0f)
-    );
-
-    b3Vec3 portal_up = b3RotateVector(
-        source->transform.q,
-        pmVec3(0.0f, 1.0f, 0.0f)
-    );
-
-    float half_height = capsule_height * 0.5f;
-
-    float extent_x =
-        capsule->radius +
-        fabsf(pmDot(up, portal_right)) * half_height;
-
-    float extent_y =
-        capsule->radius +
-        fabsf(pmDot(up, portal_up)) * half_height;
-
-    if (fabsf(crossing_x) + extent_x >
-            source->width * 0.5f ||
-        fabsf(crossing_y) + extent_y >
-            source->height * 0.5f) {
-        return false;
-    }
-
-    /*
-     * Transform the player's feet position.
-     */
-    *result_position = portalTransformPoint(
-        source,
-        destination,
-        (b3Pos){
-            current_position.x,
-            current_position.y,
-            current_position.z
-        }
-    );
-
-    /*
-     * Move the player clear of the destination plane.
-     */
-    b3Vec3 destination_normal =
-        portalGetNormal(destination);
-
-    *result_position = pmAdd(
-        *result_position,
-        pmScale(
-            destination_normal,
-            capsule->radius + 0.02f
-        )
-    );
-
-    return true;
-}
-
-static bool pmProcessPortalCrossing(
+static bool pmPortalTrySweep(
     PlayerMovement *movement,
-    b3Vec3 previous_position
+    b3Vec3 *start,
+    b3Vec3 *translation
 )
 {
+    const b3Vec3 world_up = pmVec3(0.0f, 1.0f, 0.0f);
+
+    b3Vec3 capsule_axis = pmSub(
+        movement->capsule.center2,
+        movement->capsule.center1
+    );
+
+    float half_segment = pmLength(capsule_axis) * 0.5f;
+
+    b3Vec3 capsule_center_offset = pmScale(
+        pmAdd(
+            movement->capsule.center1,
+            movement->capsule.center2
+        ),
+        0.5f
+    );
+
+    b3Vec3 center_start = pmAdd(
+        *start,
+        capsule_center_offset
+    );
+
+    b3Vec3 center_end = pmAdd(
+        pmAdd(*start, *translation),
+        capsule_center_offset
+    );
+
+    float earliest_fraction = FLT_MAX;
+
+    const Portal *best_source = NULL;
+    const Portal *best_destination = NULL;
+    b3Vec3 best_crossing_position = pmVec3(0.0f, 0.0f, 0.0f);
+    float best_source_extent = 0.0f;
+
     for (size_t i = 0; i < portalSystem.count; ++i) {
         const Portal *source = &portalSystem.portals[i];
 
@@ -375,78 +269,186 @@ static bool pmProcessPortalCrossing(
             continue;
         }
 
-        b3Vec3 new_position;
+        b3Vec3 source_normal = portalGetNormal(source);
 
-        if (!pmPortalCheckCrossing(
-            source,
-            destination,
-            previous_position,
-            movement->position,
-            &movement->capsule,
-            &new_position
-        )) {
+        float source_extent =
+            movement->capsule.radius +
+            half_segment * fabsf(pmDot(world_up, source_normal));
+
+        b3Vec3 local_start = b3InvTransformWorldPoint(
+            source->transform,
+            (b3Pos){
+                center_start.x,
+                center_start.y,
+                center_start.z
+            }
+        );
+
+        b3Vec3 local_end = b3InvTransformWorldPoint(
+            source->transform,
+            (b3Pos){
+                center_end.x,
+                center_end.y,
+                center_end.z
+            }
+        );
+
+        float movement_z = local_end.z - local_start.z;
+
+        // The capsule must approach the portal from its front.
+        if (local_start.z <= source_extent ||
+            movement_z >= -PM_EPSILON) {
             continue;
         }
 
-        movement->position = new_position;
+        // Detect when the capsule's leading edge reaches the plane.
+        float fraction =
+            (local_start.z - source_extent) / -movement_z;
 
-        movement->velocity = pmPortalTransformVector(
-            source,
-            destination,
-            movement->velocity
+        if (fraction < 0.0f ||
+            fraction > 1.0f ||
+            fraction >= earliest_fraction) {
+            continue;
+        }
+
+        float crossing_x =
+            local_start.x +
+            (local_end.x - local_start.x) * fraction;
+
+        float crossing_y =
+            local_start.y +
+            (local_end.y - local_start.y) * fraction;
+
+        b3Vec3 portal_right = b3RotateVector(
+            source->transform.q,
+            pmVec3(1.0f, 0.0f, 0.0f)
         );
 
-        /*
-         * Rotate the camera's facing direction.
-         *
-         * The camera uses yaw/pitch and world-up, so it
-         * cannot retain arbitrary camera roll yet.
-         */
-        b3Vec3 direction = pmVec3(
-            camera.direction[0],
-            camera.direction[1],
-            camera.direction[2]
+        b3Vec3 portal_up = b3RotateVector(
+            source->transform.q,
+            pmVec3(0.0f, 1.0f, 0.0f)
         );
 
-        direction = pmPortalTransformVector(
-            source,
-            destination,
-            direction
+        // Account for the capsule's projected dimensions.
+        float extent_x =
+            movement->capsule.radius +
+            half_segment * fabsf(pmDot(world_up, portal_right));
+
+        float extent_y =
+            movement->capsule.radius +
+            half_segment * fabsf(pmDot(world_up, portal_up));
+
+        if (fabsf(crossing_x) + extent_x >
+                source->width * 0.5f ||
+            fabsf(crossing_y) + extent_y >
+                source->height * 0.5f) {
+            continue;
+        }
+
+        earliest_fraction = fraction;
+        best_source = source;
+        best_destination = destination;
+        best_source_extent = source_extent;
+
+        best_crossing_position = pmAdd(
+            *start,
+            pmScale(*translation, fraction)
         );
-
-        direction = pmNormalize(direction);
-
-        camera.yaw = atan2f(
-            direction.x,
-            direction.z
-        );
-
-        camera.pitch = asinf(
-            pmClamp(direction.y, -1.0f, 1.0f)
-        );
-
-        camera.velocityPitch = 0.0f;
-        camera.roll = 0.0f;
-
-        /*
-         * Reset transient movement states that should not
-         * survive a discontinuous change of position.
-         */
-        movement->grounded = false;
-        movement->was_grounded = false;
-        movement->surfing = false;
-
-        movement->jump_buffer_remaining = 0.0f;
-
-        movement->traversal_state =
-            PLAYER_TRAVERSAL_NORMAL;
-
-        movement->mantle_timer = 0.0f;
-
-        return true;
     }
 
-    return false;
+    if (!best_source || !best_destination) {
+        return false;
+    }
+
+    const Portal *source = best_source;
+    const Portal *destination = best_destination;
+
+    // Transform the player's position at the crossing.
+    b3Pos mapped_position = portalTransformPoint(
+        source,
+        destination,
+        (b3Pos){
+            best_crossing_position.x,
+            best_crossing_position.y,
+            best_crossing_position.z
+        }
+    );
+
+    // Determine how far the capsule must be placed from the exit plane.
+    b3Vec3 destination_normal = portalGetNormal(destination);
+
+    float destination_extent =
+        movement->capsule.radius +
+        half_segment * fabsf(pmDot(world_up, destination_normal));
+
+    /*
+     * The mapped capsule is initially behind the destination plane.
+     * Move it forward by both extents to place it fully outside.
+     */
+    float exit_offset =
+        best_source_extent +
+        destination_extent +
+        0.01f;
+
+    *start = pmAdd(
+        pmVec3(
+            mapped_position.x,
+            mapped_position.y,
+            mapped_position.z
+        ),
+        pmScale(destination_normal, exit_offset)
+    );
+
+    // Transform the unused portion of this frame's movement.
+    b3Vec3 remaining_translation = pmScale(
+        *translation,
+        1.0f - earliest_fraction
+    );
+
+    *translation = portalTransformVector(
+        source,
+        destination,
+        remaining_translation
+    );
+
+    // Preserve velocity and momentum through the portal.
+    movement->velocity = portalTransformVector(
+        source,
+        destination,
+        movement->velocity
+    );
+
+    // Rotate the camera's facing direction.
+    b3Vec3 direction = pmVec3(
+        camera.direction[0],
+        camera.direction[1],
+        camera.direction[2]
+    );
+
+    direction = portalTransformVector(
+        source,
+        destination,
+        direction
+    );
+
+    direction = pmNormalize(direction);
+
+    camera.yaw = atan2f(direction.x, direction.z);
+    camera.pitch = asinf(pmClamp(direction.y, -1.0f, 1.0f));
+
+    camera.velocityPitch = 0.0f;
+    camera.roll = 0.0f;
+
+    // Clear transient movement states after teleportation.
+    movement->grounded = false;
+    movement->was_grounded = false;
+    movement->surfing = false;
+    movement->jump_buffer_remaining = 0.0f;
+
+    movement->traversal_state = PLAYER_TRAVERSAL_NORMAL;
+    movement->mantle_timer = 0.0f;
+
+    return true;
 }
 
 static void pmBeginMantle(PlayerMovement *movement)
@@ -1095,13 +1097,20 @@ static void pmMoveCapsule(
 
     b3Vec3 start = movement->position;
 
+    bool portal_crossed = pmPortalTrySweep(
+        movement,
+        &start,
+        &translation
+    );
+
     /*
     * Prone edge protection.
     *
     * Clamp horizontal movement to the last position where
     * the player's feet still have ground beneath them.
     */
-    if (movement->prone &&
+    if (!portal_crossed &&
+        movement->prone &&
         movement->was_grounded &&
         movement->velocity.y <= PM_EPSILON)
     {
@@ -2402,20 +2411,9 @@ void playerMovementUpdate(
     /*
      * Perform collision-constrained movement.
      */
-    b3Vec3 previous_position = movement->position;
-
     pmMoveCapsule(
         movement,
         delta_time
-    );
-
-    /*
-     * Check whether the player crossed a portal during
-     * this movement frame.
-     */
-    pmProcessPortalCrossing(
-        movement,
-        previous_position
     );
 
     movement->jump_was_held = jump_held;
