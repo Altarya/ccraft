@@ -8564,6 +8564,19 @@ static void portalBuildVirtualCamera(
         outCamera->proj
     );
 
+    const bgfx_caps_t *caps = bgfx_get_caps();
+
+    if (caps && !caps->homogeneousDepth) {
+        // Convert OpenGL depth (-W..W) to BGFX zero-to-one depth (0..W).
+        for (int column = 0; column < 4; ++column) {
+            outCamera->proj[column][2] =
+                0.5f * (
+                    outCamera->proj[column][2] +
+                    outCamera->proj[column][3]
+                );
+        }
+    }
+
     // Clip everything between the virtual camera and the exit portal.
     // The camera itself remains at its correctly mapped position.
     if (!portalApplyObliqueNearPlane(
