@@ -376,9 +376,22 @@ void main()
 
     if (atlasRect.z > 0.0 && atlasRect.w > 0.0)
     {
-        uv =
-            atlasRect.xy +
-            repeatedUV * atlasRect.zw;
+        vec2 halfTexel = 0.5 / vec2(textureSize(s_texColor, 0));
+
+        vec2 minUV = atlasRect.xy + halfTexel;
+        vec2 maxUV = atlasRect.xy + atlasRect.zw - halfTexel;
+
+        vec2 atlasUV = clamp(
+            repeatedUV,
+            halfTexel / atlasRect.zw,
+            vec2(1.0) - halfTexel / atlasRect.zw
+        );
+
+        uv = clamp(
+            atlasRect.xy + atlasUV * atlasRect.zw,
+            minUV,
+            maxUV
+        );
     }
 
     vec4 tex_color = texture2D(s_texColor, uv);
