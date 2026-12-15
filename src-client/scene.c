@@ -3892,9 +3892,9 @@ static bool generateTerrainBlocks(
                 fluids[index] = (FluidCell) {
                     .amount = amount,
                     .type = FLUID_WATER,
-                    .flags = dynamic
-                        ? (source ? FLUID_FLAG_SOURCE : 0)
-                        : FLUID_FLAG_STATIC
+                    .flags =
+                        (source ? FLUID_FLAG_SOURCE : 0) |
+                        (dynamic ? 0 : FLUID_FLAG_STATIC)
                 };
 
                 hasFluids = true;
@@ -7125,7 +7125,7 @@ static bool setTerrainBlock(
     target->hasBlocks = terrainCornerHasBlocks(target);
     voxelCornerReleaseIfEmpty(target);
 
-    fluidSimulationActivateCell(
+    fluidSimulationWakeBlock(
         &theWorld,
         worldX,
         worldY,
