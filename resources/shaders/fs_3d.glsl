@@ -1,11 +1,12 @@
 
-$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0, v_clipW
+$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0
 
 #include <bgfx_shader.sh>
 
 SAMPLER2D(s_texColor, 0);
 
 uniform vec4 u_meshParams;
+uniform vec4 u_graphicsParams;
 
 uint hashTexturePosition(ivec3 cell, uint face)
 {
@@ -58,43 +59,43 @@ void main()
     float lighting = max(dot(normal, light_direction), 0.0);
     lighting = 0.2 + lighting * 0.8;
 
-    float clipW = max(v_clipW, 0.000001);
+    vec2 repeatedUV = fract(v_texcoord0);
 
-    vec2 baseUV = v_texcoord0 / clipW;
-    vec4 atlasRect = v_texcoord1 / clipW;
+    int textureMode = int(floor(v_texcoord2 + 0.5));
+    int rotation = textureMode & 3;
 
-    vec2 uv = baseUV;
-
-    if (atlasRect.z > 0.0 && atlasRect.w > 0.0) {
-    vec2 repeatedUV = fract(baseUV);
-
-        int textureMode = int(floor(v_texcoord2 + 0.5));
-        int rotation = textureMode & 3;
-
-        /*
-         * Bit 2 indicates randomized per-block rotation.
-         * Calculate the owning block from the interpolated
-         * mesh-local position.
-         */
-        if ((textureMode & 4) != 0)
-        {
-            ivec3 cell = ivec3(
-                floor(v_position - normal * 0.001)
-            );
-
-            uint face = getFaceIndex(normal);
-
-            uint hash = hashTexturePosition(cell, face);
-
-            rotation = (rotation + int(hash & 3u)) & 3;
-        }
-
-        repeatedUV = rotateTextureUV(
-            repeatedUV,
-            rotation
+    /*
+     * Bit 2 indicates randomized per-block rotation.
+     */
+    if ((textureMode & 4) != 0)
+    {
+        ivec3 cell = ivec3(
+            floor(v_position - normal * 0.001)
         );
 
-        uv = atlasRect.xy + repeatedUV * atlasRect.zw;
+        uint face = getFaceIndex(normal);
+        uint hash = hashTexturePosition(cell, face);
+
+        rotation = (rotation + int(hash & 3u)) & 3;
+    }
+
+    repeatedUV = rotateTextureUV(repeatedUV, rotation);
+
+    if (u_graphicsParams.x > 0.5)
+    {
+        const float uvSteps = 32.0;
+
+        repeatedUV =
+            floor(repeatedUV * uvSteps + 0.5) / uvSteps;
+    }
+
+    vec2 uv = v_texcoord0;
+
+    if (v_texcoord1.z > 0.0 && v_texcoord1.w > 0.0)
+    {
+        uv =
+            v_texcoord1.xy +
+            repeatedUV * v_texcoord1.zw;
     }
 
     vec4 tex_color = texture2D(s_texColor, uv);
