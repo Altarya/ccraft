@@ -8993,32 +8993,53 @@ static bool portalBuildPlacementTransform(
 
     glm_vec3_normalize(normal);
 
-    // Keep portals upright relative to world Y.
-    vec3 upReference = {
-        0.0f,
-        1.0f,
-        0.0f
-    };
+    vec3 upReference;
 
-    // Project world-up onto the surface plane.
-    glm_vec3_mulsubs(
-        upReference,
-        glm_vec3_dot(upReference, normal),
-        normal
-    );
-
-    // On floors and ceilings, use world Z as the reference.
-    if (glm_vec3_norm(upReference) < 0.001f) {
+    // Top and bottom faces should produce horizontal portals.
+    // All other surfaces follow the camera's up direction.
+    if (fabsf(normal[1]) > 0.999f) {
         glm_vec3_copy(
             (vec3){0.0f, 0.0f, 1.0f},
             upReference
         );
+    }
+    else {
+        glm_vec3_copy(camera.up, upReference);
 
+        // Project camera-up onto the surface plane.
         glm_vec3_mulsubs(
             upReference,
             glm_vec3_dot(upReference, normal),
             normal
         );
+
+        // Handle the unlikely case where camera-up is parallel
+        // to the surface normal.
+        if (glm_vec3_norm(upReference) < 0.001f) {
+            glm_vec3_copy(
+                (vec3){0.0f, 1.0f, 0.0f},
+                upReference
+            );
+
+            glm_vec3_mulsubs(
+                upReference,
+                glm_vec3_dot(upReference, normal),
+                normal
+            );
+
+            if (glm_vec3_norm(upReference) < 0.001f) {
+                glm_vec3_copy(
+                    (vec3){1.0f, 0.0f, 0.0f},
+                    upReference
+                );
+
+                glm_vec3_mulsubs(
+                    upReference,
+                    glm_vec3_dot(upReference, normal),
+                    normal
+                );
+            }
+        }
     }
 
     glm_vec3_normalize(upReference);
