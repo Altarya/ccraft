@@ -1280,6 +1280,8 @@ typedef struct {
     float *scratch;
 
     float *lakes;
+
+    bool densityReady;
 } SkylandsNoiseBatch;
 
 static bool terrainNoiseBatchInit(
@@ -1782,6 +1784,85 @@ static float skylandsDensity(
         verticalGradient;
 }
 
+static void skylandsDensityCacheGenerate(
+    SkylandsNoiseBatch *batch
+) {
+    if (!batch || !batch->scratch)
+        return;
+
+    const int width = TERRAIN_NOISE_GRID_SIZE;
+    const int height = SKYLANDS_NOISE_HEIGHT;
+
+    const int64_t originX = batch->baseX - CORNER_PAD;
+    const int64_t originY =
+        batch->baseY - SKYLANDS_NOISE_VERTICAL_PAD;
+    const int64_t originZ = batch->baseZ - CORNER_PAD;
+
+    for (int z = 0; z < width; ++z) {
+        const int64_t worldZ = originZ + z;
+
+        for (int y = 0; y < height; ++y) {
+            const int64_t worldY = originY + y;
+
+            const size_t row =
+                ((size_t)z * height + y) * width;
+
+            for (int x = 0; x < width; ++x) {
+                const size_t index = row + x;
+
+                batch->scratch[index] = skylandsDensity(
+                    batch,
+                    originX + x,
+                    worldY,
+                    worldZ
+                );
+            }
+        }
+    }
+
+    batch->densityReady = true;
+}
+
+static inline float skylandsDensityCached(
+    const SkylandsNoiseBatch *batch,
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    if (!batch || !batch->densityReady)
+        return -1.0f;
+
+    if (
+        worldY < SKYLANDS_BLEND_MIN_Y ||
+        worldY > SKYLANDS_BLEND_MAX_Y
+    ) {
+        return -1.0f;
+    }
+
+    if (
+        worldX < batch->baseX - CORNER_PAD ||
+        worldX >= batch->baseX + CORNER_SIZE + CORNER_PAD ||
+        worldY < batch->baseY - SKYLANDS_NOISE_VERTICAL_PAD ||
+        worldY >= batch->baseY + CORNER_SIZE +
+            SKYLANDS_NOISE_VERTICAL_PAD ||
+        worldZ < batch->baseZ - CORNER_PAD ||
+        worldZ >= batch->baseZ + CORNER_SIZE + CORNER_PAD
+    ) {
+        return skylandsDensity(
+            batch, worldX, worldY, worldZ
+        );
+    }
+
+    return batch->scratch[
+        skylandsNoiseIndex(
+            batch,
+            worldX,
+            worldY,
+            worldZ
+        )
+    ];
+}
+
 /*
  * Smooth maximum.
  *
@@ -1861,36 +1942,21 @@ static uint8_t getSkylandsTerrainBlock(
     const SkylandsNoiseBatch *batch,
     int64_t worldX,
     int64_t worldY,
-    int64_t worldZ
+    int64_t worldZ,
+    float density
 ) {
-    const float density = skylandsDensity(
-        batch,
-        worldX,
-        worldY,
-        worldZ
-    );
-
     if (density < SKYLANDS_DENSITY_THRESHOLD)
         return BLOCK_AIR;
 
-    /*
-     * Grass is only used on exposed upper surfaces.
-     */
-    const float above1 = skylandsDensity(
-        batch,
-        worldX,
-        worldY + 1,
-        worldZ
+    const float above1 = skylandsDensityCached(
+        batch, worldX, worldY + 1, worldZ
     );
 
     if (above1 < SKYLANDS_DENSITY_THRESHOLD)
         return BLOCK_GRASS;
 
-    /*
-     * A short dirt layer beneath the grass.
-     */
     for (int depth = 2; depth <= 4; ++depth) {
-        const float above = skylandsDensity(
+        const float above = skylandsDensityCached(
             batch,
             worldX,
             worldY + depth,
@@ -1928,7 +1994,7 @@ static bool skylandsShouldPlaceCloud(
      * Never place clouds inside solid terrain.
      */
     if (
-        skylandsDensity(
+        skylandsDensityCached(
             batch,
             worldX,
             worldY,
@@ -1958,7 +2024,7 @@ static bool skylandsShouldPlaceCloud(
         depth <= SKYLANDS_CLOUD_SUPPORT_DEPTH;
         ++depth
     ) {
-        const float above = skylandsDensity(
+        const float above = skylandsDensityCached(
             batch,
             worldX,
             worldY + depth,
@@ -3111,6 +3177,8 @@ static bool generateTerrainBlocks(
             terrainNoiseBatchDestroy(&noiseBatch);
             return false;
         }
+
+        skylandsDensityCacheGenerate(&skylandsBatch);
     }
 
     /*
@@ -3210,14 +3278,18 @@ static bool generateTerrainBlocks(
                     * Convert skylands density to approximately the
                     * same distance scale as the cloud density.
                     */
+                    const float skylandsRawDensity =
+                        skylandsDensityCached(
+                            &skylandsBatch,
+                            worldX,
+                            worldY,
+                            worldZ
+                        );
+
                     const float skylandsFieldDensity =
                         (
-                            skylandsDensity(
-                                &skylandsBatch,
-                                worldX,
-                                worldY,
-                                worldZ
-                            ) - SKYLANDS_DENSITY_THRESHOLD
+                            skylandsRawDensity -
+                            SKYLANDS_DENSITY_THRESHOLD
                         ) * SKYLANDS_DENSITY_SCALE;
 
                     /*
@@ -3236,7 +3308,11 @@ static bool generateTerrainBlocks(
                         */
                         if (skylandsFieldDensity > 0.0f) {
                             blockType = getSkylandsTerrainBlock(
-                                &skylandsBatch, worldX, worldY, worldZ
+                                &skylandsBatch,
+                                worldX,
+                                worldY,
+                                worldZ,
+                                skylandsRawDensity
                             );
                         }
                         else if (
@@ -3528,12 +3604,12 @@ static bool generateTerrainBlocks(
                         continue;
 
                     if (
-                        skylandsDensity(
+                        skylandsDensityCached(
                             &skylandsBatch,
                             worldX,
                             worldY + 1,
                             worldZ
-                        ) >= SKYLANDS_DENSITY_THRESHOLD
+                        )
                     ) {
                         continue;
                     }
