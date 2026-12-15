@@ -102,12 +102,12 @@ bool windowSetAntialiasing(bool enabled) {
     bgfxSwapChain.width = (uint32_t)width;
     bgfxSwapChain.height = (uint32_t)height;
 
-    uint32_t reset = BGFX_RESET_VSYNC;
+    bgfxSwapChain.flags &= ~BGFX_SWAP_CHAIN_MSAA_MASK;
 
     if (enabled)
-        reset |= BGFX_SWAP_CHAIN_MSAA_X4;
+        bgfxSwapChain.flags |= BGFX_SWAP_CHAIN_MSAA_X4;
 
-    bgfx_reset(reset, &bgfxSwapChain);
+    bgfx_reset(BGFX_RESET_VSYNC, &bgfxSwapChain);
 
     bgfxAntialiasingEnabled = enabled;
 
