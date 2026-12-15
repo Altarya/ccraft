@@ -8342,137 +8342,6 @@ static b3Vec3 portalCameraVector(
     };
 }
 
-static bool portalApplyObliqueNearPlane(
-    mat4 projection,
-    const struct Camera *camera,
-    const Portal *destinationPortal
-) {
-    if (!camera || !destinationPortal)
-        return false;
-
-    // The destination portal's front normal points into the
-    // world that should remain visible through the portal.
-    b3Vec3 worldNormal = portalGetNormal(destinationPortal);
-
-    vec3 normal = {
-        worldNormal.x,
-        worldNormal.y,
-        worldNormal.z
-    };
-
-    glm_vec3_normalize(normal);
-
-    const float clipBias = 0.03f;
-
-    vec3 relativePosition = {
-        (float)destinationPortal->transform.p.x +
-            worldNormal.x * clipBias - camera->position[0],
-
-        (float)destinationPortal->transform.p.y +
-            worldNormal.y * clipBias - camera->position[1],
-
-        (float)destinationPortal->transform.p.z +
-            worldNormal.z * clipBias - camera->position[2]
-    };
-
-    float planeWorld[4] = {
-        normal[0],
-        normal[1],
-        normal[2],
-        0.0f
-    };
-
-    planeWorld[3] = -(
-        normal[0] * (
-            (float)destinationPortal->transform.p.x +
-            normal[0] * clipBias
-        ) +
-        normal[1] * (
-            (float)destinationPortal->transform.p.y +
-            normal[1] * clipBias
-        ) +
-        normal[2] * (
-            (float)destinationPortal->transform.p.z +
-            normal[2] * clipBias
-        )
-    );
-
-    mat4 inverseView;
-
-    glm_mat4_inv(
-        camera->view,
-        inverseView
-    );
-
-    glm_mat4_transpose(inverseView);
-
-    float plane[4];
-
-    glm_mat4_mulv(
-        inverseView,
-        planeWorld,
-        plane
-    );
-
-    // Find the far clip-space corner opposite the clipping plane.
-    mat4 inverseProjection;
-    glm_mat4_inv(projection, inverseProjection);
-
-    float clipCorner[4] = {
-        plane[0] >= 0.0f ? 1.0f : -1.0f,
-        plane[1] >= 0.0f ? 1.0f : -1.0f,
-        1.0f,
-        1.0f
-    };
-
-    float q[4];
-
-    glm_mat4_mulv(
-        inverseProjection,
-        clipCorner,
-        q
-    );
-
-    float denominator =
-        plane[0] * q[0] +
-        plane[1] * q[1] +
-        plane[2] * q[2] +
-        plane[3] * q[3];
-
-    if (fabsf(denominator) < 0.00001f)
-        return false;
-
-    const bgfx_caps_t *caps = bgfx_get_caps();
-
-    bool homogeneousDepth =
-        caps && caps->homogeneousDepth;
-
-    float scale = (homogeneousDepth ? 2.0f : 1.0f)
-        / denominator;
-
-    float c[4] = {
-        plane[0] * scale,
-        plane[1] * scale,
-        plane[2] * scale,
-        plane[3] * scale
-    };
-
-    // Replace the projection's near clipping plane.
-    // BGFX backends with homogeneous depth use -W <= Z <= W.
-    // Other backends use 0 <= Z <= W.
-    for (int column = 0; column < 4; ++column) {
-        if (homogeneousDepth) {
-            projection[column][2] =
-                c[column] - projection[column][3];
-        }
-        else {
-            projection[column][2] = c[column];
-        }
-    }
-
-    return true;
-}
-
 static void portalBuildVirtualCamera(
     const struct Camera *sourceCamera,
     const Portal *sourcePortal,
@@ -8501,9 +8370,21 @@ static void portalBuildVirtualCamera(
         sourcePosition
     );
 
-    outCamera->position[0] = (float)mappedPosition.x;
-    outCamera->position[1] = (float)mappedPosition.y;
-    outCamera->position[2] = (float)mappedPosition.z;
+    b3Vec3 localPosition = b3InvTransformWorldPoint(
+        destinationPortal->transform,
+        mappedPosition
+    );
+
+    localPosition.z = 0.05f;
+
+    b3Pos adjustedPosition = b3TransformWorldPoint(
+        destinationPortal->transform,
+        localPosition
+    );
+
+    outCamera->position[0] = (float)adjustedPosition.x;
+    outCamera->position[1] = (float)adjustedPosition.y;
+    outCamera->position[2] = (float)adjustedPosition.z;
 
     b3Vec3 mappedDirection = portalTransformVector(
         sourcePortal,
@@ -8575,18 +8456,6 @@ static void portalBuildVirtualCamera(
                     outCamera->proj[column][3]
                 );
         }
-    }
-
-    // Clip everything between the virtual camera and the exit portal.
-    // The camera itself remains at its correctly mapped position.
-    if (!portalApplyObliqueNearPlane(
-        outCamera->proj,
-        outCamera,
-        destinationPortal
-    )) {
-        SDL_Log(
-            "Warning: Could not apply portal near-plane clipping."
-        );
     }
 
     mat4 viewProjection;
