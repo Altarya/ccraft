@@ -23,6 +23,9 @@ PlayerMovement player;
 #define PM_DEFAULT_JUMP_BUFFER     0.12f
 #define PM_STEP_PROGRESS_EPSILON   0.001f
 
+#define PM_SHIMMY_SPEED             1.0f
+#define PM_SHIMMY_MAX_STEP          0.10f
+#define PM_SHIMMY_PROBE_ANGLE       0.52359877559f // 30 degrees
 #define PM_LEDGE_REACH             1.85f
 #define PM_LEDGE_MIN_HEIGHT        0.25f
 #define PM_LEDGE_MAX_HEIGHT        1.55f
@@ -1387,34 +1390,300 @@ static bool pmTryGrabLedge(
     return true;
 }
 
+static bool pmFindShimmyPosition(
+    PlayerMovement *movement,
+    b3Vec3 desired_position,
+    b3Vec3 preferred_normal,
+    b3Vec3 *hang_position,
+    b3Vec3 *wall_normal,
+    b3Vec3 *ledge_target
+) {
+    const b3Vec3 up = pmVec3(0.0f, 1.0f, 0.0f);
+
+    /*
+     * Probe straight ahead first, then progressively
+     * angled directions to find walls around corners.
+     */
+    const float angles[] = {
+        0.0f,
+        PM_SHIMMY_PROBE_ANGLE,
+        -PM_SHIMMY_PROBE_ANGLE,
+        PM_SHIMMY_PROBE_ANGLE * 2.0f,
+        -PM_SHIMMY_PROBE_ANGLE * 2.0f,
+        PM_SHIMMY_PROBE_ANGLE * 3.0f,
+        -PM_SHIMMY_PROBE_ANGLE * 3.0f
+    };
+
+    for (int i = 0; i < 7; ++i) {
+        float angle = angles[i];
+
+        /*
+         * The direction from the player toward the wall.
+         */
+        b3Vec3 forward = pmScale(
+            preferred_normal,
+            -1.0f
+        );
+
+        float cosine = cosf(angle);
+        float sine = sinf(angle);
+
+        b3Vec3 rotated_forward = pmVec3(
+            forward.x * cosine + forward.z * sine,
+            0.0f,
+            -forward.x * sine + forward.z * cosine
+        );
+
+        rotated_forward = pmNormalize(rotated_forward);
+
+        /*
+         * Find the wall at several heights.
+         */
+        b3Vec3 wall_point = pmVec3(0.0f, 0.0f, 0.0f);
+        b3Vec3 found_normal = pmVec3(0.0f, 0.0f, 0.0f);
+
+        bool found_wall = false;
+
+        const float wall_heights[] = {
+            0.45f,
+            0.75f,
+            1.05f
+        };
+
+        for (int j = 0; j < 3; ++j) {
+            b3Vec3 origin = pmAdd(
+                desired_position,
+                pmAdd(
+                    pmScale(
+                        rotated_forward,
+                        -(movement->config.radius + 0.05f)
+                    ),
+                    pmVec3(0.0f, wall_heights[j], 0.0f)
+                )
+            );
+
+            b3RayResult wall = b3World_CastRayClosest(
+                movement->world,
+                origin,
+                pmScale(
+                    rotated_forward,
+                    PM_LEDGE_REACH +
+                    movement->config.radius + 0.05f
+                ),
+                movement->query_filter
+            );
+
+            if (!wall.hit || fabsf(wall.normal.y) > 0.3f) {
+                continue;
+            }
+
+            b3Vec3 normal = pmNormalize(
+                pmHorizontal(wall.normal)
+            );
+
+            if (pmDot(normal, rotated_forward) > -0.5f) {
+                continue;
+            }
+
+            wall_point = wall.point;
+            found_normal = normal;
+            found_wall = true;
+            break;
+        }
+
+        if (!found_wall) {
+            continue;
+        }
+
+        /*
+         * Find the top surface of this wall.
+         */
+        b3Vec3 top_origin = pmAdd(
+            wall_point,
+            pmAdd(
+                pmScale(
+                    rotated_forward,
+                    movement->config.radius + 0.05f
+                ),
+                pmScale(up, PM_LEDGE_MAX_HEIGHT)
+            )
+        );
+
+        b3RayResult top = b3World_CastRayClosest(
+            movement->world,
+            top_origin,
+            pmScale(
+                up,
+                -(PM_LEDGE_MAX_HEIGHT + 0.25f)
+            ),
+            movement->query_filter
+        );
+
+        if (!top.hit || top.normal.y < PM_LEDGE_TOP_NORMAL) {
+            continue;
+        }
+
+        /*
+         * Reject ledges that are too high or too low.
+         */
+        float player_feet =
+            movement->position.y - movement->config.radius;
+
+        float ledge_height = top.point.y - player_feet;
+
+        if (ledge_height < PM_LEDGE_MIN_HEIGHT ||
+            ledge_height > PM_LEDGE_MAX_HEIGHT) {
+            continue;
+        }
+
+        /*
+         * Calculate the new hanging position.
+         */
+        float capsule_top_offset =
+            movement->capsule.center2.y +
+            movement->capsule.radius;
+
+        b3Vec3 candidate_hang = pmSub(
+            wall_point,
+            pmScale(
+                rotated_forward,
+                movement->config.radius + PM_LEDGE_HANG_OFFSET
+            )
+        );
+
+        candidate_hang.y =
+            top.point.y -
+            capsule_top_offset -
+            PM_LEDGE_HANG_OFFSET;
+
+        /*
+         * Calculate the new mantle destination.
+         */
+        b3Vec3 candidate_target = pmAdd(
+            wall_point,
+            pmScale(
+                rotated_forward,
+                movement->config.radius + 0.05f
+            )
+        );
+
+        candidate_target.y =
+            top.point.y + movement->config.radius;
+
+        /*
+         * Make sure the player can actually hang here.
+         */
+        if (!pmCapsuleClearAt(
+            movement,
+            candidate_hang,
+            &movement->capsule
+        )) {
+            continue;
+        }
+
+        /*
+         * Make sure the player can mantle from here.
+         */
+        b3Capsule standing = movement->capsule;
+
+        standing.center2.y =
+            PM_STANDING_HEIGHT -
+            movement->config.radius * 2.0f;
+
+        if (!pmCapsuleClearAt(
+            movement,
+            candidate_target,
+            &standing
+        )) {
+            continue;
+        }
+
+        *hang_position = candidate_hang;
+        *wall_normal = found_normal;
+        *ledge_target = candidate_target;
+
+        return true;
+    }
+
+    return false;
+}
+
 static void pmUpdateHanging(
     PlayerMovement *movement,
     float delta_time,
-    bool jump_pressed,
-    float forward_input,
-    float right_input
+    float right_input,
+    b3Vec3 camera_right
 ) {
-    (void)delta_time;
-
     movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
 
-    // Drop from the ledge.
-    if (forward_input < -0.5f) {
-        movement->traversal_state = PLAYER_TRAVERSAL_NORMAL;
-        movement->velocity.y = -1.0f;
+    /*
+     * No input means remain attached exactly where we are.
+     */
+    if (fabsf(right_input) < 0.05f) {
+        movement->position = movement->hang_position;
         return;
     }
 
-    // Mantle onto the ledge.
-    if (jump_pressed || forward_input > 0.5f) {
-        pmBeginMantle(movement);
-        return;
+    /*
+     * Calculate the tangent along the current wall.
+     */
+    b3Vec3 tangent = pmVec3(
+        movement->ledge_normal.z,
+        0.0f,
+        -movement->ledge_normal.x
+    );
+
+    tangent = pmNormalize(tangent);
+
+    /*
+     * Orient the tangent to match the camera's right direction.
+     * This makes pressing right always move toward screen-right.
+     */
+    camera_right = pmNormalize(
+        pmHorizontal(camera_right)
+    );
+
+    if (pmDot(tangent, camera_right) < 0.0f) {
+        tangent = pmScale(tangent, -1.0f);
     }
 
-    // Keep the player attached to the hanging position.
+    float step = PM_SHIMMY_SPEED *
+        fminf(delta_time, 0.10f) *
+        pmClamp(right_input, -1.0f, 1.0f);
+
+    step = pmClamp(
+        step,
+        -PM_SHIMMY_MAX_STEP,
+        PM_SHIMMY_MAX_STEP
+    );
+
+    b3Vec3 desired_position = pmAdd(
+        movement->hang_position,
+        pmScale(tangent, step)
+    );
+
+    b3Vec3 new_hang_position;
+    b3Vec3 new_wall_normal;
+    b3Vec3 new_ledge_target;
+
+    if (pmFindShimmyPosition(
+        movement,
+        desired_position,
+        movement->ledge_normal,
+        &new_hang_position,
+        &new_wall_normal,
+        &new_ledge_target
+    )) {
+        movement->hang_position = new_hang_position;
+        movement->ledge_normal = new_wall_normal;
+        movement->ledge_target = new_ledge_target;
+    }
+
+    /*
+     * Always use the last validated hanging position.
+     */
     movement->position = movement->hang_position;
 
-    // No normal ground movement while hanging.
     movement->grounded = false;
     movement->surfing = false;
 }
@@ -1537,8 +1806,12 @@ void playerMovementUpdate(
             pmBeginMantle(movement);
         }
         else {
-            movement->position = movement->hang_position;
-            movement->velocity = pmVec3(0.0f, 0.0f, 0.0f);
+            pmUpdateHanging(
+                movement,
+                delta_time,
+                move_right,
+                camera_right
+            );
         }
 
         movement->jump_was_held = jump_held;
