@@ -1279,6 +1279,7 @@ typedef struct {
     float *detail;
     float *clouds;
     float *scratch;
+    float *rangeScratch;
 
     float *lakes;
 
@@ -1465,9 +1466,7 @@ static bool skylandsNoiseBatchInit(
         (size_t)TERRAIN_NOISE_GRID_SIZE *
         (size_t)TERRAIN_NOISE_GRID_SIZE;
 
-    batch->storage = SDL_malloc(
-        (volume * 5u + plane) * sizeof(float)
-    );
+    batch->storage = SDL_malloc((volume * 5u + plane + (size_t)CORNER_SIZE * plane) * sizeof(float));
 
     if (!batch->storage) {
         SDL_memset(batch, 0, sizeof(*batch));
@@ -1492,6 +1491,8 @@ static bool skylandsNoiseBatchInit(
     cursor += volume;
 
     batch->lakes = cursor;
+    cursor += plane;
+    batch->rangeScratch = cursor;
 
     return true;
 }
@@ -1891,10 +1892,10 @@ static void skylandsNoiseBatchGenerateRange(
     int height
 ) {
     const size_t plane = TERRAIN_NOISE_GRID_PLANE;
-
+    const int width = TERRAIN_NOISE_GRID_SIZE;
     terrainGenerateFractalGrid3D(
         batch->generator,
-        output + (size_t)destinationY * plane,
+        batch->rangeScratch,
         batch->scratch,
         batch->baseX - CORNER_PAD,
         originY,
@@ -1904,6 +1905,23 @@ static void skylandsNoiseBatchGenerateRange(
         octaves,
         height
     );
+
+    for (int z = 0; z < TERRAIN_NOISE_GRID_SIZE; ++z) {
+        const size_t sourceOffset =
+            (size_t)z * (size_t)height * (size_t)width;
+
+        const size_t destinationOffset =
+            (
+                (size_t)z * (size_t)SKYLANDS_NOISE_HEIGHT +
+                (size_t)destinationY
+            ) * (size_t)width;
+
+        SDL_memcpy(
+            output + destinationOffset,
+            batch->rangeScratch + sourceOffset,
+            (size_t)height * plane * sizeof(float)
+        );
+    }
 }
 
 static void skylandsNoiseBatchShiftVertical(
