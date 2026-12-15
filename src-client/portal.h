@@ -22,10 +22,16 @@ typedef struct Portal {
     bool active;
 } Portal;
 
+typedef struct PortalBodyTrack PortalBodyTrack;
+
 typedef struct PortalSystem {
     Portal *portals;
     size_t count;
     size_t capacity;
+
+    PortalBodyTrack *body_tracks;
+    size_t body_count;
+    size_t body_capacity;
 
     PortalId next_id;
 } PortalSystem;
@@ -91,5 +97,13 @@ b3WorldTransform portalTransformWorldTransform(
 
 // Returns the portal's world-space front normal.
 b3Vec3 portalGetNormal(const Portal *portal);
+
+extern PortalSystem portalSystem;
+
+void portalTrackBody(PortalSystem *system, b3BodyId body);
+void portalUntrackBody(PortalSystem *system, b3BodyId body);
+
+// Called immediately after each fixed Box3D step.
+void portalProcessPhysics(PortalSystem *system);
 
 #endif

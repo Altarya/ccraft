@@ -17,6 +17,7 @@
 #include "voxel_atlas.h"
 #include "fluid_sim.h"
 #include "cloudCover.h"
+#include "portal.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -7901,6 +7902,35 @@ static void gameLoad(void) {
     // Wind moving toward positive Z.
     cloudWindDirection[0] = 0.0f;
     cloudWindDirection[1] = 1.0f;
+
+    b3WorldTransform portal_a = {
+        .p = {0.0, -5.0, 10.0},
+        .q = b3Quat_identity
+    };
+
+    b3WorldTransform portal_b = {
+        .p = {20.0, -5.0, 0.0},
+        .q = b3MakeQuatFromAxisAngle(
+            (b3Vec3){0.0f, 1.0f, 0.0f},
+            1.57079632679f
+        )
+    };
+
+    PortalId a = portalCreate(
+        &portalSystem,
+        portal_a,
+        2.0f,
+        3.0f
+    );
+
+    PortalId b = portalCreate(
+        &portalSystem,
+        portal_b,
+        2.0f,
+        3.0f
+    );
+
+    portalLink(&portalSystem, a, b);
 }
 
 static void gameUnload(void) {

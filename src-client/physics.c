@@ -1,6 +1,7 @@
 
 #include "physics.h"
 #include "prims.h"
+#include "portal.h"
 
 #define PHYSICS_TIMESTEP (1.0f / 60.0f)
 #define PHYSICS_SUBSTEPS 4
@@ -11,6 +12,8 @@
 b3WorldId physicsWorld = {0};
 b3Counters physCounter = {0};
 b3Profile physProf = {0};
+PortalSystem portalSystem = {0};
+
 static bool physicsInitialized = false;
 static float physicsAccumulator = 0.0f;
 
@@ -318,6 +321,8 @@ bool physicsInit() {
     physicsAccumulator = 0.0f;
     physicsInitialized = true;
 
+    portalSystemInit(&portalSystem);
+
     return true;
 }
 
@@ -344,6 +349,8 @@ void physicsUpdate(float deltaTime) {
             PHYSICS_SUBSTEPS
         );
 
+        portalProcessPhysics(&portalSystem);
+
         physicsAccumulator -= PHYSICS_TIMESTEP;
         steps++;
     }
@@ -354,6 +361,8 @@ void physicsUpdate(float deltaTime) {
 void physicsDestroy() {
     if (!physicsInitialized)
         return;
+
+    portalSystemDestroy(&portalSystem);
 
     b3DestroyWorld(physicsWorld);
 
@@ -373,7 +382,13 @@ static b3BodyId createDynamicBody(b3Pos position, float density) {
     bodyDef.type = b3_dynamicBody;
     bodyDef.position = position;
 
-    return b3CreateBody(physicsWorld, &bodyDef);
+    b3BodyId bodyId = b3CreateBody(physicsWorld, &bodyDef);
+
+    if (b3Body_IsValid(bodyId)) {
+        portalTrackBody(&portalSystem, bodyId);
+    }
+
+    return bodyId;
 }
 
 b3BodyId physicsCreateDynamicBox(b3Pos position, b3Vec3 halfExtents, float density) {
@@ -522,6 +537,7 @@ void physicsDestroyBody(b3BodyId bodyId)
     if (!physicsInitialized || !b3Body_IsValid(bodyId))
         return;
 
+    portalUntrackBody(&portalSystem, bodyId);
     b3DestroyBody(bodyId);
 }
 

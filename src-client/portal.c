@@ -424,3 +424,263 @@ b3Vec3 portalGetNormal(const Portal *portal)
         (b3Vec3){0.0f, 0.0f, 1.0f}
     );
 }
+
+
+/* ---------------------------------------------------------
+ * Physics body tracking and portal traversal
+ * --------------------------------------------------------- */
+
+struct PortalBodyTrack {
+    b3BodyId body;
+    b3WorldTransform previous_transform;
+};
+
+void portalTrackBody(PortalSystem *system, b3BodyId body)
+{
+    if (!system || !b3Body_IsValid(body)) {
+        return;
+    }
+
+    for (size_t i = 0; i < system->body_count; ++i) {
+        if (B3_ID_EQUALS(system->body_tracks[i].body, body)) {
+            system->body_tracks[i].previous_transform =
+                b3Body_GetTransform(body);
+            return;
+        }
+    }
+
+    if (system->body_count == system->body_capacity) {
+        size_t capacity = system->body_capacity
+            ? system->body_capacity * 2
+            : 32;
+
+        if (capacity > SIZE_MAX / sizeof(PortalBodyTrack)) {
+            return;
+        }
+
+        PortalBodyTrack *tracks = realloc(
+            system->body_tracks,
+            capacity * sizeof(PortalBodyTrack)
+        );
+
+        if (!tracks) {
+            return;
+        }
+
+        system->body_tracks = tracks;
+        system->body_capacity = capacity;
+    }
+
+    PortalBodyTrack *track =
+        &system->body_tracks[system->body_count++];
+
+    track->body = body;
+    track->previous_transform = b3Body_GetTransform(body);
+}
+
+void portalUntrackBody(PortalSystem *system, b3BodyId body)
+{
+    if (!system) {
+        return;
+    }
+
+    for (size_t i = 0; i < system->body_count; ++i) {
+        if (!B3_ID_EQUALS(system->body_tracks[i].body, body)) {
+            continue;
+        }
+
+        if (i + 1 < system->body_count) {
+            memmove(
+                &system->body_tracks[i],
+                &system->body_tracks[i + 1],
+                (system->body_count - i - 1) *
+                    sizeof(PortalBodyTrack)
+            );
+        }
+
+        system->body_count--;
+        return;
+    }
+}
+
+static bool portalCheckBodyCrossing(
+    const Portal *portal,
+    const Portal *destination,
+    b3WorldTransform previous,
+    b3WorldTransform current,
+    b3WorldTransform *result
+)
+{
+    // Convert the previous and current body positions into
+    // the source portal's local coordinate system.
+    b3Vec3 previous_local = b3InvTransformWorldPoint(
+        portal->transform,
+        previous.p
+    );
+
+    b3Vec3 current_local = b3InvTransformWorldPoint(
+        portal->transform,
+        current.p
+    );
+
+    // Only allow entry through the front of the portal.
+    if (previous_local.z <= 0.0f ||
+        current_local.z > 0.0f) {
+        return false;
+    }
+
+    float denominator = previous_local.z - current_local.z;
+
+    if (denominator <= 0.000001f) {
+        return false;
+    }
+
+    // Find the point where the body's origin crossed the plane.
+    float t = previous_local.z / denominator;
+
+    float crossing_x =
+        previous_local.x +
+        (current_local.x - previous_local.x) * t;
+
+    float crossing_y =
+        previous_local.y +
+        (current_local.y - previous_local.y) * t;
+
+    // Check the portal aperture.
+    if (fabsf(crossing_x) > portal->width * 0.5f ||
+        fabsf(crossing_y) > portal->height * 0.5f) {
+        return false;
+    }
+
+    *result = portalTransformWorldTransform(
+        portal,
+        destination,
+        current
+    );
+
+    // Keep the body slightly outside the destination plane.
+    b3Vec3 normal = portalGetNormal(destination);
+
+    result->p.x += normal.x * 0.02;
+    result->p.y += normal.y * 0.02;
+    result->p.z += normal.z * 0.02;
+
+    return true;
+}
+
+void portalProcessPhysics(PortalSystem *system)
+{
+    if (!system) {
+        return;
+    }
+
+    for (size_t i = 0; i < system->body_count;) {
+        PortalBodyTrack *track = &system->body_tracks[i];
+
+        if (!b3Body_IsValid(track->body)) {
+            // Remove stale body references.
+            if (i + 1 < system->body_count) {
+                memmove(
+                    &system->body_tracks[i],
+                    &system->body_tracks[i + 1],
+                    (system->body_count - i - 1) *
+                        sizeof(PortalBodyTrack)
+                );
+            }
+
+            system->body_count--;
+            continue;
+        }
+
+        b3BodyId body = track->body;
+
+        if (b3Body_GetType(body) != b3_dynamicBody) {
+            track->previous_transform = b3Body_GetTransform(body);
+            i++;
+            continue;
+        }
+
+        b3WorldTransform previous = track->previous_transform;
+        b3WorldTransform current = b3Body_GetTransform(body);
+
+        bool teleported = false;
+
+        for (size_t p = 0; p < system->count; ++p) {
+            const Portal *source = &system->portals[p];
+
+            if (!source->active ||
+                source->linked_id == PORTAL_NULL_ID) {
+                continue;
+            }
+
+            const Portal *destination = portalGetConst(
+                system,
+                source->linked_id
+            );
+
+            if (!destination || !destination->active) {
+                continue;
+            }
+
+            b3WorldTransform result;
+
+            if (!portalCheckBodyCrossing(
+                source,
+                destination,
+                previous,
+                current,
+                &result
+            )) {
+                continue;
+            }
+
+            // Preserve the body's physical momentum.
+            b3Vec3 linear_velocity =
+                b3Body_GetLinearVelocity(body);
+
+            b3Vec3 angular_velocity =
+                b3Body_GetAngularVelocity(body);
+
+            linear_velocity = portalTransformVector(
+                source,
+                destination,
+                linear_velocity
+            );
+
+            angular_velocity = portalTransformVector(
+                source,
+                destination,
+                angular_velocity
+            );
+
+            b3Body_SetTransform(
+                body,
+                result.p,
+                result.q
+            );
+
+            b3Body_SetLinearVelocity(
+                body,
+                linear_velocity
+            );
+
+            b3Body_SetAngularVelocity(
+                body,
+                angular_velocity
+            );
+
+            b3Body_SetAwake(body, true);
+
+            track->previous_transform = result;
+
+            teleported = true;
+            break;
+        }
+
+        if (!teleported) {
+            track->previous_transform = current;
+        }
+
+        i++;
+    }
+}
