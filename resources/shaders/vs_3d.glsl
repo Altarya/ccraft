@@ -16,14 +16,12 @@ void main()
 
     if (u_graphicsParams.y > 0.5)
     {
-        // Prepare UVs for affine (non-perspective-correct) interpolation.
         v_texcoord0 = a_texcoord0 * clipW;
         v_texcoord1 = a_texcoord1 * clipW;
         v_clipW = clipW;
     }
     else
     {
-        // Normal perspective-correct interpolation.
         v_texcoord0 = a_texcoord0;
         v_texcoord1 = a_texcoord1;
         v_clipW = 1.0;

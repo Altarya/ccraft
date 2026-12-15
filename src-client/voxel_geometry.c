@@ -1612,7 +1612,7 @@ static void emitGreedySlabTopFace(
         a, b, c, d,
         point(0.0f, 1.0f, 0.0f),
         atlasRect,
-        textureMode,
+        (uint8_t)(textureMode | 8u),
         r, g, blue
     );
 }
@@ -1772,7 +1772,7 @@ static void emitGreedyCubeFace(
         a, b, c, d,
         normal,
         atlasRect,
-        textureMode,
+        (uint8_t)(textureMode | 8u),
         r, g, blue
     );
 }

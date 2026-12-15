@@ -35,6 +35,196 @@ uint getFaceIndex(vec3 normal)
     return 5u;
 }
 
+vec2 getFaceUV(vec3 p, uint face)
+{
+    if (face == 0u) return vec2(-p.z, -p.y);
+    if (face == 1u) return vec2( p.z, -p.y);
+    if (face == 2u) return vec2( p.x, -p.z);
+    if (face == 3u) return vec2( p.x,  p.z);
+    if (face == 4u) return vec2( p.x, -p.y);
+
+    return vec2(-p.x, -p.y);
+}
+
+void getBlockFaceCorners(
+    ivec3 cell,
+    uint face,
+    out vec3 a,
+    out vec3 b,
+    out vec3 c,
+    out vec3 d
+)
+{
+    vec3 p = vec3(cell);
+
+    if (face == 0u) // -X
+    {
+        a = p;
+        b = p + vec3(0.0, 0.0, 1.0);
+        c = p + vec3(0.0, 1.0, 1.0);
+        d = p + vec3(0.0, 1.0, 0.0);
+    }
+    else if (face == 1u) // +X
+    {
+        a = p + vec3(1.0, 0.0, 0.0);
+        b = p + vec3(1.0, 1.0, 0.0);
+        c = p + vec3(1.0, 1.0, 1.0);
+        d = p + vec3(1.0, 0.0, 1.0);
+    }
+    else if (face == 2u) // -Y
+    {
+        a = p;
+        b = p + vec3(1.0, 0.0, 0.0);
+        c = p + vec3(1.0, 0.0, 1.0);
+        d = p + vec3(0.0, 0.0, 1.0);
+    }
+    else if (face == 3u) // +Y
+    {
+        a = p + vec3(0.0, 1.0, 0.0);
+        b = p + vec3(0.0, 1.0, 1.0);
+        c = p + vec3(1.0, 1.0, 1.0);
+        d = p + vec3(1.0, 1.0, 0.0);
+    }
+    else if (face == 4u) // -Z
+    {
+        a = p;
+        b = p + vec3(0.0, 1.0, 0.0);
+        c = p + vec3(1.0, 1.0, 0.0);
+        d = p + vec3(1.0, 0.0, 0.0);
+    }
+    else // +Z
+    {
+        a = p + vec3(0.0, 0.0, 1.0);
+        b = p + vec3(1.0, 0.0, 1.0);
+        c = p + vec3(1.0, 1.0, 1.0);
+        d = p + vec3(0.0, 1.0, 1.0);
+    }
+}
+
+vec2 projectToScreen(vec3 position)
+{
+    vec4 clip = mul(
+        u_modelViewProj,
+        vec4(position, 1.0)
+    );
+
+    float safeW = abs(clip.w) > 0.000001
+        ? clip.w
+        : (clip.w < 0.0 ? -0.000001 : 0.000001);
+
+    return clip.xy / safeW;
+}
+
+float cross2(vec2 a, vec2 b)
+{
+    return a.x * b.y - a.y * b.x;
+}
+
+vec3 screenBarycentric(
+    vec2 p,
+    vec2 a,
+    vec2 b,
+    vec2 c
+)
+{
+    float denominator = cross2(b - a, c - a);
+
+    if (abs(denominator) < 0.000001)
+        return vec3(1.0, 0.0, 0.0);
+
+    float wb = cross2(p - a, c - a) / denominator;
+    float wc = cross2(b - a, p - a) / denominator;
+
+    return vec3(
+        1.0 - wb - wc,
+        wb,
+        wc
+    );
+}
+
+/*
+ * Reconstruct affine texture coordinates for one virtual
+ * block face inside a greedy quad.
+ *
+ * The virtual face uses the same A-C diagonal as the
+ * corresponding full-cube greedy mesh face.
+ */
+vec2 getVirtualBlockUV(
+    vec3 position,
+    vec3 normal,
+    uint face
+)
+{
+    ivec3 cell = ivec3(
+        floor(position - normal * 0.001)
+    );
+
+    vec3 a, b, c, d;
+
+    getBlockFaceCorners(
+        cell,
+        face,
+        a, b, c, d
+    );
+
+    vec2 uvOrigin = floor(getFaceUV(a, face));
+
+    vec2 uvA = getFaceUV(a, face) - uvOrigin;
+    vec2 uvB = getFaceUV(b, face) - uvOrigin;
+    vec2 uvC = getFaceUV(c, face) - uvOrigin;
+    vec2 uvD = getFaceUV(d, face) - uvOrigin;
+
+    vec2 localUV = fract(getFaceUV(position, face));
+
+    vec2 screenA = projectToScreen(a);
+    vec2 screenB = projectToScreen(b);
+    vec2 screenC = projectToScreen(c);
+    vec2 screenD = projectToScreen(d);
+
+    // Determine which side of the virtual A-C diagonal
+    // contains this fragment in texture-coordinate space.
+    float sideB = cross2(
+        uvC - uvA,
+        uvB - uvA
+    );
+
+    float sideP = cross2(
+        uvC - uvA,
+        localUV - uvA
+    );
+
+    if (sideP * sideB >= 0.0)
+    {
+        // Triangle A-B-C.
+        vec3 weights = screenBarycentric(
+            projectToScreen(position),
+            screenA,
+            screenB,
+            screenC
+        );
+
+        return
+            uvA * weights.x +
+            uvB * weights.y +
+            uvC * weights.z;
+    }
+    else
+    {
+        // Triangle A-C-D.
+        vec3 weights = screenBarycentric(
+            projectToScreen(position),
+            screenA,
+            screenC,
+            screenD
+        );
+
+        return
+            uvA * weights.x +
+            uvC * weights.y +
+            uvD * weights.z;
+    }
+}
+
 vec2 rotateTextureUV(vec2 uv, int rotation)
 {
     if (rotation == 1)
@@ -58,14 +248,13 @@ void main()
     float lighting = max(dot(normal, light_direction), 0.0);
     lighting = 0.2 + lighting * 0.8;
 
+    float clipW = max(v_clipW, 0.000001);
+
     vec2 baseUV;
     vec4 atlasRect;
 
     if (u_graphicsParams.y > 0.5)
     {
-        // Recover affine-interpolated UVs.
-        float clipW = max(v_clipW, 0.000001);
-
         baseUV = v_texcoord0 / clipW;
         atlasRect = v_texcoord1 / clipW;
     }
@@ -75,21 +264,38 @@ void main()
         atlasRect = v_texcoord1;
     }
 
-    vec2 repeatedUV = fract(baseUV);
-
     int textureMode = int(floor(v_texcoord2 + 0.5));
     int rotation = textureMode & 3;
 
+    uint face = getFaceIndex(normal);
+
+    ivec3 cell = ivec3(
+        floor(v_position - normal * 0.001)
+    );
+
     if ((textureMode & 4) != 0)
     {
-        ivec3 cell = ivec3(
-            floor(v_position - normal * 0.001)
-        );
-
-        uint face = getFaceIndex(normal);
         uint hash = hashTexturePosition(cell, face);
-
         rotation = (rotation + int(hash & 3u)) & 3;
+    }
+
+    vec2 repeatedUV;
+
+    if (
+        u_graphicsParams.y > 0.5 &&
+        (textureMode & 8) != 0
+    )
+    {
+        // Full-cube greedy face: affine mapping per virtual block.
+        repeatedUV = getVirtualBlockUV(
+            v_position,
+            normal,
+            face
+        );
+    }
+    else
+    {
+        repeatedUV = fract(baseUV);
     }
 
     repeatedUV = rotateTextureUV(repeatedUV, rotation);
