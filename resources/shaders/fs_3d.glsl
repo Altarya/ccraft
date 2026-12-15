@@ -1,5 +1,5 @@
 
-$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0
+$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0, v_clipW
 
 #include <bgfx_shader.sh>
 
@@ -58,11 +58,15 @@ void main()
     float lighting = max(dot(normal, light_direction), 0.0);
     lighting = 0.2 + lighting * 0.8;
 
-    vec2 uv = v_texcoord0;
+    float clipW = max(v_clipW, 0.000001);
 
-    if (v_texcoord1.z > 0.0 && v_texcoord1.w > 0.0)
-    {
-        vec2 repeatedUV = fract(v_texcoord0);
+    vec2 baseUV = v_texcoord0 / clipW;
+    vec4 atlasRect = v_texcoord1 / clipW;
+
+    vec2 uv = baseUV;
+
+    if (atlasRect.z > 0.0 && atlasRect.w > 0.0) {
+    vec2 repeatedUV = fract(baseUV);
 
         int textureMode = int(floor(v_texcoord2 + 0.5));
         int rotation = textureMode & 3;
@@ -90,8 +94,7 @@ void main()
             rotation
         );
 
-        uv = v_texcoord1.xy +
-            repeatedUV * v_texcoord1.zw;
+        uv = atlasRect.xy + repeatedUV * atlasRect.zw;
     }
 
     vec4 tex_color = texture2D(s_texColor, uv);

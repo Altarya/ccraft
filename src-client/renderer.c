@@ -4,6 +4,9 @@ bgfx_vertex_layout_t vertexLayout = BGFX_INVALID_HANDLE;
 bgfx_program_handle_t basicProgram = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t textureSampler = BGFX_INVALID_HANDLE;
 bgfx_uniform_handle_t meshParamsUniform = BGFX_INVALID_HANDLE;
+bgfx_uniform_handle_t graphicsParamsUniform = BGFX_INVALID_HANDLE;
+
+static bool affineTextureMappingEnabled = false;
 
 GPUTexture testTexture = {0};
 
@@ -142,6 +145,15 @@ void rendererInit() {
     if (meshParamsUniform.idx == (uint16_t)BGFX_INVALID_HANDLE)
         return;
 
+    graphicsParamsUniform = bgfx_create_uniform(
+        "u_graphicsParams",
+        BGFX_UNIFORM_TYPE_VEC4,
+        1
+    );
+
+    if (graphicsParamsUniform.idx == (uint16_t)BGFX_INVALID_HANDLE)
+        return;
+
     bgfx_vertex_layout_begin(
     &vertexLayout,
     bgfx_get_renderer_type()
@@ -219,6 +231,10 @@ void transformMesh(mat4 out, vec3 position, vec3 rotation, vec3 scale) {
 
     // Apply scale.
     glm_scale(out, scale);
+}
+
+void rendererSetAffineTextureMapping(bool enabled) {
+    affineTextureMappingEnabled = enabled;
 }
 
 bool rendererUploadMesh(GPUMesh* gpu, const Mesh* mesh) {
@@ -335,6 +351,15 @@ void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_v
 
     bgfx_set_uniform(meshParamsUniform, meshParams, 1);
 
+    const float graphicsParams[4] = {
+        affineTextureMappingEnabled ? 1.0f : 0.0f,
+        0.0f,
+        0.0f,
+        0.0f
+    };
+
+    bgfx_set_uniform(graphicsParamsUniform, graphicsParams, 1);
+
     bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
 }
 
@@ -426,6 +451,15 @@ void rendererDrawMeshTranslucentAlpha(
     };
 
     bgfx_set_uniform(meshParamsUniform, meshParams, 1);
+
+    const float graphicsParams[4] = {
+        affineTextureMappingEnabled ? 1.0f : 0.0f,
+        0.0f,
+        0.0f,
+        0.0f
+    };
+
+    bgfx_set_uniform(graphicsParamsUniform, graphicsParams, 1);
 
     bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
 }
@@ -556,6 +590,11 @@ void rendererShutdown() {
     if (meshParamsUniform.idx != (uint16_t)BGFX_INVALID_HANDLE) {
         bgfx_destroy_uniform(meshParamsUniform);
         meshParamsUniform.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    }
+
+    if (graphicsParamsUniform.idx != (uint16_t)BGFX_INVALID_HANDLE) {
+        bgfx_destroy_uniform(graphicsParamsUniform);
+        graphicsParamsUniform.idx = (uint16_t)BGFX_INVALID_HANDLE;
     }
 
     // Default white texture
