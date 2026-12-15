@@ -32,6 +32,7 @@ static VoxelMaterial materials[BLOCK_TYPE_COUNT] = {
         .occludesOpaque = true,
         .collidable = true,
         .textureScale = 1.0f,
+        .slabSideTextureFullHeight = true,
         .texturePath = "resources/textures/blocks/grass.png",
         .faceTextureSlot = {
             [VOXEL_FACE_NEG_X] = 0,

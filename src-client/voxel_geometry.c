@@ -1114,6 +1114,7 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
         v->ny = normal.y;
         v->nz = normal.z;
 
+        
         VoxelFace face = getFaceFromNormal(normal);
 
         getFaceUV(
@@ -1122,6 +1123,19 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
             &v->u,
             &v->v
         );
+
+        if (
+            block.shape == BLOCK_SHAPE_SLAB &&
+            material->slabSideTextureFullHeight &&
+            face != VOXEL_FACE_NEG_Y &&
+            face != VOXEL_FACE_POS_Y
+        ) {
+            const float slabBottom = verticalFlip
+                ? 1.0f - height
+                : 0.0f;
+
+            v->v = (v->v + slabBottom) / height;
+        }
 
         VoxelAtlasRect atlasRect = getFaceAtlasRect(
             material,

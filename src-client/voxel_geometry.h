@@ -37,6 +37,8 @@ typedef struct {
     bool collidable;
     float textureScale;
 
+    bool slabSideTextureFullHeight;
+
     const char *texturePath;
     uint8_t faceTextureSlot[VOXEL_FACE_COUNT];
     uint8_t textureRotation[VOXEL_FACE_COUNT];
