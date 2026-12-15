@@ -8652,7 +8652,7 @@ static void portalRenderingRender(void)
             transform
         );
 
-        rendererDrawMesh(
+        rendererDrawMeshNoEffects(
             &portalSurfaceMesh,
             basicProgram,
             GAME_VIEW,
