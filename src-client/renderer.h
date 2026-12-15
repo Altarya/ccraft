@@ -31,6 +31,7 @@ bgfx_shader_handle_t loadShader(const char *path);
 void rendererInit();
 void rendererSetAffineTextureMapping(bool enabled);
 void rendererSetUVPixelation(bool enabled);
+void rendererSetPolygonJitter(bool enabled);
 void transformMesh(mat4 out, vec3 position, vec3 rotation, vec3 scale);
 bool rendererUploadMesh(GPUMesh* gpu, const Mesh* mesh);
 void rendererDestroyMesh(GPUMesh* gpu);

@@ -8252,6 +8252,7 @@ static b3Vec3 glmToB3(vec3 v) {
 
 static bool affineTrans = true;
 static bool pixelationMode = true;
+static bool vertexJitter = true;
 
 static void inputGame(void *_event) {
     if (!_event) return;
@@ -8267,6 +8268,7 @@ static void inputGame(void *_event) {
     if (keys[SDL_SCANCODE_F5]) debugTextToggle(); //Toggle debug text overlay
     if (keys[SDL_SCANCODE_F6]) affineTrans = !affineTrans; rendererSetAffineTextureMapping(affineTrans); //Toggle PSX Mode
     if (keys[SDL_SCANCODE_F7]) pixelationMode = !pixelationMode; rendererSetUVPixelation(pixelationMode); //Toggle texture pixelation
+    if (keys[SDL_SCANCODE_F8]) vertexJitter = !vertexJitter; rendererSetPolygonJitter(vertexJitter); //Toggle texture pixelation
 
     if (!camera.isAttached) {
         vec3 camPos = { 0 };

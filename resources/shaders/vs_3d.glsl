@@ -7,7 +7,33 @@ uniform vec4 u_graphicsParams;
 
 void main()
 {
-    gl_Position = mul(u_modelViewProj, vec4(a_position, 1.0));
+    vec4 clipPosition = mul(
+        u_modelViewProj,
+        vec4(a_position, 1.0)
+    );
+
+    // Simulate limited PS1-style subpixel vertex precision.
+    if (u_graphicsParams.z > 0.5)
+    {
+        vec2 viewportSize = max(u_viewRect.zw, vec2(1.0));
+
+        vec2 ndc = clipPosition.xy / clipPosition.w;
+
+        vec2 pixelPosition =
+            (ndc * 0.5 + 0.5) * viewportSize;
+
+        const float subpixelPrecision = 1.0;
+
+        pixelPosition =
+            floor(pixelPosition * subpixelPrecision + 0.5)
+            / subpixelPrecision;
+
+        ndc = (pixelPosition / viewportSize) * 2.0 - 1.0;
+
+        clipPosition.xy = ndc * clipPosition.w;
+    }
+
+    gl_Position = clipPosition;
 
     v_position = a_position;
     v_normal = a_normal;

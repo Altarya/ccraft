@@ -8,6 +8,7 @@ bgfx_uniform_handle_t graphicsParamsUniform = BGFX_INVALID_HANDLE;
 
 static bool affineTextureMappingEnabled = false;
 static bool uvPixelationEnabled = false;
+static bool polygonJitterEnabled = false;
 
 GPUTexture testTexture = {0};
 
@@ -242,6 +243,11 @@ void rendererSetUVPixelation(bool enabled) {
     uvPixelationEnabled = enabled;
 }
 
+void rendererSetPolygonJitter(bool enabled)
+{
+    polygonJitterEnabled = enabled;
+}
+
 bool rendererUploadMesh(GPUMesh* gpu, const Mesh* mesh) {
     
     if (!gpu || !mesh ||
@@ -359,7 +365,7 @@ void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_v
     const float graphicsParams[4] = {
         uvPixelationEnabled ? 1.0f : 0.0f,
         affineTextureMappingEnabled ? 1.0f : 0.0f,
-        0.0f,
+        polygonJitterEnabled ? 1.0f : 0.0f,
         0.0f
     };
 
@@ -460,7 +466,7 @@ void rendererDrawMeshTranslucentAlpha(
     const float graphicsParams[4] = {
         uvPixelationEnabled ? 1.0f : 0.0f,
         affineTextureMappingEnabled ? 1.0f : 0.0f,
-        0.0f,
+        polygonJitterEnabled ? 1.0f : 0.0f,
         0.0f
     };
 
