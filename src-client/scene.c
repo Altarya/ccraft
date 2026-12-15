@@ -8236,6 +8236,7 @@ typedef struct PlayerInput {
     bool jumpPressed;
 
     bool crouching;
+    bool proneToggle;
     bool walking;
     bool sprinting;
 } PlayerInput;
@@ -8318,6 +8319,8 @@ static void inputGame(void *_event) {
 
         playerInput.sprinting =
             keys[SDL_SCANCODE_LSHIFT];
+
+        playerInput.proneToggle = (keys[SDL_SCANCODE_Z] && !event->key.repeat);
     }
 
     switch (event->type) {
@@ -8492,7 +8495,8 @@ static void gameTick(void) {
 
         playerInput.crouching,
         playerInput.walking,
-        playerInput.sprinting
+        playerInput.sprinting,
+        playerInput.proneToggle
     );
 
     bool groundedNow = player.grounded;
@@ -8506,6 +8510,7 @@ static void gameTick(void) {
 
     // Consume the one-frame jump press.
     playerInput.jumpPressed = false;
+    playerInput.proneToggle = false;
 
     float dt = (float)frameDelta / 1000000000.0f;
 
@@ -8537,7 +8542,11 @@ static void gameTick(void) {
     }
 
     if (camera.isAttached) {
-        float targetEyeHeight = player.crouching ? 0.1f : 0.7f;
+        float targetEyeHeight = player.prone
+            ? 0.05f
+            : player.crouching
+                ? 0.1f
+                : 0.7f;
         float eyeAlpha = 1.0f - expf(-camera.eyeHeightResponse * dt);
 
         camera.eyeHeight +=

@@ -18,14 +18,16 @@ PlayerMovement player;
 #define PM_EPSILON                 0.0001f
 #define PM_STANDING_HEIGHT         1.3716f
 #define PM_CROUCHING_HEIGHT        0.9144f
+#define PM_PRONE_HEIGHT            0.4572f
+#define PM_PRONE_RADIUS            0.20f
 #define PM_STAND_CLEARANCE_MARGIN  0.01f
 #define PM_DEFAULT_STEP_HEIGHT     0.3429f
 #define PM_DEFAULT_JUMP_BUFFER     0.12f
 #define PM_STEP_PROGRESS_EPSILON   0.001f
 
-#define PM_SHIMMY_SPEED             1.0f
-#define PM_SHIMMY_MAX_STEP          0.10f
-#define PM_SHIMMY_PROBE_ANGLE       0.52359877559f // 30 degrees
+#define PM_SHIMMY_SPEED            1.0f
+#define PM_SHIMMY_MAX_STEP         0.10f
+#define PM_SHIMMY_PROBE_ANGLE      0.52359877559f // 30 degrees
 #define PM_LEDGE_REACH             1.85f
 #define PM_LEDGE_MIN_HEIGHT        0.25f
 #define PM_LEDGE_MAX_HEIGHT        1.55f
@@ -609,7 +611,7 @@ static bool pmCanStand(PlayerMovement *movement)
      */
     standing.radius = fmaxf(
         0.0f,
-        standing.radius - PM_STAND_CLEARANCE_MARGIN
+        movement->config.radius - PM_STAND_CLEARANCE_MARGIN
     );
 
     b3Vec3 points[2] = {
@@ -642,13 +644,27 @@ static void pmUpdateCrouching(
     bool crouching
 )
 {
+    if (movement->prone) {
+        movement->crouching = false;
+
+        movement->capsule.radius = PM_PRONE_RADIUS;
+
+        movement->capsule.center2.y =
+            PM_PRONE_HEIGHT -
+            PM_PRONE_RADIUS * 2.0f;
+
+        return;
+    }
+
+    movement->capsule.radius =
+        movement->config.radius;
+
     if (crouching) {
         movement->crouching = true;
-    } else if (movement->crouching) {
+    }
+    else if (movement->crouching) {
         /*
-         * The player is currently crouching and wants
-         * to stand. Only allow it if the standing capsule
-         * has sufficient clearance.
+         * Only stand when there is enough clearance.
          */
         movement->crouching = !pmCanStand(movement);
     }
@@ -1760,6 +1776,7 @@ void playerMovementInit(
         movement->config.radius;
 
     movement->crouching = false;
+    movement->prone = false;
     movement->grounded = false;
     movement->surfing = false;
     movement->jump_was_held = false;
@@ -1791,7 +1808,8 @@ void playerMovementUpdate(
     bool jump_pressed,
     bool crouching,
     bool walking,
-    bool sprinting
+    bool sprinting,
+    bool prone_toggle
 )
 {
     if (delta_time <= 0.0f) {
@@ -1830,6 +1848,13 @@ void playerMovementUpdate(
         pmUpdateMantle(movement, delta_time);
         movement->jump_was_held = jump_held;
         return;
+    }
+
+    /*
+    * Toggle prone stance.
+    */
+    if (prone_toggle) {
+        movement->prone = !movement->prone;
     }
 
     /*
@@ -1872,6 +1897,7 @@ void playerMovementUpdate(
     if (movement->grounded &&
         new_jump_press &&
         !movement->crouching &&
+        !movement->prone &&
         pmTryVault(movement, camera_forward)) {
 
         movement->jump_was_held = jump_held;
@@ -1884,6 +1910,7 @@ void playerMovementUpdate(
     if (!movement->grounded &&
         new_jump_press &&
         !movement->crouching &&
+        !movement->prone &&
         pmTryGrabLedge(movement, camera_forward)) {
 
         movement->jump_was_held = jump_held;
@@ -2053,6 +2080,7 @@ void playerMovementSetPosition(
     movement->grounded = false;
     movement->surfing = false;
     movement->crouching = false;
+    movement->prone = false;
     movement->jump_was_held = false;
 
     /*

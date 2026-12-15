@@ -53,6 +53,7 @@ typedef struct PlayerMovement {
 
     bool grounded;
     bool crouching;
+    bool prone;
     bool surfing;
     bool jump_was_held;
 
@@ -81,7 +82,7 @@ typedef struct PlayerMovement {
 extern PlayerMovement player;
 
 void playerMovementInit(PlayerMovement *movement, b3WorldId world, b3QueryFilter query_filter, b3Vec3 position);
-void playerMovementUpdate(PlayerMovement *movement, float delta_time, float move_forward, float move_right, b3Vec3 camera_forward, b3Vec3 camera_right, bool jump_held, bool jump_pressed, bool crouching, bool walking, bool sprinting);
+void playerMovementUpdate(PlayerMovement *movement, float delta_time, float move_forward, float move_right, b3Vec3 camera_forward, b3Vec3 camera_right, bool jump_held, bool jump_pressed, bool crouching, bool walking, bool sprinting, bool prone_toggle);
 void playerMovementSetPosition(PlayerMovement *movement, b3Vec3 position);
 
 #endif
