@@ -7971,10 +7971,7 @@ static void gameLoad(void) {
 
     b3WorldTransform portal_b = {
         .p = {20.0, -5.0, 0.0},
-        .q = b3MakeQuatFromAxisAngle(
-            (b3Vec3){0.0f, 1.0f, 0.0f},
-            1.57079632679f
-        )
+        .q = b3Quat_identity
     };
 
     PortalId a = portalCreate(
@@ -8172,33 +8169,33 @@ static bool portalCreateSurfaceMesh(void)
     const Vertex3D vertices[4] = {
         {
             .x = -0.5f, .y = -0.5f, .z = 0.0f,
-            .nx = 0.0f, .ny = 0.0f, .nz = 1.0f,
+            .nx = 0.0f, .ny = 0.0f, .nz = -1.0f,
             .u = 1.0f, .v = 1.0f,
             .r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f
         },
         {
             .x = 0.5f, .y = -0.5f, .z = 0.0f,
-            .nx = 0.0f, .ny = 0.0f, .nz = 1.0f,
+            .nx = 0.0f, .ny = 0.0f, .nz = -1.0f,
             .u = 0.0f, .v = 1.0f,
             .r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f
         },
         {
             .x = 0.5f, .y = 0.5f, .z = 0.0f,
-            .nx = 0.0f, .ny = 0.0f, .nz = 1.0f,
+            .nx = 0.0f, .ny = 0.0f, .nz = -1.0f,
             .u = 0.0f, .v = 0.0f,
             .r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f
         },
         {
             .x = -0.5f, .y = 0.5f, .z = 0.0f,
-            .nx = 0.0f, .ny = 0.0f, .nz = 1.0f,
+            .nx = 0.0f, .ny = 0.0f, .nz = -1.0f,
             .u = 1.0f, .v = 0.0f,
             .r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f
         }
     };
 
-    const uint32_t indices[6] = {
-        0, 1, 2,
-        0, 2, 3
+    const uint32_t indices[] = {
+        0, 2, 1,
+        0, 3, 2
     };
 
     memcpy(
