@@ -1130,11 +1130,11 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
             face != VOXEL_FACE_NEG_Y &&
             face != VOXEL_FACE_POS_Y
         ) {
-            const float slabBottom = verticalFlip
-                ? 1.0f - height
-                : 0.0f;
+            const float uvOffset = 1.0f - height;
 
-            v->v = (v->v + slabBottom) / height;
+            v->v += verticalFlip
+                ? uvOffset
+                : -uvOffset;
         }
 
         VoxelAtlasRect atlasRect = getFaceAtlasRect(
