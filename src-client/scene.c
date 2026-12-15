@@ -8252,7 +8252,7 @@ static b3Vec3 glmToB3(vec3 v) {
 
 static bool affineTrans = true;
 static bool pixelationMode = true;
-static bool vertexJitter = true;
+static bool vertexJitter = false;
 
 static void inputGame(void *_event) {
     if (!_event) return;

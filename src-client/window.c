@@ -18,6 +18,7 @@ uint64_t tickTime = 0;
 uint64_t last = 0;
 double frameDeltaMili = 0.0;
 double frameDeltaSec = 0.0;
+bool isVulkan = false;
 
 int sdl_init = 0;
 
@@ -54,7 +55,24 @@ bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height) {
 
     init.platformData.type = (bgfx_native_window_handle_type_t)BGFX_RENDERER_TYPE_COUNT;
 
-    init.type = BGFX_RENDERER_TYPE_OPENGL;
+    bgfx_renderer_type_t renderers[BGFX_RENDERER_TYPE_COUNT];
+
+    uint8_t count = bgfx_get_supported_renderers(
+        BGFX_RENDERER_TYPE_COUNT,
+        renderers
+    );
+
+    for (uint8_t i = 0; i < count; ++i) {
+        if (renderers[i] == BGFX_RENDERER_TYPE_VULKAN) {
+            isVulkan = true;
+            break;
+        }
+    }
+
+    SDL_Log("Using Vulkan backend: %s",
+        isVulkan ? "yes" : "no, will use OpenGL");
+
+    init.type = isVulkan ? BGFX_RENDERER_TYPE_VULKAN : BGFX_RENDERER_TYPE_OPENGL;
     init.debug = true;
     init.diagnostics = BGFX_DIAGNOSTIC_NONE;
     //init.diagnostics = BGFX_DIAGNOSTIC_VERBOSE;

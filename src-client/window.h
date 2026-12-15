@@ -35,7 +35,7 @@ extern uint64_t tickRemainder;
 extern uint64_t last;
 extern double frameDeltaMili;
 extern double frameDeltaSec;
-
+extern bool isVulkan;
 
 int SDLInit(SDL_Window** _window, int* _initState, const char* _windowName, uint _width, uint _height, SDL_WindowFlags _windowFlags);
 bgfx_init_t setup_bgfx(SDL_Window* _window, uint _width, uint _height);

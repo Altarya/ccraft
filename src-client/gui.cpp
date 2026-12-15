@@ -359,12 +359,14 @@ void RmlUi_Renderer_bgfx::SetScissorRegion(Rml::Rectanglei region) {
 }
 
 void* initRmlUi(void **_rendererptr, void *_window, lua_State *_L) {
+    std::string vertexShader = isVulkan ? "resources/shaders/vulkan/vs_rmlui.bin" : "resources/shaders/gl/vs_rmlui.bin";
+    std::string fragmentShader = isVulkan ? "resources/shaders/vulkan/fs_rmlui.bin" : "resources/shaders/gl/fs_rmlui.bin";
     renderer = new RmlUi_Renderer_bgfx(
         GUI_VIEW,
         1280,
         720,
-        "resources/shaders/gl/vs_rmlui.bin",
-        "resources/shaders/gl/fs_rmlui.bin"
+        vertexShader.c_str(),
+        fragmentShader.c_str()
     );
 
     *_rendererptr = renderer;
