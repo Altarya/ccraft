@@ -81,7 +81,6 @@
 - Most recipes will require machines or power tools that the player will only be able to scavenge
 - Districts can only spawn a fixed amount of mobs, after the cap is hit they enter a 7 day cooldown(more than enough time for the player to starve)
 - Sleeping speeds up time, leaving you vulnerable
-- When hanging from walls allow the player to go left/right (shimming)
 
 # Trains (also do cars and such)
 - Add trains, uses the assembly system but sticks to a static rail
