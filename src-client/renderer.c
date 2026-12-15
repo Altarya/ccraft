@@ -670,6 +670,7 @@ bool rendererCreateTextureRGBA(
     return true;
 }
 
+
 bool rendererCreateRenderTarget(
     GPURenderTarget *target,
     uint16_t width,
@@ -683,18 +684,81 @@ bool rendererCreateRenderTarget(
     target->frameBuffer.idx = (uint16_t)BGFX_INVALID_HANDLE;
     target->texture.handle.idx = (uint16_t)BGFX_INVALID_HANDLE;
 
-    target->frameBuffer = bgfx_create_frame_buffer(
+    const bgfx_caps_t *caps = bgfx_get_caps();
+
+    if (!caps)
+        return false;
+
+    // Choose a supported depth format.
+    bgfx_texture_format_t depthFormat;
+
+    if (caps->formats[BGFX_TEXTURE_FORMAT_D24S8] &
+        BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER) {
+        depthFormat = BGFX_TEXTURE_FORMAT_D24S8;
+    }
+    else if (caps->formats[BGFX_TEXTURE_FORMAT_D24] &
+             BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER) {
+        depthFormat = BGFX_TEXTURE_FORMAT_D24;
+    }
+    else if (caps->formats[BGFX_TEXTURE_FORMAT_D16] &
+             BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER) {
+        depthFormat = BGFX_TEXTURE_FORMAT_D16;
+    }
+    else {
+        SDL_Log("No supported depth format for portal render target.");
+        return false;
+    }
+
+    bgfx_texture_handle_t color = bgfx_create_texture_2d(
         width,
         height,
+        false,
+        1,
         BGFX_TEXTURE_FORMAT_RGBA8,
         BGFX_TEXTURE_RT |
         BGFX_SAMPLER_U_CLAMP |
-        BGFX_SAMPLER_V_CLAMP
+        BGFX_SAMPLER_V_CLAMP,
+        NULL,
+        0
+    );
+
+    if (color.idx == (uint16_t)BGFX_INVALID_HANDLE)
+        return false;
+
+    bgfx_texture_handle_t depth = bgfx_create_texture_2d(
+        width,
+        height,
+        false,
+        1,
+        depthFormat,
+        BGFX_TEXTURE_RT,
+        NULL,
+        0
+    );
+
+    if (depth.idx == (uint16_t)BGFX_INVALID_HANDLE) {
+        bgfx_destroy_texture(color);
+        return false;
+    }
+
+    bgfx_texture_handle_t attachments[2] = {
+        color,
+        depth
+    };
+
+    target->frameBuffer = bgfx_create_frame_buffer_from_handles(
+        2,
+        attachments,
+        true
     );
 
     if (target->frameBuffer.idx == (uint16_t)BGFX_INVALID_HANDLE) {
-        SDL_Log("Failed to create portal render target (%ux%u).",
+        bgfx_destroy_texture(color);
+        bgfx_destroy_texture(depth);
+
+        SDL_Log("Failed to create portal framebuffer (%ux%u).",
             width, height);
+
         return false;
     }
 
