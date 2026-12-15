@@ -8250,6 +8250,9 @@ static b3Vec3 glmToB3(vec3 v) {
     };
 }
 
+static bool affineTrans = true;
+static bool pixelationMode = true;
+
 static void inputGame(void *_event) {
     if (!_event) return;
     SDL_Event *event = (SDL_Event*)_event;
@@ -8262,6 +8265,8 @@ static void inputGame(void *_event) {
     if (keys[SDL_SCANCODE_F3]) player.config.auto_bhop = !player.config.auto_bhop; //Toggle autobhop
     if (keys[SDL_SCANCODE_F4]) debugWireframe(); //Toggle wireframe rendering
     if (keys[SDL_SCANCODE_F5]) debugTextToggle(); //Toggle debug text overlay
+    if (keys[SDL_SCANCODE_F6]) rendererSetAffineTextureMapping(affineTrans); affineTrans = !affineTrans; //Toggle PSX Mode
+    if (keys[SDL_SCANCODE_F7]) rendererSetUVPixelation(pixelationMode); pixelationMode = !pixelationMode; //Toggle texture pixelation
 
     if (!camera.isAttached) {
         vec3 camPos = { 0 };

@@ -129,7 +129,7 @@ vec3 screenBarycentric(
 {
     float denominator = cross2(b - a, c - a);
 
-    if (abs(denominator) < 0.000001)
+    if (abs(denominator) < 0.0000000001)
         return vec3(1.0, 0.0, 0.0);
 
     float wb = cross2(p - a, c - a) / denominator;
@@ -153,7 +153,8 @@ vec3 screenBarycentric(
 vec2 getVirtualBlockUV(
     vec3 position,
     vec3 normal,
-    uint face
+    uint face,
+    out vec2 perspectiveUV
 )
 {
     ivec3 cell = ivec3(
@@ -211,6 +212,7 @@ vec2 getVirtualBlockUV(
     // Do NOT use fract() here. It destroys the signed
     // coordinate relationship on negatively oriented faces.
     vec2 localUV = getFaceUV(position, face) - uvMin;
+    perspectiveUV = localUV;
 
     vec2 screenA = projectToScreen(a);
     vec2 screenB = projectToScreen(b);
@@ -227,6 +229,29 @@ vec2 getVirtualBlockUV(
         localUV - uvA
     );
 
+    // Measure the smaller projected dimension of this virtual block.
+    // This captures both distance and shallow viewing angles.
+    float projectedSize = min(
+        min(
+            length(screenB - screenA),
+            length(screenC - screenB)
+        ),
+        min(
+            length(screenD - screenC),
+            length(screenA - screenD)
+        )
+    );
+
+    // Preserve visible affine distortion as virtual blocks become
+    // smaller on screen, without affecting neighboring blocks.
+    float affineStrength = clamp(
+        0.08 / max(projectedSize, 0.00001),
+        1.0,
+        8.0
+    );
+
+    vec2 affineUV;
+
     if (sideP * sideB >= 0.0)
     {
         vec3 weights = screenBarycentric(
@@ -236,7 +261,7 @@ vec2 getVirtualBlockUV(
             screenC
         );
 
-        return
+        affineUV = 
             uvA * weights.x +
             uvB * weights.y +
             uvC * weights.z;
@@ -250,11 +275,13 @@ vec2 getVirtualBlockUV(
             screenD
         );
 
-        return
+        affineUV = 
             uvA * weights.x +
             uvC * weights.y +
             uvD * weights.z;
     }
+
+    return perspectiveUV + (affineUV - perspectiveUV) * affineStrength;
 }
 
 vec2 rotateTextureUV(vec2 uv, int rotation)
@@ -319,11 +346,16 @@ void main()
     )
     {
         // Full-cube greedy face: affine mapping per virtual block.
-        repeatedUV = getVirtualBlockUV(
+        vec2 perspectiveUV;
+
+        vec2 affineUV = getVirtualBlockUV(
             v_position,
             normal,
-            face
+            face,
+            perspectiveUV
         );
+
+        repeatedUV = affineUV;
     }
     else
     {
