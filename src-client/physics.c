@@ -17,7 +17,7 @@ PortalSystem portalSystem = {0};
 static bool physicsInitialized = false;
 static float physicsAccumulator = 0.0f;
 
-#define PORTAL_CONTACT_DEPTH 0.20f
+#define PORTAL_CONTACT_DEPTH 0.05f
 #define PORTAL_CONTACT_EPSILON 0.001f
 
 static bool physicsPortalContactAllowsPassage(

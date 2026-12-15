@@ -54,6 +54,7 @@ void sceneRenderWorldPass(
 #define PORTAL_RENDER_WIDTH 512
 #define PORTAL_RENDER_MIN_HEIGHT 128
 #define PORTAL_RENDER_MAX_HEIGHT 1024
+#define PORTAL_PLACEMENT_CLEARANCE 0.15f
 
 static PortalId testPortalA = PORTAL_NULL_ID;
 static PortalId testPortalB = PORTAL_NULL_ID;
@@ -9084,17 +9085,17 @@ static bool portalBuildPlacementTransform(
     transform->p.x =
         camera.position[0] +
         camera.direction[0] * hit->distance +
-        normal[0] * 0.01f;
+        normal[0] * PORTAL_PLACEMENT_CLEARANCE;
 
     transform->p.y =
         camera.position[1] +
         camera.direction[1] * hit->distance +
-        normal[1] * 0.01f;
+        normal[1] * PORTAL_PLACEMENT_CLEARANCE;
 
     transform->p.z =
         camera.position[2] +
         camera.direction[2] * hit->distance +
-        normal[2] * 0.01f;
+        normal[2] * PORTAL_PLACEMENT_CLEARANCE;
 
     return true;
 }
