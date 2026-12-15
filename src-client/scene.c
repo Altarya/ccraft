@@ -7904,7 +7904,7 @@ static void gameLoad(void) {
     cloudWindDirection[1] = 1.0f;
 
     b3WorldTransform portal_a = {
-        .p = {0.0, -5.0, 10.0},
+        .p = {0.0, -5.0, 0.0},
         .q = b3Quat_identity
     };
 
