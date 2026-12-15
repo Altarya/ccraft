@@ -65,6 +65,7 @@ int main(int32_t _argc, char** _argv) {
         soundPlay(boop, 0.25f, false);
 
         setup_bgfx(gameWindow, 1280, 720);
+        windowSetAntialiasing(true);
         
         debugSetup();
 
