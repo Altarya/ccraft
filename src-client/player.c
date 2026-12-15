@@ -20,6 +20,7 @@ PlayerMovement player;
 #define PM_CROUCHING_HEIGHT        0.9144f
 #define PM_PRONE_HEIGHT            0.4572f
 #define PM_PRONE_RADIUS            0.20f
+#define PM_PRONE_SPEED             0.75f
 #define PM_STAND_CLEARANCE_MARGIN  0.01f
 #define PM_DEFAULT_STEP_HEIGHT     0.3429f
 #define PM_DEFAULT_JUMP_BUFFER     0.12f
@@ -1854,7 +1855,12 @@ void playerMovementUpdate(
     * Toggle prone stance.
     */
     if (prone_toggle) {
-        movement->prone = !movement->prone;
+        if (!movement->prone) {
+            movement->prone = true;
+            movement->jump_buffer_remaining = 0.0f;
+        } else if (pmCanStand(movement)) {
+            movement->prone = false;
+        }
     }
 
     /*
@@ -1920,7 +1926,9 @@ void playerMovementUpdate(
     /*
      * Select movement speed.
      */
-    if (walking) {
+    if (movement->prone) {
+        movement->current_speed_limit = PM_PRONE_SPEED;
+    } else if (walking) {
         movement->current_speed_limit =
             movement->config.walk_speed;
     } else if (sprinting) {
@@ -1973,25 +1981,29 @@ void playerMovementUpdate(
      */
 
     // Refresh the buffer on a new press.
-    if (new_jump_press) {
-        movement->jump_buffer_remaining =
-            movement->config.jump_buffer_duration;
-    } else {
-        movement->jump_buffer_remaining = fmaxf(
-            0.0f,
-            movement->jump_buffer_remaining - delta_time
-        );
-    }
-
-    // A buffered press always permits jumping.
-    // Holding jump only permits automatic repeated jumps.
-    bool wants_jump =
-        movement->jump_buffer_remaining > 0.0f ||
-        (movement->config.auto_bhop && jump_held);
-
-    if (movement->grounded && wants_jump) {
-        pmJump(movement);
+    if (movement->prone) {
+        // Discard jump input while prone.
         movement->jump_buffer_remaining = 0.0f;
+    } else {
+        if (new_jump_press) {
+            movement->jump_buffer_remaining =
+                movement->config.jump_buffer_duration;
+        }
+        else {
+            movement->jump_buffer_remaining = fmaxf(
+                0.0f,
+                movement->jump_buffer_remaining - delta_time
+            );
+        }
+
+        bool wants_jump =
+            movement->jump_buffer_remaining > 0.0f ||
+            (movement->config.auto_bhop && jump_held);
+
+        if (movement->grounded && wants_jump) {
+            pmJump(movement);
+            movement->jump_buffer_remaining = 0.0f;
+        }
     }
 
     /*
