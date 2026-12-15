@@ -105,7 +105,7 @@ bool windowSetAntialiasing(bool enabled) {
     uint32_t reset = BGFX_RESET_VSYNC;
 
     if (enabled)
-        reset |= BGFX_RESET_MSAA_X4;
+        reset |= BGFX_SWAP_CHAIN_MSAA_X4;
 
     bgfx_reset(reset, &bgfxSwapChain);
 
