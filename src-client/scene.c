@@ -8993,29 +8993,26 @@ static bool portalBuildPlacementTransform(
 
     glm_vec3_normalize(normal);
 
-    // Use camera up as the portal's vertical reference.
-    vec3 upReference;
-    glm_vec3_copy(camera.up, upReference);
+    // Keep portals upright relative to world Y.
+    vec3 upReference = {
+        0.0f,
+        1.0f,
+        0.0f
+    };
 
-    // Project up onto the portal plane.
+    // Project world-up onto the surface plane.
     glm_vec3_mulsubs(
         upReference,
         glm_vec3_dot(upReference, normal),
         normal
     );
 
+    // On floors and ceilings, use world Z as the reference.
     if (glm_vec3_norm(upReference) < 0.001f) {
         glm_vec3_copy(
-            (vec3){0.0f, 1.0f, 0.0f},
+            (vec3){0.0f, 0.0f, 1.0f},
             upReference
         );
-
-        if (fabsf(glm_vec3_dot(upReference, normal)) > 0.99f) {
-            glm_vec3_copy(
-                (vec3){1.0f, 0.0f, 0.0f},
-                upReference
-            );
-        }
 
         glm_vec3_mulsubs(
             upReference,
@@ -9108,8 +9105,8 @@ static bool portalPlaceTestPortal(
         *id = portalCreate(
             &portalSystem,
             transform,
-            2.0f,
-            3.0f
+            1.0f,
+            2.0f
         );
 
         if (*id == PORTAL_NULL_ID)
@@ -9124,6 +9121,13 @@ static bool portalPlaceTestPortal(
             &portalSystem,
             testPortalA,
             testPortalB
+        );
+
+        portalSetSize(
+            &portalSystem,
+            *id,
+            1.0f,
+            2.0f
         );
     }
 
