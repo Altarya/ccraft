@@ -6877,6 +6877,36 @@ static void refreshTerrainCornerNeighborPadding(
                     }
                 }
 
+                                FluidCell fluid = {0};
+
+                if (sourceCorner && sourceCorner->fluids) {
+                    fluid = sourceCorner->fluids[
+                        CORNER_BLOCK_INDEX(sx, sy, sz)
+                    ];
+                }
+
+                FluidCell currentFluid = targetCorner->fluids
+                    ? targetCorner->fluids[targetIndex]
+                    : (FluidCell){0};
+
+                if (SDL_memcmp(
+                    &currentFluid,
+                    &fluid,
+                    sizeof(FluidCell)
+                ) != 0) {
+                    if (!voxelFluidIsEmpty(fluid)) {
+                        if (!voxelCornerEnsureFluidStorage(targetCorner))
+                            return;
+                    }
+
+                    if (targetCorner->fluids) {
+                        targetCorner->fluids[targetIndex] = fluid;
+                        targetCorner->fluidDirty = true;
+                        ++targetCorner->fluidRevision;
+                        changed = true;
+                    }
+                }
+
                 if (sourceCorner && sourceCorner->meshPriority)
                     targetCorner->meshPriority = true;
             }
@@ -6982,6 +7012,14 @@ static void refreshTerrainCornerNeighborhood(
                     -dx,
                     -dy,
                     -dz
+                );
+
+                refreshTerrainCornerNeighborPadding(
+                    sourceCorner,
+                    neighbor,
+                    dx,
+                    dy,
+                    dz
                 );
 
                 if (
