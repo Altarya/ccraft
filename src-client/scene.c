@@ -1924,41 +1924,33 @@ static void skylandsNoiseBatchGenerateRange(
     }
 }
 
+
 static void skylandsNoiseBatchShiftVertical(
     SkylandsNoiseBatch *batch,
     int64_t newBaseY
 ) {
-    const size_t plane = TERRAIN_NOISE_GRID_PLANE;
+    const size_t width = TERRAIN_NOISE_GRID_SIZE;
+    const size_t height = SKYLANDS_NOISE_HEIGHT;
 
     const size_t retainedSlices =
         SKYLANDS_NOISE_VERTICAL_PAD * 2u;
 
-    const size_t retainedBytes =
-        retainedSlices * plane * sizeof(float);
-
     const bool movingUp =
         newBaseY > batch->baseY;
 
-    const int destinationY = movingUp
-        ? (int)retainedSlices
+    const size_t sourceY = movingUp
+        ? (size_t)CORNER_SIZE
         : 0;
+
+    const size_t destinationY = movingUp
+        ? 0
+        : (size_t)CORNER_SIZE;
 
     const int64_t originY = movingUp
         ? batch->baseY + CORNER_SIZE +
             SKYLANDS_NOISE_VERTICAL_PAD
         : newBaseY - SKYLANDS_NOISE_VERTICAL_PAD;
 
-    const size_t sourceOffset = movingUp
-        ? (size_t)CORNER_SIZE * plane
-        : 0;
-
-    const size_t destinationOffset = movingUp
-        ? 0
-        : (size_t)CORNER_SIZE * plane;
-
-    /*
-     * Preserve the overlapping noise samples.
-     */
     float *fields[4] = {
         batch->continental,
         batch->mass,
@@ -1966,12 +1958,32 @@ static void skylandsNoiseBatchShiftVertical(
         batch->clouds
     };
 
-    for (int i = 0; i < 4; ++i) {
-        SDL_memmove(
-            fields[i] + destinationOffset,
-            fields[i] + sourceOffset,
-            retainedBytes
-        );
+    /*
+     * The noise volume is Z-major:
+     *
+     * index = (z * height + y) * width + x
+     *
+     * Consequently, vertical slices are NOT contiguous
+     * across the entire volume. Preserve the overlap
+     * independently for every Z row.
+     */
+    for (size_t z = 0; z < TERRAIN_NOISE_GRID_SIZE; ++z) {
+        const size_t sourceOffset =
+            (z * height + sourceY) * width;
+
+        const size_t destinationOffset =
+            (z * height + destinationY) * width;
+
+        const size_t retainedElements =
+            retainedSlices * width;
+
+        for (int i = 0; i < 4; ++i) {
+            SDL_memmove(
+                fields[i] + destinationOffset,
+                fields[i] + sourceOffset,
+                retainedElements * sizeof(float)
+            );
+        }
     }
 
     batch->baseY = newBaseY;
@@ -1987,7 +1999,7 @@ static void skylandsNoiseBatchShiftVertical(
         SKYLANDS_NOISE_CONTINENTAL,
         3,
         originY,
-        destinationY,
+        (int)(movingUp ? retainedSlices : 0),
         CORNER_SIZE
     );
 
@@ -1998,7 +2010,7 @@ static void skylandsNoiseBatchShiftVertical(
         SKYLANDS_NOISE_MASS,
         4,
         originY,
-        destinationY,
+        (int)(movingUp ? retainedSlices : 0),
         CORNER_SIZE
     );
 
@@ -2009,7 +2021,7 @@ static void skylandsNoiseBatchShiftVertical(
         SKYLANDS_NOISE_DETAIL,
         3,
         originY,
-        destinationY,
+        (int)(movingUp ? retainedSlices : 0),
         CORNER_SIZE
     );
 
@@ -2020,10 +2032,11 @@ static void skylandsNoiseBatchShiftVertical(
         SKYLANDS_NOISE_CLOUDS,
         3,
         originY,
-        destinationY,
+        (int)(movingUp ? retainedSlices : 0),
         CORNER_SIZE
     );
 }
+
 
 
 static bool skylandsNoiseBatchPrepare(
