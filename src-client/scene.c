@@ -18,6 +18,7 @@
 #include "fluid_sim.h"
 #include "cloudCover.h"
 #include "portal.h"
+#include "camera.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -42,6 +43,11 @@ static bool loadingFailed = false;
 static int64_t lastTerrainCenterX = INT64_MIN;
 static int64_t lastTerrainCenterY = INT64_MIN;
 static int64_t lastTerrainCenterZ = INT64_MIN;
+
+void sceneRenderWorldPass(
+    bgfx_view_id_t view,
+    const struct Camera *renderCamera
+);
 
 // --------------------------------------------------
 // Island registry
@@ -6307,7 +6313,13 @@ static void ensureTerrainAroundCamera(void) {
 // Rendering helpers
 // --------------------------------------------------
 
-static bool cornerInFrustum(const vec3 position) {
+static bool cornerInFrustum(
+    const struct Camera *renderCamera,
+    const vec3 position
+) {
+    if (!renderCamera)
+        return false;
+
     const float halfSize = CORNER_SIZE * 0.5f;
 
     const float centerX = position[0] + halfSize;
@@ -6315,7 +6327,7 @@ static bool cornerInFrustum(const vec3 position) {
     const float centerZ = position[2] + halfSize;
 
     for (int i = 0; i < 6; ++i) {
-        const float *plane = camera.frustum[i];
+        const float *plane = renderCamera->frustum[i];
 
         const float distance =
             plane[0] * centerX +
@@ -6360,7 +6372,8 @@ static void getCornerWorldPosition(
 static void renderPhysicsTestBody(
     b3BodyId bodyId,
     const GPUMesh *mesh,
-    GPUTexture *tex
+    GPUTexture *tex,
+    bgfx_view_id_t view
 ) {
     if (!b3Body_IsValid(bodyId) || !mesh)
         return;
@@ -6385,10 +6398,14 @@ static void renderPhysicsTestBody(
     transform[3][1] = (float)bodyTransform.p.y;
     transform[3][2] = (float)bodyTransform.p.z;
 
-    rendererDrawMesh(mesh, basicProgram, GAME_VIEW, transform, tex);
+    rendererDrawMesh(mesh, basicProgram, view, transform, tex);
 }
 
-static void renderVoxelAssembly(const VoxelAssembly *assembly) {
+static void renderVoxelAssembly(
+    const VoxelAssembly *assembly,
+    bgfx_view_id_t view,
+    const struct Camera *renderCamera
+) {
     if (
         !assembly ||
         (
@@ -6416,7 +6433,7 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
         (float)bodyTransform.p.z
     };
 
-    if (!cornerInFrustum(position))
+    if (!cornerInFrustum(renderCamera, position))
         return;
 
     versor rotation = {
@@ -6436,8 +6453,21 @@ static void renderVoxelAssembly(const VoxelAssembly *assembly) {
 
     const GPUTexture *atlas = voxelAtlasGetTexture();
 
-    rendererDrawMesh(&assembly->opaqueGpuMesh, basicProgram, GAME_VIEW, transform, atlas);
-    rendererDrawMeshTranslucent(&assembly->translucentGpuMesh, basicProgram, GAME_VIEW, transform, atlas);
+    rendererDrawMesh(
+        &assembly->opaqueGpuMesh,
+        basicProgram,
+        view,
+        transform,
+        atlas
+    );
+
+    rendererDrawMeshTranslucent(
+        &assembly->translucentGpuMesh,
+        basicProgram,
+        view,
+        transform,
+        atlas
+    );
 }
 
 // --------------------------------------------------
@@ -8079,10 +8109,227 @@ static void renderLoad(void) {
 
 }
 
+void sceneRenderWorldPass(
+    bgfx_view_id_t view,
+    const struct Camera *renderCamera
+) {
+    if (!theWorldInitialized || !renderCamera)
+        return;
+
+    if (physicsTestSceneInitialized) {
+        vec3 rotation = { 0.0f, 0.0f, 0.0f };
+        vec3 scale = { 1.0f, 1.0f, 1.0f };
+
+        mat4 transform;
+
+        transformMesh(
+            transform,
+            physicsTestPlatformPosition,
+            rotation,
+            scale
+        );
+
+        rendererDrawMesh(
+            &physicsTestMeshes[0],
+            basicProgram,
+            view,
+            transform,
+            NULL
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[0],
+            &physicsTestMeshes[1],
+            NULL,
+            view
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[1],
+            &physicsTestMeshes[2],
+            NULL,
+            view
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[2],
+            &physicsTestMeshes[3],
+            NULL,
+            view
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[3],
+            &physicsTestMeshes[5],
+            NULL,
+            view
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[4],
+            &physicsTestMeshes[6],
+            NULL,
+            view
+        );
+
+        renderPhysicsTestBody(
+            physicsTestBodies[5],
+            &physicsTestMeshes[7],
+            NULL,
+            view
+        );
+
+        for (int i = 0; i < thrownCubeCount; ++i) {
+            renderPhysicsTestBody(
+                thrownCubes[i],
+                &physicsTestMeshes[4],
+                &testTexture,
+                view
+            );
+        }
+    }
+
+    for (c_each(it, AssemblyMap, theWorld.assemblies)) {
+        VoxelAssembly *assembly = it.ref->second;
+
+        renderVoxelAssembly(
+            assembly,
+            view,
+            renderCamera
+        );
+    }
+
+    vec3 rotation = { 0.0f, 0.0f, 0.0f };
+    vec3 scale = { 1.0f, 1.0f, 1.0f };
+
+    mat4 transform;
+
+    // Opaque geometry.
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner || corner->opaqueGpuMesh.indexCount == 0)
+                continue;
+
+            vec3 position;
+
+            getCornerWorldPosition(
+                district,
+                corner,
+                position
+            );
+
+            if (!cornerInFrustum(renderCamera, position))
+                continue;
+
+            transformMesh(
+                transform,
+                position,
+                rotation,
+                scale
+            );
+
+            rendererDrawMesh(
+                &corner->opaqueGpuMesh,
+                basicProgram,
+                view,
+                transform,
+                voxelAtlasGetTexture()
+            );
+        }
+    }
+
+    // Translucent geometry.
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner || corner->translucentGpuMesh.indexCount == 0)
+                continue;
+
+            vec3 position;
+
+            getCornerWorldPosition(
+                district,
+                corner,
+                position
+            );
+
+            if (!cornerInFrustum(renderCamera, position))
+                continue;
+
+            transformMesh(
+                transform,
+                position,
+                rotation,
+                scale
+            );
+
+            rendererDrawMeshTranslucent(
+                &corner->translucentGpuMesh,
+                basicProgram,
+                view,
+                transform,
+                voxelAtlasGetTexture()
+            );
+        }
+    }
+
+    // Fluids.
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner || corner->fluidGpuMesh.indexCount == 0)
+                continue;
+
+            vec3 position;
+
+            getCornerWorldPosition(
+                district,
+                corner,
+                position
+            );
+
+            if (!cornerInFrustum(renderCamera, position))
+                continue;
+
+            transformMesh(
+                transform,
+                position,
+                rotation,
+                scale
+            );
+
+            rendererDrawMeshTranslucent(
+                &corner->fluidGpuMesh,
+                basicProgram,
+                view,
+                transform,
+                voxelAtlasGetTexture()
+            );
+        }
+    }
+
+    /*
+     * Portal views should eventually render their own cloud layer
+     * using their virtual camera. For now, retain the main-camera
+     * cloud rendering separately in gameRender().
+     */
+}
+
 static void gameRender(void) {
     if (!theWorldInitialized)
         return;
 
+    // These operations must only happen once per frame.
     if (raycastVoxelWorld(&hit)) {
         selectionUpdate(
             &voxelSelection,
@@ -8100,7 +8347,8 @@ static void gameRender(void) {
 
     if (terrainGenEnabled) {
         ensureTerrainAroundCamera();
-    } else {
+    }
+    else {
         processTerrainMeshQueue(4);
         processTerrainFluidMeshQueue(8);
         processTerrainMeshResults(1.5);
@@ -8110,124 +8358,11 @@ static void gameRender(void) {
         );
     }
 
-    if (physicsTestSceneInitialized) {
-        vec3 rotation = { 0.0f, 0.0f, 0.0f };
-        vec3 scale = { 1.0f, 1.0f, 1.0f };
+    // Main camera world pass.
+    sceneRenderWorldPass(GAME_VIEW, &camera);
 
-        mat4 transform;
-
-        transformMesh(transform, physicsTestPlatformPosition, rotation, scale);
-
-        rendererDrawMesh(&physicsTestMeshes[0], basicProgram, GAME_VIEW, transform, NULL);
-
-        renderPhysicsTestBody(physicsTestBodies[0], &physicsTestMeshes[1], NULL);
-        renderPhysicsTestBody(physicsTestBodies[1], &physicsTestMeshes[2], NULL);
-        renderPhysicsTestBody(physicsTestBodies[2], &physicsTestMeshes[3], NULL);
-        renderPhysicsTestBody(physicsTestBodies[3], &physicsTestMeshes[5], NULL);
-        renderPhysicsTestBody(physicsTestBodies[4], &physicsTestMeshes[6], NULL);
-        renderPhysicsTestBody(physicsTestBodies[5], &physicsTestMeshes[7], NULL);
-
-        for (int i = 0; i < thrownCubeCount; ++i) {
-            renderPhysicsTestBody(thrownCubes[i], &physicsTestMeshes[4], &testTexture);
-        }
-    }
-
-    for (c_each(it, AssemblyMap, theWorld.assemblies)) {
-        VoxelAssembly *assembly = it.ref->second;
-        renderVoxelAssembly(assembly);
-    }
-
-    vec3 rotation = { 0.0f, 0.0f, 0.0f };
-    vec3 scale = { 1.0f, 1.0f, 1.0f };
-
-    mat4 transform;
-
-    for (c_each(it, DistrictMap, theWorld.districts)) {
-        District *district = it.ref->second;
-
-        for (c_each(cit, CornerMap, district->corners)) {
-            Corner *corner = cit.ref->second;
-
-            if (!corner || corner->opaqueGpuMesh.indexCount == 0)
-                continue;
-
-            vec3 position;
-
-            getCornerWorldPosition(district, corner, position);
-
-            if (!cornerInFrustum(position))
-                continue;
-
-            transformMesh(transform, position, rotation, scale);
-
-            rendererDrawMesh(
-                &corner->opaqueGpuMesh,
-                basicProgram,
-                GAME_VIEW,
-                transform,
-                voxelAtlasGetTexture()
-            );
-        }
-    }
-
-    for (c_each(it, DistrictMap, theWorld.districts)) {
-        District *district = it.ref->second;
-
-        for (c_each(cit, CornerMap, district->corners)) {
-            Corner *corner = cit.ref->second;
-
-            if (!corner || corner->translucentGpuMesh.indexCount == 0)
-                continue;
-
-            vec3 position;
-
-            getCornerWorldPosition(district, corner, position);
-
-            if (!cornerInFrustum(position))
-                continue;
-
-            transformMesh(transform, position, rotation, scale);
-
-            rendererDrawMeshTranslucent(
-                &corner->translucentGpuMesh,
-                basicProgram,
-                GAME_VIEW,
-                transform,
-                voxelAtlasGetTexture()
-            );
-        }
-    }
-
-    for (c_each(it, DistrictMap, theWorld.districts)) {
-        District *district = it.ref->second;
-
-        for (c_each(cit, CornerMap, district->corners)) {
-            Corner *corner = cit.ref->second;
-
-            if (!corner || corner->fluidGpuMesh.indexCount == 0)
-                continue;
-
-            vec3 position;
-
-            getCornerWorldPosition(district, corner, position);
-
-            if (!cornerInFrustum(position))
-                continue;
-
-            transformMesh(transform, position, rotation, scale);
-
-            rendererDrawMeshTranslucent(
-                &corner->fluidGpuMesh,
-                basicProgram,
-                GAME_VIEW,
-                transform,
-                voxelAtlasGetTexture()
-            );
-        }
-    }
-
+    // Main-camera-only effects and UI.
     cloudCoverRender();
-
     selectionRender(&voxelSelection);
 
     doFileLua("./resources/scripts/frameUpdate.lua");
