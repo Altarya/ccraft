@@ -49,6 +49,28 @@ void sceneRenderWorldPass(
     const struct Camera *renderCamera
 );
 
+#define PORTAL_RENDER_VIEW_BASE 3
+#define PORTAL_RENDER_MAX 253
+#define PORTAL_RENDER_WIDTH 512
+#define PORTAL_RENDER_MIN_HEIGHT 128
+#define PORTAL_RENDER_MAX_HEIGHT 1024
+
+typedef struct {
+    PortalId portalId;
+    uint16_t width;
+    uint16_t height;
+    GPURenderTarget target;
+} PortalRenderTarget;
+
+static PortalRenderTarget portalRenderTargets[PORTAL_RENDER_MAX];
+
+static GPUMesh portalSurfaceMesh;
+static bool portalSurfaceMeshReady = false;
+static bool portalRenderingInitialized = false;
+static bool portalRenderingInit(void);
+static void portalRenderingShutdown(void);
+static void portalRenderingRender(void);
+
 // --------------------------------------------------
 // Island registry
 // --------------------------------------------------
@@ -1076,13 +1098,6 @@ static bool terrainNoiseInit(void) {
         return true;
 
     terrainNoiseInitialized = false;
-    terrainPerlinMetadataId = -1;
-
-    SDL_Log(
-        "[TerrainNoise] Init entry: initialized=%d, metadata=%d",
-        terrainNoiseInitialized,
-        terrainPerlinMetadataId
-    );
     terrainPerlinMetadataId = -1;
 
     const int metadataCount = fnGetMetadataCount();
@@ -7977,6 +7992,9 @@ static void gameLoad(void) {
     );
 
     portalLink(&portalSystem, a, b);
+
+    if (!portalRenderingInit())
+        SDL_Log("Portal rendering initialization failed.");
 }
 
 static void gameUnload(void) {
@@ -8018,6 +8036,7 @@ static void gameUnload(void) {
     loadingFailed = false;
 
     destroyPhysicsTestScene();
+    portalRenderingShutdown();
     physicsDestroy();
 
     cloudCoverShutdown();
@@ -8123,6 +8142,494 @@ static void renderMenu(void) {
 
 static void renderLoad(void) {
 
+}
+
+static bool portalCreateSurfaceMesh(void)
+{
+    Mesh mesh = {0};
+
+    mesh.vertexCount = 4;
+    mesh.indexCount = 6;
+
+    mesh.vertices = SDL_calloc(
+        mesh.vertexCount,
+        sizeof(Vertex3D)
+    );
+
+    mesh.indices = SDL_malloc(
+        mesh.indexCount * sizeof(uint32_t)
+    );
+
+    if (!mesh.vertices || !mesh.indices) {
+        primitiveDestroy(&mesh);
+        return false;
+    }
+
+    /*
+     * Unit-sized XY plane.
+     * Local +Z is the visible front of the portal.
+     */
+    const Vertex3D vertices[4] = {
+        {
+            .x = -0.5f, .y = -0.5f, .z = 0.0f,
+            .nx = 0.0f, .ny = 0.0f, .nz = 1.0f,
+            .u = 0.0f, .v = 1.0f,
+            .r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f
+        },
+        {
+            .x = 0.5f, .y = -0.5f, .z = 0.0f,
+            .nx = 0.0f, .ny = 0.0f, .nz = 1.0f,
+            .u = 1.0f, .v = 1.0f,
+            .r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f
+        },
+        {
+            .x = 0.5f, .y = 0.5f, .z = 0.0f,
+            .nx = 0.0f, .ny = 0.0f, .nz = 1.0f,
+            .u = 1.0f, .v = 0.0f,
+            .r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f
+        },
+        {
+            .x = -0.5f, .y = 0.5f, .z = 0.0f,
+            .nx = 0.0f, .ny = 0.0f, .nz = 1.0f,
+            .u = 0.0f, .v = 0.0f,
+            .r = 1.0f, .g = 1.0f, .b = 1.0f, .a = 1.0f
+        }
+    };
+
+    const uint32_t indices[6] = {
+        0, 1, 2,
+        0, 2, 3
+    };
+
+    memcpy(
+        mesh.vertices,
+        vertices,
+        sizeof(vertices)
+    );
+
+    memcpy(
+        mesh.indices,
+        indices,
+        sizeof(indices)
+    );
+
+    bool uploaded = rendererUploadMesh(
+        &portalSurfaceMesh,
+        &mesh
+    );
+
+    primitiveDestroy(&mesh);
+
+    if (!uploaded)
+        return false;
+
+    portalSurfaceMeshReady = true;
+    return true;
+}
+
+static bool portalRenderingInit(void)
+{
+    portalRenderingShutdown();
+
+    for (int i = 0; i < PORTAL_RENDER_MAX; ++i) {
+        portalRenderTargets[i].target.frameBuffer.idx =
+            (uint16_t)BGFX_INVALID_HANDLE;
+
+        portalRenderTargets[i].target.texture.handle.idx =
+            (uint16_t)BGFX_INVALID_HANDLE;
+    }
+
+    portalRenderingInitialized = true;
+
+    if (!portalCreateSurfaceMesh()) {
+        SDL_Log("Failed to create portal surface mesh.");
+        portalRenderingShutdown();
+        return false;
+    }
+
+    return true;
+}
+
+static void portalRenderingShutdown(void)
+{
+    if (!portalRenderingInitialized)
+        return;
+
+    for (int i = 0; i < PORTAL_RENDER_MAX; ++i) {
+        rendererDestroyRenderTarget(
+            &portalRenderTargets[i].target
+        );
+
+        portalRenderTargets[i].portalId = PORTAL_NULL_ID;
+        portalRenderTargets[i].width = 0;
+        portalRenderTargets[i].height = 0;
+    }
+
+    if (portalSurfaceMeshReady) {
+        rendererDestroyMesh(&portalSurfaceMesh);
+        portalSurfaceMeshReady = false;
+    }
+
+    portalRenderingInitialized = false;
+}
+
+static bool portalEnsureRenderTarget(
+    size_t index,
+    const Portal *portal
+) {
+    if (!portal ||
+        index >= PORTAL_RENDER_MAX ||
+        !portalRenderingInitialized) {
+        return false;
+    }
+
+    uint16_t width = PORTAL_RENDER_WIDTH;
+
+    float aspect = portal->width / portal->height;
+
+    uint16_t height = (uint16_t)lrintf(
+        (float)width / aspect
+    );
+
+    if (height < PORTAL_RENDER_MIN_HEIGHT)
+        height = PORTAL_RENDER_MIN_HEIGHT;
+
+    if (height > PORTAL_RENDER_MAX_HEIGHT)
+        height = PORTAL_RENDER_MAX_HEIGHT;
+
+    PortalRenderTarget *entry = &portalRenderTargets[index];
+
+    bool needsRecreation =
+        entry->portalId != portal->id ||
+        entry->width != width ||
+        entry->height != height ||
+        entry->target.frameBuffer.idx ==
+            (uint16_t)BGFX_INVALID_HANDLE;
+
+    if (!needsRecreation)
+        return true;
+
+    rendererDestroyRenderTarget(&entry->target);
+
+    entry->portalId = portal->id;
+    entry->width = width;
+    entry->height = height;
+
+    if (!rendererCreateRenderTarget(
+        &entry->target,
+        width,
+        height
+    )) {
+        entry->portalId = PORTAL_NULL_ID;
+        return false;
+    }
+
+    return true;
+}
+
+static b3Vec3 portalCameraVector(
+    const vec3 vector
+) {
+    return (b3Vec3) {
+        vector[0],
+        vector[1],
+        vector[2]
+    };
+}
+
+static void portalBuildVirtualCamera(
+    const struct Camera *sourceCamera,
+    const Portal *sourcePortal,
+    const Portal *destinationPortal,
+    float aspect,
+    struct Camera *outCamera
+) {
+    if (!sourceCamera ||
+        !sourcePortal ||
+        !destinationPortal ||
+        !outCamera) {
+        return;
+    }
+
+    *outCamera = *sourceCamera;
+
+    b3Pos sourcePosition = {
+        sourceCamera->position[0],
+        sourceCamera->position[1],
+        sourceCamera->position[2]
+    };
+
+    b3Pos mappedPosition = portalTransformPoint(
+        sourcePortal,
+        destinationPortal,
+        sourcePosition
+    );
+
+    outCamera->position[0] = (float)mappedPosition.x;
+    outCamera->position[1] = (float)mappedPosition.y;
+    outCamera->position[2] = (float)mappedPosition.z;
+
+    b3Vec3 mappedDirection = portalTransformVector(
+        sourcePortal,
+        destinationPortal,
+        portalCameraVector(sourceCamera->direction)
+    );
+
+    b3Vec3 mappedUp = portalTransformVector(
+        sourcePortal,
+        destinationPortal,
+        portalCameraVector(sourceCamera->up)
+    );
+
+    b3Vec3 mappedRight = portalTransformVector(
+        sourcePortal,
+        destinationPortal,
+        portalCameraVector(sourceCamera->right)
+    );
+
+    outCamera->direction[0] = mappedDirection.x;
+    outCamera->direction[1] = mappedDirection.y;
+    outCamera->direction[2] = mappedDirection.z;
+
+    outCamera->up[0] = mappedUp.x;
+    outCamera->up[1] = mappedUp.y;
+    outCamera->up[2] = mappedUp.z;
+
+    outCamera->right[0] = mappedRight.x;
+    outCamera->right[1] = mappedRight.y;
+    outCamera->right[2] = mappedRight.z;
+
+    glm_vec3_normalize(outCamera->direction);
+    glm_vec3_normalize(outCamera->up);
+    glm_vec3_normalize(outCamera->right);
+
+    vec3 center;
+
+    glm_vec3_add(
+        outCamera->position,
+        outCamera->direction,
+        center
+    );
+
+    glm_lookat(
+        outCamera->position,
+        center,
+        outCamera->up,
+        outCamera->view
+    );
+
+    outCamera->aspect = aspect;
+
+    glm_perspective(
+        glm_rad(outCamera->fov),
+        aspect,
+        outCamera->zNear,
+        outCamera->zFar,
+        outCamera->proj
+    );
+
+    mat4 viewProjection;
+
+    glm_mat4_mul(
+        outCamera->proj,
+        outCamera->view,
+        viewProjection
+    );
+
+    glm_frustum_planes(
+        viewProjection,
+        outCamera->frustum
+    );
+}
+
+static void portalBuildSurfaceTransform(
+    const Portal *portal,
+    mat4 transform
+) {
+    versor rotation = {
+        portal->transform.q.v.x,
+        portal->transform.q.v.y,
+        portal->transform.q.v.z,
+        portal->transform.q.s
+    };
+
+    glm_quat_mat4(rotation, transform);
+
+    vec3 scale = {
+        portal->width,
+        portal->height,
+        1.0f
+    };
+
+    glm_scale(transform, scale);
+
+    b3Vec3 normal = portalGetNormal(portal);
+
+    const float surfaceOffset = 0.005f;
+
+    transform[3][0] =
+        (float)portal->transform.p.x +
+        normal.x * surfaceOffset;
+
+    transform[3][1] =
+        (float)portal->transform.p.y +
+        normal.y * surfaceOffset;
+
+    transform[3][2] =
+        (float)portal->transform.p.z +
+        normal.z * surfaceOffset;
+}
+
+static void portalRenderingRender(void)
+{
+    if (!portalRenderingInitialized ||
+        !portalSurfaceMeshReady ||
+        !theWorldInitialized) {
+        return;
+    }
+
+    size_t portalCount = portalSystem.count;
+
+    if (portalCount > PORTAL_RENDER_MAX)
+        portalCount = PORTAL_RENDER_MAX;
+
+    /*
+     * Reserve views 0, 1, and 2 for the main world,
+     * effects, and GUI. Portal views occupy 3 onward.
+     */
+    bgfx_view_id_t viewOrder[256];
+
+    for (size_t i = 0; i < portalCount; ++i) {
+        viewOrder[i] = (bgfx_view_id_t)(
+            PORTAL_RENDER_VIEW_BASE + i
+        );
+    }
+
+    /*
+     * Render portal targets before the main view because
+     * the main view samples their textures.
+     */
+    viewOrder[portalCount + 0] = GAME_VIEW;
+    viewOrder[portalCount + 1] = GAME_EFFECTS_VIEW;
+    viewOrder[portalCount + 2] = GUI_VIEW;
+
+    bgfx_set_view_order(
+        0,
+        (uint16_t)(portalCount + 3),
+        viewOrder
+    );
+
+    for (size_t i = 0; i < portalCount; ++i) {
+        const Portal *portal = &portalSystem.portals[i];
+
+        if (!portal->active ||
+            portal->linked_id == PORTAL_NULL_ID) {
+            continue;
+        }
+
+        const Portal *destination = portalGetConst(
+            &portalSystem,
+            portal->linked_id
+        );
+
+        if (!destination || !destination->active)
+            continue;
+
+        if (!portalEnsureRenderTarget(i, portal))
+            continue;
+
+        PortalRenderTarget *entry = &portalRenderTargets[i];
+
+        const bgfx_view_id_t view = (bgfx_view_id_t)(
+            PORTAL_RENDER_VIEW_BASE + i
+        );
+
+        struct Camera virtualCamera;
+
+        portalBuildVirtualCamera(
+            &camera,
+            portal,
+            destination,
+            (float)entry->width / (float)entry->height,
+            &virtualCamera
+        );
+
+        bgfx_set_view_frame_buffer(
+            view,
+            entry->target.frameBuffer
+        );
+
+        bgfx_set_view_rect(
+            view,
+            0,
+            0,
+            entry->width,
+            entry->height,
+            0.0f,
+            1.0f
+        );
+
+        bgfx_set_view_clear(
+            view,
+            BGFX_CLEAR_COLOR | BGFX_CLEAR_DEPTH,
+            0x555555FF,
+            1.0f,
+            0
+        );
+
+        bgfx_set_view_transform(
+            view,
+            &virtualCamera.view[0][0],
+            &virtualCamera.proj[0][0]
+        );
+
+        bgfx_touch(view);
+
+        /*
+         * This draws the world from the linked portal's
+         * point of view. It deliberately does not draw
+         * portal surfaces recursively yet.
+         */
+        sceneRenderWorldPass(
+            view,
+            &virtualCamera
+        );
+    }
+
+    /*
+     * Draw the portal surfaces into the main world view.
+     */
+    for (size_t i = 0; i < portalCount; ++i) {
+        const Portal *portal = &portalSystem.portals[i];
+
+        if (!portal->active ||
+            portal->linked_id == PORTAL_NULL_ID) {
+            continue;
+        }
+
+        const PortalRenderTarget *entry = &portalRenderTargets[i];
+
+        if (entry->portalId != portal->id ||
+            entry->target.texture.handle.idx ==
+                (uint16_t)BGFX_INVALID_HANDLE) {
+            continue;
+        }
+
+        mat4 transform;
+
+        portalBuildSurfaceTransform(
+            portal,
+            transform
+        );
+
+        rendererDrawMesh(
+            &portalSurfaceMesh,
+            basicProgram,
+            GAME_VIEW,
+            transform,
+            &entry->target.texture
+        );
+    }
 }
 
 void sceneRenderWorldPass(
@@ -8374,11 +8881,12 @@ static void gameRender(void) {
         );
     }
 
-    // Main camera world pass.
     sceneRenderWorldPass(GAME_VIEW, &camera);
 
-    // Main-camera-only effects and UI.
     cloudCoverRender();
+
+    portalRenderingRender();
+
     selectionRender(&voxelSelection);
 
     doFileLua("./resources/scripts/frameUpdate.lua");

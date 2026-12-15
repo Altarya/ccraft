@@ -669,3 +669,69 @@ bool rendererCreateTextureRGBA(
 
     return true;
 }
+
+bool rendererCreateRenderTarget(
+    GPURenderTarget *target,
+    uint16_t width,
+    uint16_t height
+) {
+    if (!target || width == 0 || height == 0)
+        return false;
+
+    memset(target, 0, sizeof(*target));
+
+    target->frameBuffer.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    target->texture.handle.idx = (uint16_t)BGFX_INVALID_HANDLE;
+
+    target->frameBuffer = bgfx_create_frame_buffer(
+        width,
+        height,
+        BGFX_TEXTURE_FORMAT_RGBA8,
+        BGFX_TEXTURE_RT |
+        BGFX_SAMPLER_U_CLAMP |
+        BGFX_SAMPLER_V_CLAMP
+    );
+
+    if (target->frameBuffer.idx == (uint16_t)BGFX_INVALID_HANDLE) {
+        SDL_Log("Failed to create portal render target (%ux%u).",
+            width, height);
+        return false;
+    }
+
+    target->texture.handle = bgfx_get_texture(
+        target->frameBuffer,
+        0
+    );
+
+    if (target->texture.handle.idx == (uint16_t)BGFX_INVALID_HANDLE) {
+        bgfx_destroy_frame_buffer(target->frameBuffer);
+
+        target->frameBuffer.idx = (uint16_t)BGFX_INVALID_HANDLE;
+
+        return false;
+    }
+
+    target->texture.width = width;
+    target->texture.height = height;
+
+    return true;
+}
+
+void rendererDestroyRenderTarget(GPURenderTarget *target)
+{
+    if (!target)
+        return;
+
+    /*
+     * The framebuffer owns its attachment texture.
+     * Do not separately destroy target->texture.handle.
+     */
+    if (target->frameBuffer.idx != (uint16_t)BGFX_INVALID_HANDLE) {
+        bgfx_destroy_frame_buffer(target->frameBuffer);
+    }
+
+    memset(target, 0, sizeof(*target));
+
+    target->frameBuffer.idx = (uint16_t)BGFX_INVALID_HANDLE;
+    target->texture.handle.idx = (uint16_t)BGFX_INVALID_HANDLE;
+}
