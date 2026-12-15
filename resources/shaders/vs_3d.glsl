@@ -1,5 +1,5 @@
 $input a_position, a_normal, a_texcoord0, a_texcoord1, a_texcoord2, a_color0
-$output v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0, v_clipW
+$output v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0, v_clipW, v_worldPosition
 
 #include <bgfx_shader.sh>
 
@@ -11,6 +11,13 @@ void main()
         u_modelViewProj,
         vec4(a_position, 1.0)
     );
+
+    vec4 worldPosition = mul(
+        u_model[0],
+        vec4(a_position, 1.0)
+    );
+
+    v_worldPosition = worldPosition.xyz;
 
     // Simulate limited PS1-style subpixel vertex precision.
     if (u_graphicsParams.z > 0.5)

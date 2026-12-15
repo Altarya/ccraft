@@ -8370,21 +8370,9 @@ static void portalBuildVirtualCamera(
         sourcePosition
     );
 
-    b3Vec3 localPosition = b3InvTransformWorldPoint(
-        destinationPortal->transform,
-        mappedPosition
-    );
-
-    localPosition.z = 0.05f;
-
-    b3Pos adjustedPosition = b3TransformWorldPoint(
-        destinationPortal->transform,
-        localPosition
-    );
-
-    outCamera->position[0] = (float)adjustedPosition.x;
-    outCamera->position[1] = (float)adjustedPosition.y;
-    outCamera->position[2] = (float)adjustedPosition.z;
+    outCamera->position[0] = (float)mappedPosition.x;
+    outCamera->position[1] = (float)mappedPosition.y;
+    outCamera->position[2] = (float)mappedPosition.z;
 
     b3Vec3 mappedDirection = portalTransformVector(
         sourcePortal,
@@ -8615,15 +8603,24 @@ static void portalRenderingRender(void)
 
         bgfx_touch(view);
 
-        /*
-         * This draws the world from the linked portal's
-         * point of view. It deliberately does not draw
-         * portal surfaces recursively yet.
-         */
-        sceneRenderWorldPass(
-            view,
-            &virtualCamera
-        );
+        b3Vec3 clipNormal = portalGetNormal(destination);
+
+        float clipPlane[4] = {
+            clipNormal.x,
+            clipNormal.y,
+            clipNormal.z,
+            -(
+                clipNormal.x * (float)destination->transform.p.x +
+                clipNormal.y * (float)destination->transform.p.y +
+                clipNormal.z * (float)destination->transform.p.z
+            ) + 0.01f
+        };
+
+        rendererSetPortalClipPlane(true, clipPlane);
+
+        sceneRenderWorldPass(view, &virtualCamera);
+
+        rendererSetPortalClipPlane(false, NULL);
     }
 
     /*

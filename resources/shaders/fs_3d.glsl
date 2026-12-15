@@ -1,4 +1,4 @@
-$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0, v_clipW
+$input v_position, v_normal, v_texcoord0, v_texcoord1, v_texcoord2, v_color0, v_clipW, v_worldPosition
 
 #include <bgfx_shader.sh>
 
@@ -6,6 +6,7 @@ SAMPLER2D(s_texColor, 0);
 
 uniform vec4 u_meshParams;
 uniform vec4 u_graphicsParams;
+uniform vec4 u_portalClipPlane;
 
 uint hashTexturePosition(ivec3 cell, uint face)
 {
@@ -323,6 +324,19 @@ vec2 rotateTextureUV(vec2 uv, int rotation)
 
 void main()
 {
+    if (dot(
+        u_portalClipPlane.xyz,
+        u_portalClipPlane.xyz
+    ) > 0.5) {
+        float clipDistance = dot(
+            v_worldPosition,
+            u_portalClipPlane.xyz
+        ) + u_portalClipPlane.w;
+
+        if (clipDistance < 0.0)
+            discard;
+    }
+
     vec3 normal = normalize(v_normal);
 
     vec3 light_direction = normalize(vec3(0.5, 1.0, 0.5));
