@@ -2645,15 +2645,49 @@ static int terrainCountCoveredFaces(
     return covered;
 }
 
+
+/*
+ * Returns true when at least four of the six cardinal faces
+ * are covered by collidable blocks.
+ */
+static inline bool terrainHasFourCoveredFaces(
+    const Block *blocks,
+    int x,
+    int y,
+    int z,
+    bool aboveSolid,
+    bool belowSolid
+) {
+    int covered = (int)aboveSolid + (int)belowSolid;
+
+    if (covered >= 4)
+        return true;
+
+    if (voxelBlockHasCollision(
+        blocks[CORNER_BLOCK_INDEX(x - 1, y, z)]
+    ) && ++covered >= 4)
+        return true;
+
+    if (voxelBlockHasCollision(
+        blocks[CORNER_BLOCK_INDEX(x + 1, y, z)]
+    ) && ++covered >= 4)
+        return true;
+
+    if (voxelBlockHasCollision(
+        blocks[CORNER_BLOCK_INDEX(x, y, z - 1)]
+    ) && ++covered >= 4)
+        return true;
+
+    if (voxelBlockHasCollision(
+        blocks[CORNER_BLOCK_INDEX(x, y, z + 1)]
+    ) && ++covered >= 4)
+        return true;
+
+    return false;
+}
+
 /*
  * Converts exposed terrain blocks into half-height slabs.
- *
- * Normal slabs are anchored to the bottom of their cell.
- * When the block has solid material above and open space
- * below, it becomes an inverted slab attached to the ceiling.
- *
- * x/y/z are interior coordinates. The padded border makes
- * all six neighbour accesses valid, including at corner edges.
  */
 static void terrainShapeExposedBlock(
     Block *blocks,
@@ -2666,6 +2700,7 @@ static void terrainShapeExposedBlock(
     ];
 
     if (
+        block->type == BLOCK_AIR ||
         block->type == BLOCK_CLOUD ||
         block->type == BLOCK_THICK_CLOUD ||
         block->type == BLOCK_WOOD
@@ -2676,19 +2711,34 @@ static void terrainShapeExposedBlock(
     if (!voxelBlockHasCollision(*block))
         return;
 
-    if (terrainCountCoveredFaces(blocks, x, y, z) >= 4)
+    const bool aboveSolid = voxelBlockHasCollision(
+        blocks[CORNER_BLOCK_INDEX(x, y + 1, z)]
+    );
+
+    const bool belowSolid = voxelBlockHasCollision(
+        blocks[CORNER_BLOCK_INDEX(x, y - 1, z)]
+    );
+
+    /*
+     * A block enclosed vertically must remain a full cube.
+     *
+     * This is also the most important performance shortcut:
+     * most blocks inside solid terrain can be rejected after
+     * checking just two neighbors.
+     */
+    if (aboveSolid && belowSolid)
         return;
 
-    Block above = blocks[
-        CORNER_BLOCK_INDEX(x, y + 1, z)
-    ];
-
-    Block below = blocks[
-        CORNER_BLOCK_INDEX(x, y - 1, z)
-    ];
-
-    bool aboveSolid = voxelBlockHasCollision(above);
-    bool belowSolid = voxelBlockHasCollision(below);
+    if (terrainHasFourCoveredFaces(
+        blocks,
+        x,
+        y,
+        z,
+        aboveSolid,
+        belowSolid
+    )) {
+        return;
+    }
 
     block->shape = BLOCK_SHAPE_SLAB;
     block->height = BLOCK_MAX_DIMENSION / 2;
@@ -2696,11 +2746,12 @@ static void terrainShapeExposedBlock(
     block->rotation = (
         block->rotation & BLOCK_ROT_YAW_MASK
     ) | (
-        aboveSolid && !belowSolid
+        aboveSolid
             ? BLOCK_ROT_FLIP_Y_MASK
             : 0
     );
 }
+
 
 #define TERRAIN_MAX_DYNAMIC_POND_COLUMNS 24
 #define TERRAIN_FLUID_CAPACITY_CACHE_SIZE 64
