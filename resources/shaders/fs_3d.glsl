@@ -112,7 +112,30 @@ vec2 projectToScreen(vec3 position)
         ? clip.w
         : (clip.w < 0.0 ? -0.000001 : 0.000001);
 
-    return clip.xy / safeW;
+    vec2 ndc = clip.xy / safeW;
+
+    // Apply the same limited screen precision to virtual
+    // block corners and fragment positions.
+    if (u_graphicsParams.z > 0.5)
+    {
+        vec2 viewportOrigin = u_viewRect.xy;
+        vec2 viewportSize = max(u_viewRect.zw, vec2(1.0));
+
+        vec2 pixelPosition =
+            (ndc * 0.5 + 0.5) * viewportSize + viewportOrigin;
+
+        const float subpixelPrecision = 1.0;
+
+        pixelPosition =
+            floor(pixelPosition * subpixelPrecision + 0.5)
+            / subpixelPrecision;
+
+        ndc =
+            ((pixelPosition - viewportOrigin) / viewportSize)
+            * 2.0 - 1.0;
+    }
+
+    return ndc;
 }
 
 float cross2(vec2 a, vec2 b)
