@@ -1856,18 +1856,7 @@ void playerMovementUpdate(
             movement->prone = true;
             movement->crouching = false;
             movement->jump_buffer_remaining = 0.0f;
-        }
-        else if (pmCanFitHeight(
-            movement,
-            PM_STANDING_HEIGHT
-        )) {
-            movement->prone = false;
-            movement->crouching = false;
-        }
-        else if (pmCanFitHeight(
-            movement,
-            PM_CROUCHING_HEIGHT
-        )) {
+        } else {
             movement->prone = false;
             movement->crouching = true;
         }
