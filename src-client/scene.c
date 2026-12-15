@@ -55,6 +55,9 @@ void sceneRenderWorldPass(
 #define PORTAL_RENDER_MIN_HEIGHT 128
 #define PORTAL_RENDER_MAX_HEIGHT 1024
 
+static PortalId testPortalA = PORTAL_NULL_ID;
+static PortalId testPortalB = PORTAL_NULL_ID;
+
 typedef struct {
     PortalId portalId;
     uint16_t width;
@@ -7974,21 +7977,25 @@ static void gameLoad(void) {
         .q = b3Quat_identity
     };
 
-    PortalId a = portalCreate(
+    testPortalA = portalCreate(
         &portalSystem,
         portal_a,
         2.0f,
         3.0f
     );
 
-    PortalId b = portalCreate(
+    testPortalB = portalCreate(
         &portalSystem,
         portal_b,
         2.0f,
         3.0f
     );
 
-    portalLink(&portalSystem, a, b);
+    portalLink(
+        &portalSystem,
+        testPortalA,
+        testPortalB
+    );
 
     if (!portalRenderingInit())
         SDL_Log("Portal rendering initialization failed.");
@@ -8937,6 +8944,192 @@ static b3Vec3 glmToB3(vec3 v) {
     };
 }
 
+static bool portalBuildPlacementTransform(
+    const VoxelRayHit *hit,
+    b3WorldTransform *transform
+) {
+    if (!hit || !hit->hit || !transform)
+        return false;
+
+    vec3 normal = {
+        hit->hitNormal[0],
+        hit->hitNormal[1],
+        hit->hitNormal[2]
+    };
+
+    // Assembly raycasts return normals in assembly-local space.
+    if (hit->source == VOXEL_SOURCE_ASSEMBLY) {
+        VoxelAssembly *assembly = voxelWorldFindAssembly(
+            &theWorld,
+            hit->assemblyId
+        );
+
+        if (!assembly || !b3Body_IsValid(assembly->physicsBody))
+            return false;
+
+        b3WorldTransform bodyTransform;
+
+        if (!physicsGetBodyTransform(
+            assembly->physicsBody,
+            &bodyTransform
+        )) {
+            return false;
+        }
+
+        versor rotation = {
+            bodyTransform.q.v.x,
+            bodyTransform.q.v.y,
+            bodyTransform.q.v.z,
+            bodyTransform.q.s
+        };
+
+        vec3 worldNormal;
+        glm_quat_rotatev(rotation, normal, worldNormal);
+        glm_vec3_copy(worldNormal, normal);
+    }
+
+    if (glm_vec3_norm(normal) < 0.0001f)
+        return false;
+
+    glm_vec3_normalize(normal);
+
+    // Use camera up as the portal's vertical reference.
+    vec3 upReference;
+    glm_vec3_copy(camera.up, upReference);
+
+    // Project up onto the portal plane.
+    glm_vec3_mulsubs(
+        upReference,
+        glm_vec3_dot(upReference, normal),
+        normal
+    );
+
+    if (glm_vec3_norm(upReference) < 0.001f) {
+        glm_vec3_copy(
+            (vec3){0.0f, 1.0f, 0.0f},
+            upReference
+        );
+
+        if (fabsf(glm_vec3_dot(upReference, normal)) > 0.99f) {
+            glm_vec3_copy(
+                (vec3){1.0f, 0.0f, 0.0f},
+                upReference
+            );
+        }
+
+        glm_vec3_mulsubs(
+            upReference,
+            glm_vec3_dot(upReference, normal),
+            normal
+        );
+    }
+
+    glm_vec3_normalize(upReference);
+
+    vec3 right;
+    vec3 up;
+
+    glm_vec3_cross(upReference, normal, right);
+    glm_vec3_normalize(right);
+
+    glm_vec3_cross(normal, right, up);
+    glm_vec3_normalize(up);
+
+    // Construct a rotation whose local +Z points along the hit normal.
+    mat3 basis;
+
+    basis[0][0] = right[0];
+    basis[0][1] = right[1];
+    basis[0][2] = right[2];
+
+    basis[1][0] = up[0];
+    basis[1][1] = up[1];
+    basis[1][2] = up[2];
+
+    basis[2][0] = normal[0];
+    basis[2][1] = normal[1];
+    basis[2][2] = normal[2];
+
+    versor rotation;
+    glm_mat3_quat(basis, rotation);
+
+    transform->q = (b3Quat) {
+        .v = {
+            rotation[0],
+            rotation[1],
+            rotation[2]
+        },
+        .s = rotation[3]
+    };
+
+    // Use the exact world-space ray intersection.
+    transform->p.x =
+        camera.position[0] +
+        camera.direction[0] * hit->distance +
+        normal[0] * 0.01f;
+
+    transform->p.y =
+        camera.position[1] +
+        camera.direction[1] * hit->distance +
+        normal[1] * 0.01f;
+
+    transform->p.z =
+        camera.position[2] +
+        camera.direction[2] * hit->distance +
+        normal[2] * 0.01f;
+
+    return true;
+}
+
+static bool portalPlaceTestPortal(
+    const VoxelRayHit *hit,
+    bool portalA
+) {
+    b3WorldTransform transform;
+
+    if (!portalBuildPlacementTransform(hit, &transform))
+        return false;
+
+    PortalId *id = portalA
+        ? &testPortalA
+        : &testPortalB;
+
+    if (*id != PORTAL_NULL_ID &&
+        portalGet(&portalSystem, *id)) {
+        if (!portalSetTransform(
+            &portalSystem,
+            *id,
+            transform
+        )) {
+            return false;
+        }
+    }
+    else {
+        *id = portalCreate(
+            &portalSystem,
+            transform,
+            2.0f,
+            3.0f
+        );
+
+        if (*id == PORTAL_NULL_ID)
+            return false;
+    }
+
+    if (
+        testPortalA != PORTAL_NULL_ID &&
+        testPortalB != PORTAL_NULL_ID
+    ) {
+        portalLink(
+            &portalSystem,
+            testPortalA,
+            testPortalB
+        );
+    }
+
+    return true;
+}
+
 static bool affineTrans = true;
 static bool pixelationMode = true;
 static bool vertexJitter = false;
@@ -9017,9 +9210,32 @@ static void inputGame(void *_event) {
         case SDL_EVENT_KEY_DOWN:
             if (event->key.key == SDLK_ESCAPE)
                 gameIsRunning = false;
-
+            break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             const bool *mouseKeys = SDL_GetKeyboardState(NULL);
+
+            const bool altHeld =
+                mouseKeys[SDL_SCANCODE_LALT] ||
+                mouseKeys[SDL_SCANCODE_RALT];
+
+            if (altHeld &&
+                (
+                    event->button.button == SDL_BUTTON_LEFT ||
+                    event->button.button == SDL_BUTTON_RIGHT
+                )) {
+                VoxelRayHit portalHit;
+
+                if (raycastVoxelWorld(&portalHit)) {
+                    bool portalA =
+                        event->button.button == SDL_BUTTON_LEFT;
+
+                    if (!portalPlaceTestPortal(&portalHit, portalA)) {
+                        SDL_Log("Could not place portal.");
+                    }
+                }
+
+                break;
+            }
 
             if (
                 event->button.button == SDL_BUTTON_LEFT &&
@@ -9038,11 +9254,7 @@ static void inputGame(void *_event) {
                 break;
 
             if (event->button.button == SDL_BUTTON_RIGHT) {
-                bool altHeld =
-                    mouseKeys[SDL_SCANCODE_LALT] ||
-                    mouseKeys[SDL_SCANCODE_RALT];
-
-                if (!placeTargetedBlock(&blockHit, altHeld))
+                if (!placeTargetedBlock(&blockHit, false))
                     SDL_Log("Could not place block.");
             }
             else if (event->button.button == SDL_BUTTON_LEFT) {
