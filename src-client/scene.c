@@ -1105,8 +1105,14 @@ static bool terrainNoiseInit(void) {
 }
 
 static void *terrainNoiseCreateWorkerNode(void) {
-    if (!terrainNoiseInitialized || terrainPerlinMetadataId < 0)
+    if (!terrainNoiseInitialized || terrainPerlinMetadataId < 0) {
+        SDL_Log(
+            "Invalid terrain noise state: initialized=%d, Perlin metadata ID=%d",
+            terrainNoiseInitialized,
+            terrainPerlinMetadataId
+        );
         return NULL;
+    }
 
     void *node = fnNewFromMetadata(
         terrainPerlinMetadataId,
@@ -1114,9 +1120,11 @@ static void *terrainNoiseCreateWorkerNode(void) {
     );
 
     if (!node) {
-        SDL_Log("Failed to create worker Perlin node.");
+        SDL_Log("fnNewFromMetadata failed for worker Perlin node.");
         return NULL;
     }
+
+    // Keep the remainder of the function unchanged.
 
     bool scaleSet = false;
 
