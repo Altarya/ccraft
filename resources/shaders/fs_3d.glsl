@@ -168,6 +168,28 @@ vec2 getVirtualBlockUV(
         a, b, c, d
     );
 
+    if (face <= 1u)
+    {
+        a.x = position.x;
+        b.x = position.x;
+        c.x = position.x;
+        d.x = position.x;
+    }
+    else if (face <= 3u)
+    {
+        a.y = position.y;
+        b.y = position.y;
+        c.y = position.y;
+        d.y = position.y;
+    }
+    else
+    {
+        a.z = position.z;
+        b.z = position.z;
+        c.z = position.z;
+        d.z = position.z;
+    }
+
     // Get the original, signed UV coordinates.
     vec2 rawA = getFaceUV(a, face);
     vec2 rawB = getFaceUV(b, face);
@@ -312,7 +334,7 @@ void main()
 
     if (u_graphicsParams.x > 0.5)
     {
-        const float uvSteps = 16.0;
+        const float uvSteps = 32.0;
 
         repeatedUV =
             floor(repeatedUV * uvSteps + 0.5) / uvSteps;

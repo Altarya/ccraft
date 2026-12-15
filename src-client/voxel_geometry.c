@@ -1612,7 +1612,7 @@ static void emitGreedySlabTopFace(
         a, b, c, d,
         point(0.0f, 1.0f, 0.0f),
         atlasRect,
-        (uint8_t)(textureMode | 8u),
+        textureMode,
         r, g, blue
     );
 }
@@ -3726,6 +3726,8 @@ static void emitGreedyFluidRectangle(
 
     builder->alpha = source->alpha;
 
+    uint32_t firstVertex = builder->mesh.vertexCount;
+
     addFluidOrientedQuadImmediate(
         builder,
         a, b, c, d,
@@ -3735,6 +3737,14 @@ static void emitGreedyFluidRectangle(
         source->blue,
         source->texture
     );
+
+    for (
+        uint32_t i = firstVertex;
+        i < builder->mesh.vertexCount;
+        ++i
+    ) {
+        builder->mesh.vertices[i].textureMode = 8.0f;
+    }
 }
 
 static bool buildGreedyFluidMesh(
