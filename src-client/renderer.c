@@ -308,6 +308,7 @@ void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_v
         BGFX_STATE_WRITE_Z |
         BGFX_STATE_DEPTH_TEST_LESS |
         BGFX_STATE_CULL_CCW |
+        BGFX_STATE_MSAA |
         BGFX_STATE_LINEAA,
         0x000000ff
     );
@@ -395,6 +396,7 @@ void rendererDrawMeshTranslucentAlpha(
         BGFX_STATE_DEPTH_TEST_LESS |
         BGFX_STATE_BLEND_ALPHA |
         BGFX_STATE_CULL_CCW |
+        BGFX_STATE_MSAA |
         BGFX_STATE_LINEAA,
         0x000000ff
     );
