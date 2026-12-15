@@ -677,6 +677,7 @@ typedef struct {
     void *perlinNode;
     int index;
 
+    void *skylandsNoiseCache;
     TerrainHeightCache heightCache;
 } TerrainWorkerContext;
 
@@ -1505,6 +1506,21 @@ static void skylandsNoiseBatchDestroy(
     SDL_memset(batch, 0, sizeof(*batch));
 }
 
+static void terrainWorkerSkylandsCacheDestroy(
+    TerrainWorkerContext *context
+) {
+    if (!context || !context->skylandsNoiseCache)
+        return;
+
+    SkylandsNoiseBatch *batch =
+        context->skylandsNoiseCache;
+
+    skylandsNoiseBatchDestroy(batch);
+    SDL_free(batch);
+
+    context->skylandsNoiseCache = NULL;
+}
+
 static bool skylandsNoiseBatchGenerate(
     SkylandsNoiseBatch *batch
 ) {
@@ -1861,6 +1877,224 @@ static inline float skylandsDensityCached(
             worldZ
         )
     ];
+}
+
+
+static void skylandsNoiseBatchGenerateRange(
+    SkylandsNoiseBatch *batch,
+    float *output,
+    float frequency,
+    uint64_t layer,
+    int octaves,
+    int64_t originY,
+    int destinationY,
+    int height
+) {
+    const size_t plane = TERRAIN_NOISE_GRID_PLANE;
+
+    terrainGenerateFractalGrid3D(
+        batch->generator,
+        output + (size_t)destinationY * plane,
+        batch->scratch,
+        batch->baseX - CORNER_PAD,
+        originY,
+        batch->baseZ - CORNER_PAD,
+        frequency,
+        layer,
+        octaves,
+        height
+    );
+}
+
+static void skylandsNoiseBatchShiftVertical(
+    SkylandsNoiseBatch *batch,
+    int64_t newBaseY
+) {
+    const size_t plane = TERRAIN_NOISE_GRID_PLANE;
+
+    const size_t retainedSlices =
+        SKYLANDS_NOISE_VERTICAL_PAD * 2u;
+
+    const size_t retainedBytes =
+        retainedSlices * plane * sizeof(float);
+
+    const bool movingUp =
+        newBaseY > batch->baseY;
+
+    const int destinationY = movingUp
+        ? (int)retainedSlices
+        : 0;
+
+    const int64_t originY = movingUp
+        ? batch->baseY + CORNER_SIZE +
+            SKYLANDS_NOISE_VERTICAL_PAD
+        : newBaseY - SKYLANDS_NOISE_VERTICAL_PAD;
+
+    const size_t sourceOffset = movingUp
+        ? (size_t)CORNER_SIZE * plane
+        : 0;
+
+    const size_t destinationOffset = movingUp
+        ? 0
+        : (size_t)CORNER_SIZE * plane;
+
+    /*
+     * Preserve the overlapping noise samples.
+     */
+    float *fields[4] = {
+        batch->continental,
+        batch->mass,
+        batch->detail,
+        batch->clouds
+    };
+
+    for (int i = 0; i < 4; ++i) {
+        SDL_memmove(
+            fields[i] + destinationOffset,
+            fields[i] + sourceOffset,
+            retainedBytes
+        );
+    }
+
+    batch->baseY = newBaseY;
+    batch->densityReady = false;
+
+    /*
+     * Generate only the newly exposed vertical slices.
+     */
+    skylandsNoiseBatchGenerateRange(
+        batch,
+        batch->continental,
+        SKYLANDS_CONTINENTAL_FREQUENCY,
+        SKYLANDS_NOISE_CONTINENTAL,
+        3,
+        originY,
+        destinationY,
+        CORNER_SIZE
+    );
+
+    skylandsNoiseBatchGenerateRange(
+        batch,
+        batch->mass,
+        SKYLANDS_MASS_FREQUENCY,
+        SKYLANDS_NOISE_MASS,
+        4,
+        originY,
+        destinationY,
+        CORNER_SIZE
+    );
+
+    skylandsNoiseBatchGenerateRange(
+        batch,
+        batch->detail,
+        SKYLANDS_DETAIL_FREQUENCY,
+        SKYLANDS_NOISE_DETAIL,
+        3,
+        originY,
+        destinationY,
+        CORNER_SIZE
+    );
+
+    skylandsNoiseBatchGenerateRange(
+        batch,
+        batch->clouds,
+        SKYLANDS_CLOUD_FREQUENCY,
+        SKYLANDS_NOISE_CLOUDS,
+        3,
+        originY,
+        destinationY,
+        CORNER_SIZE
+    );
+}
+
+
+static bool skylandsNoiseBatchPrepare(
+    SkylandsNoiseBatch *batch,
+    void *generator,
+    int64_t baseX,
+    int64_t baseY,
+    int64_t baseZ
+) {
+    if (!batch || !generator)
+        return false;
+
+    /*
+     * First use: allocate and generate everything.
+     */
+    if (!batch->storage) {
+        if (!skylandsNoiseBatchInit(
+            batch,
+            generator,
+            baseX,
+            baseY,
+            baseZ
+        )) {
+            return false;
+        }
+
+        if (!skylandsNoiseBatchGenerate(batch))
+            return false;
+
+        skylandsDensityCacheGenerate(batch);
+        return batch->densityReady;
+    }
+
+    batch->generator = generator;
+
+    const bool sameHorizontalPosition =
+        batch->baseX == baseX &&
+        batch->baseZ == baseZ;
+
+    const int64_t verticalDifference =
+        baseY - batch->baseY;
+
+    /*
+     * Exact cache hit.
+     */
+    if (
+        sameHorizontalPosition &&
+        verticalDifference == 0 &&
+        batch->densityReady
+    ) {
+        return true;
+    }
+
+    /*
+     * Adjacent vertical corner: preserve the overlap.
+     */
+    if (
+        sameHorizontalPosition &&
+        (
+            verticalDifference == CORNER_SIZE ||
+            verticalDifference == -CORNER_SIZE
+        )
+    ) {
+        skylandsNoiseBatchShiftVertical(
+            batch,
+            baseY
+        );
+    }
+    else {
+        /*
+         * Different horizontal position or a non-adjacent
+         * vertical corner: regenerate the complete batch.
+         */
+        batch->baseX = baseX;
+        batch->baseY = baseY;
+        batch->baseZ = baseZ;
+        batch->densityReady = false;
+
+        if (!skylandsNoiseBatchGenerate(batch))
+            return false;
+    }
+
+    /*
+     * scratch was used while generating the new noise slices.
+     * Rebuild the density cache for the updated window.
+     */
+    skylandsDensityCacheGenerate(batch);
+
+    return batch->densityReady;
 }
 
 /*
@@ -3148,7 +3382,8 @@ static bool generateTerrainBlocks(
      * Skylands have their own 3D density batch.
      * Only allocate it for corners intersecting the skylands layer.
      */
-    SkylandsNoiseBatch skylandsBatch = {0};
+    
+    SkylandsNoiseBatch *skylandsBatch = NULL;
 
     const int64_t cornerMinY =
         baseWorldY - CORNER_PAD;
@@ -3161,8 +3396,24 @@ static bool generateTerrainBlocks(
         cornerMinY <= SKYLANDS_TRANSITION_MAX_Y;
 
     if (skylandsActive) {
-        if (!skylandsNoiseBatchInit(
-            &skylandsBatch,
+        skylandsBatch = context->skylandsNoiseCache;
+
+        if (!skylandsBatch) {
+            skylandsBatch = SDL_calloc(
+                1,
+                sizeof(*skylandsBatch)
+            );
+
+            if (!skylandsBatch) {
+                terrainNoiseBatchDestroy(&noiseBatch);
+                return false;
+            }
+
+            context->skylandsNoiseCache = skylandsBatch;
+        }
+
+        if (!skylandsNoiseBatchPrepare(
+            skylandsBatch,
             generator,
             baseWorldX,
             baseWorldY,
@@ -3171,15 +3422,8 @@ static bool generateTerrainBlocks(
             terrainNoiseBatchDestroy(&noiseBatch);
             return false;
         }
-
-        if (!skylandsNoiseBatchGenerate(&skylandsBatch)) {
-            skylandsNoiseBatchDestroy(&skylandsBatch);
-            terrainNoiseBatchDestroy(&noiseBatch);
-            return false;
-        }
-
-        skylandsDensityCacheGenerate(&skylandsBatch);
     }
+
 
     /*
      * First pass: populate the entire padded block and fluid arrays.
@@ -3257,7 +3501,7 @@ static bool generateTerrainBlocks(
                 else {
                     const float cloudBridgeDensity =
                         cloudCoverBridgeDensity(
-                            &skylandsBatch,
+                            skylandsBatch,
                             worldX,
                             worldY,
                             worldZ,
@@ -3280,7 +3524,7 @@ static bool generateTerrainBlocks(
                     */
                     const float skylandsRawDensity =
                         skylandsDensityCached(
-                            &skylandsBatch,
+                            skylandsBatch,
                             worldX,
                             worldY,
                             worldZ
@@ -3308,7 +3552,7 @@ static bool generateTerrainBlocks(
                         */
                         if (skylandsFieldDensity > 0.0f) {
                             blockType = getSkylandsTerrainBlock(
-                                &skylandsBatch,
+                                skylandsBatch,
                                 worldX,
                                 worldY,
                                 worldZ,
@@ -3393,7 +3637,7 @@ static bool generateTerrainBlocks(
                         continue;
 
                     if (!skylandsShouldPlaceCloud(
-                        &skylandsBatch,
+                        skylandsBatch,
                         baseWorldX + x,
                         worldY,
                         baseWorldZ + z
@@ -3424,7 +3668,7 @@ static bool generateTerrainBlocks(
                 const int64_t worldZ = baseWorldZ + z;
 
                 const float lakeNoise = skylandsLakeNoiseGet(
-                    &skylandsBatch,
+                    skylandsBatch,
                     worldX,
                     worldZ
                 );
@@ -3466,7 +3710,7 @@ static bool generateTerrainBlocks(
 
                     if (
                         skylandsDensity(
-                            &skylandsBatch,
+                            skylandsBatch,
                             worldX,
                             worldY + 1,
                             worldZ
@@ -3567,7 +3811,7 @@ static bool generateTerrainBlocks(
                 * Don't grow trees in lake regions.
                 */
                 const float lakeNoise = skylandsLakeNoiseGet(
-                    &skylandsBatch,
+                    skylandsBatch,
                     worldX,
                     worldZ
                 );
@@ -3605,7 +3849,7 @@ static bool generateTerrainBlocks(
 
                     if (
                         skylandsDensityCached(
-                            &skylandsBatch,
+                            skylandsBatch,
                             worldX,
                             worldY + 1,
                             worldZ
@@ -4029,8 +4273,6 @@ static bool generateTerrainBlocks(
         }
     }
 
-    if (skylandsActive) skylandsNoiseBatchDestroy(&skylandsBatch);
-
     terrainNoiseBatchDestroy(&noiseBatch);
 
     if (outHasFluids)
@@ -4271,6 +4513,10 @@ fail:
     }
 
     for (int i = 0; i < TERRAIN_WORKER_COUNT; ++i) {
+        terrainWorkerSkylandsCacheDestroy(
+            &terrainWorkers.contexts[i]
+        );
+
         if (terrainWorkers.contexts[i].perlinNode) {
             fnDeleteNodeRef(
                 terrainWorkers.contexts[i].perlinNode
@@ -4340,6 +4586,10 @@ static void terrainWorkersShutdown(void) {
      * instances can now safely be released.
      */
     for (int i = 0; i < TERRAIN_WORKER_COUNT; ++i) {
+        terrainWorkerSkylandsCacheDestroy(
+            &terrainWorkers.contexts[i]
+        );
+
         if (terrainWorkers.contexts[i].perlinNode) {
             fnDeleteNodeRef(
                 terrainWorkers.contexts[i].perlinNode
