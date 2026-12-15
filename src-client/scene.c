@@ -8996,8 +8996,8 @@ static bool portalBuildPlacementTransform(
 
     vec3 upReference;
 
-    // Top and bottom faces should produce horizontal portals.
-    // All other surfaces follow the camera's up direction.
+    // Portal orientation is determined by the surface, never the camera.
+    // Horizontal surfaces use world Z as the reference so portals lie flat.
     if (fabsf(normal[1]) > 0.999f) {
         glm_vec3_copy(
             (vec3){0.0f, 0.0f, 1.0f},
@@ -9005,20 +9005,23 @@ static bool portalBuildPlacementTransform(
         );
     }
     else {
-        glm_vec3_copy(camera.up, upReference);
+        // Keep portals upright relative to world-up.
+        glm_vec3_copy(
+            (vec3){0.0f, 1.0f, 0.0f},
+            upReference
+        );
 
-        // Project camera-up onto the surface plane.
+        // Project world-up onto the surface plane.
         glm_vec3_mulsubs(
             upReference,
             glm_vec3_dot(upReference, normal),
             normal
         );
 
-        // Handle the unlikely case where camera-up is parallel
-        // to the surface normal.
+        // A nearly vertical reference needs a different fallback.
         if (glm_vec3_norm(upReference) < 0.001f) {
             glm_vec3_copy(
-                (vec3){0.0f, 1.0f, 0.0f},
+                (vec3){0.0f, 0.0f, 1.0f},
                 upReference
             );
 
@@ -9027,19 +9030,20 @@ static bool portalBuildPlacementTransform(
                 glm_vec3_dot(upReference, normal),
                 normal
             );
+        }
 
-            if (glm_vec3_norm(upReference) < 0.001f) {
-                glm_vec3_copy(
-                    (vec3){1.0f, 0.0f, 0.0f},
-                    upReference
-                );
+        // Final fallback for unusual surface orientations.
+        if (glm_vec3_norm(upReference) < 0.001f) {
+            glm_vec3_copy(
+                (vec3){1.0f, 0.0f, 0.0f},
+                upReference
+            );
 
-                glm_vec3_mulsubs(
-                    upReference,
-                    glm_vec3_dot(upReference, normal),
-                    normal
-                );
-            }
+            glm_vec3_mulsubs(
+                upReference,
+                glm_vec3_dot(upReference, normal),
+                normal
+            );
         }
     }
 
