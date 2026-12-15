@@ -149,6 +149,7 @@ vec3 screenBarycentric(
  * The virtual face uses the same A-C diagonal as the
  * corresponding full-cube greedy mesh face.
  */
+
 vec2 getVirtualBlockUV(
     vec3 position,
     vec3 normal,
@@ -167,22 +168,33 @@ vec2 getVirtualBlockUV(
         a, b, c, d
     );
 
-    vec2 uvOrigin = floor(getFaceUV(a, face));
+    // Get the original, signed UV coordinates.
+    vec2 rawA = getFaceUV(a, face);
+    vec2 rawB = getFaceUV(b, face);
+    vec2 rawC = getFaceUV(c, face);
+    vec2 rawD = getFaceUV(d, face);
 
-    vec2 uvA = getFaceUV(a, face) - uvOrigin;
-    vec2 uvB = getFaceUV(b, face) - uvOrigin;
-    vec2 uvC = getFaceUV(c, face) - uvOrigin;
-    vec2 uvD = getFaceUV(d, face) - uvOrigin;
+    // Normalize the virtual face UVs to [0, 1].
+    // This handles faces whose UV axes run backwards.
+    vec2 uvMin = min(
+        min(rawA, rawB),
+        min(rawC, rawD)
+    );
 
-    vec2 localUV = fract(getFaceUV(position, face));
+    vec2 uvA = rawA - uvMin;
+    vec2 uvB = rawB - uvMin;
+    vec2 uvC = rawC - uvMin;
+    vec2 uvD = rawD - uvMin;
+
+    // Do NOT use fract() here. It destroys the signed
+    // coordinate relationship on negatively oriented faces.
+    vec2 localUV = getFaceUV(position, face) - uvMin;
 
     vec2 screenA = projectToScreen(a);
     vec2 screenB = projectToScreen(b);
     vec2 screenC = projectToScreen(c);
     vec2 screenD = projectToScreen(d);
 
-    // Determine which side of the virtual A-C diagonal
-    // contains this fragment in texture-coordinate space.
     float sideB = cross2(
         uvC - uvA,
         uvB - uvA
@@ -195,7 +207,6 @@ vec2 getVirtualBlockUV(
 
     if (sideP * sideB >= 0.0)
     {
-        // Triangle A-B-C.
         vec3 weights = screenBarycentric(
             projectToScreen(position),
             screenA,
@@ -210,7 +221,6 @@ vec2 getVirtualBlockUV(
     }
     else
     {
-        // Triangle A-C-D.
         vec3 weights = screenBarycentric(
             projectToScreen(position),
             screenA,
