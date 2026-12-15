@@ -8603,24 +8603,61 @@ static void portalRenderingRender(void)
 
         bgfx_touch(view);
 
-        b3Vec3 clipNormal = portalGetNormal(destination);
+        b3Vec3 normal = portalGetNormal(destination);
+
+        b3Vec3 right = b3RotateVector(
+            destination->transform.q,
+            (b3Vec3){1.0f, 0.0f, 0.0f}
+        );
+
+        b3Vec3 up = b3RotateVector(
+            destination->transform.q,
+            (b3Vec3){0.0f, 1.0f, 0.0f}
+        );
 
         float clipPlane[4] = {
-            clipNormal.x,
-            clipNormal.y,
-            clipNormal.z,
+            normal.x,
+            normal.y,
+            normal.z,
             -(
-                clipNormal.x * (float)destination->transform.p.x +
-                clipNormal.y * (float)destination->transform.p.y +
-                clipNormal.z * (float)destination->transform.p.z
-            ) + 0.01f
+                normal.x * (float)destination->transform.p.x +
+                normal.y * (float)destination->transform.p.y +
+                normal.z * (float)destination->transform.p.z
+            )
         };
 
-        rendererSetPortalClipPlane(true, clipPlane);
+        float clipRight[4] = {
+            right.x,
+            right.y,
+            right.z,
+            destination->width * 0.5f
+        };
+
+        float clipUp[4] = {
+            up.x,
+            up.y,
+            up.z,
+            destination->height * 0.5f
+        };
+
+        float clipCenter[4] = {
+            (float)destination->transform.p.x,
+            (float)destination->transform.p.y,
+            (float)destination->transform.p.z,
+            0.0f
+        };
+
+        rendererSetPortalClipPlane(
+            true,
+            clipPlane,
+            clipRight,
+            clipUp,
+            clipCenter
+        );
 
         sceneRenderWorldPass(view, &virtualCamera);
 
-        rendererSetPortalClipPlane(false, NULL);
+        rendererSetPortalClipPlane(false, NULL, NULL, NULL, NULL);
     }
 
     /*

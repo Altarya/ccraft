@@ -50,6 +50,6 @@ bool rendererCreateTextureRGBA(GPUTexture *texture, const uint8_t *pixels, uint1
 void rendererShutdown();
 bool rendererCreateRenderTarget(GPURenderTarget *target, uint16_t width, uint16_t height);
 void rendererDestroyRenderTarget(GPURenderTarget *target);
-void rendererSetPortalClipPlane(bool enabled, const float plane[4]);
+void rendererSetPortalClipPlane(bool enabled, const float plane[4], const float right[4], const float up[4], const float center[4]);
 
 #endif
