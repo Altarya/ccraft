@@ -588,42 +588,31 @@ static bool pmOverlapCallback(
     return false;
 }
 
-static bool pmCanStand(PlayerMovement *movement)
+static bool pmCanFitHeight(
+    PlayerMovement *movement,
+    float height
+)
 {
-    /*
-     * Construct the standing capsule without modifying
-     * the actual movement capsule.
-     *
-     * The capsule is anchored at the same lower endpoint,
-     * so standing does not move the player's feet.
-     */
-    b3Capsule standing = movement->capsule;
+    b3Capsule test = movement->capsule;
 
-    standing.center2.y =
-        PM_STANDING_HEIGHT -
-        movement->config.radius * 2.0f;
-
-    /*
-     * Shrink the query radius slightly.
-     *
-     * This prevents ordinary touching contacts, especially
-     * with the floor and nearby walls, from being treated
-     * as obstructions.
-     */
-    standing.radius = fmaxf(
+    test.radius = fmaxf(
         0.0f,
-        movement->config.radius - PM_STAND_CLEARANCE_MARGIN
+        movement->config.radius -
+            PM_STAND_CLEARANCE_MARGIN
     );
 
+    test.center2.y =
+        height - movement->config.radius * 2.0f;
+
     b3Vec3 points[2] = {
-        standing.center1,
-        standing.center2
+        test.center1,
+        test.center2
     };
 
     b3ShapeProxy proxy = {
         .points = points,
         .count = 2,
-        .radius = standing.radius
+        .radius = test.radius
     };
 
     PMOverlapContext overlap = {0};
@@ -638,6 +627,14 @@ static bool pmCanStand(PlayerMovement *movement)
     );
 
     return !overlap.blocked;
+}
+
+static bool pmCanStand(PlayerMovement *movement)
+{
+    return pmCanFitHeight(
+        movement,
+        PM_STANDING_HEIGHT
+    );
 }
 
 static void pmUpdateCrouching(
@@ -1857,9 +1854,22 @@ void playerMovementUpdate(
     if (prone_toggle) {
         if (!movement->prone) {
             movement->prone = true;
+            movement->crouching = false;
             movement->jump_buffer_remaining = 0.0f;
-        } else if (pmCanStand(movement)) {
+        }
+        else if (pmCanFitHeight(
+            movement,
+            PM_STANDING_HEIGHT
+        )) {
             movement->prone = false;
+            movement->crouching = false;
+        }
+        else if (pmCanFitHeight(
+            movement,
+            PM_CROUCHING_HEIGHT
+        )) {
+            movement->prone = false;
+            movement->crouching = true;
         }
     }
 
