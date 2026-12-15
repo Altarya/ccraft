@@ -55,6 +55,12 @@ struct Camera {
     float traversalRollAmount;
 
     bool traversalActive;
+
+    float shimmyPhase;
+    float shimmyWeight;
+    float shimmyOffset;
+    float shimmyRoll;
+    bool shimmyTriggered;
 };
 extern struct Camera camera;
 
@@ -66,6 +72,7 @@ void setupPerspectiveView(mat4 _view, mat4 _projection, int _width, int _height)
 void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool walking, bool sprinting, bool crouching);
 void cameraOnTraversalStart(float duration, bool vault);
 void cameraOnLand(float impactSpeed);
+void cameraOnShimmy(float distance);
 double getCameraYaw(vec3 _dir);
 double getCameraPitch(vec3 _dir);
 void updateEffectsView();

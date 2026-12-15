@@ -200,7 +200,7 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
         (targetRoll - self->roll) * rollAlpha;
 
     // Rotate the corrected up vector around the tilted direction.
-    float finalRoll = self->roll + self->traversalRoll;
+    float finalRoll = self->roll + self->traversalRoll + self->shimmyRoll;
 
     float c = cosf(finalRoll);
     float s = sinf(finalRoll);
@@ -231,12 +231,18 @@ void updateCamera(struct Camera *self, uint64_t frameDelta, int _width, int _hei
 
     glm_vec3_copy(self->position, eye);
 
-    // Head bob and landing impact.
-    eye[1] += self->bobVertical + self->landOffset + self->traversalOffset;
+    // Head bob, landing impact, and traversal.
+    eye[1] +=
+        self->bobVertical +
+        self->landOffset +
+        self->traversalOffset;
 
-    // Horizontal head bob.
-    eye[0] += self->right[0] * self->bobLateral;
-    eye[2] += self->right[2] * self->bobLateral;
+    // Horizontal head bob and shimmy sway.
+    float lateralOffset =
+        self->bobLateral + self->shimmyOffset;
+
+    eye[0] += self->right[0] * lateralOffset;
+    eye[2] += self->right[2] * lateralOffset;
 
     // Build the final view direction from the adjusted orientation.
     glm_vec3_add(eye, viewDirection, center);
@@ -297,6 +303,27 @@ void tickCamera(vec3 position, float offset) {
 void cameraUpdateEffects(float dt, float horizontalSpeed, bool grounded, bool walking, bool sprinting, bool crouching) {
     if (dt <= 0.0f)
         return;
+
+    // ---- Shimmy camera animation ----
+
+    float shimmyTarget = camera.shimmyTriggered ? 1.0f : 0.0f;
+
+    float shimmyAlpha = 1.0f - expf(-12.0f * dt);
+
+    camera.shimmyWeight +=
+        (shimmyTarget - camera.shimmyWeight) * shimmyAlpha;
+
+    camera.shimmyTriggered = false;
+
+    camera.shimmyOffset =
+        sinf(camera.shimmyPhase) *
+        0.035f *
+        camera.shimmyWeight;
+
+    camera.shimmyRoll =
+        sinf(camera.shimmyPhase + PI_2) *
+        glm_rad(2.0f) *
+        camera.shimmyWeight;
 
     // ---- Mantling / vaulting camera animation ----
 
@@ -458,4 +485,15 @@ void updateEffectsView() {
         &relativeView[0][0],
         &effectsProjection[0][0]
     );
+}
+
+void cameraOnShimmy(float distance) {
+    if (distance <= 0.0001f)
+        return;
+
+    // One complete sway cycle for every 0.45 metres.
+    camera.shimmyPhase += distance * (TAU / 0.45f);
+    camera.shimmyPhase = fmodf(camera.shimmyPhase, TAU);
+
+    camera.shimmyTriggered = true;
 }

@@ -1674,9 +1674,17 @@ static void pmUpdateHanging(
         &new_wall_normal,
         &new_ledge_target
     )) {
+        float shimmy_distance = pmLength(
+            pmHorizontal(
+                pmSub(new_hang_position, movement->hang_position)
+            )
+        );
+
         movement->hang_position = new_hang_position;
         movement->ledge_normal = new_wall_normal;
         movement->ledge_target = new_ledge_target;
+
+        cameraOnShimmy(shimmy_distance);
     }
 
     /*
