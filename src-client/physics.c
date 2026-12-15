@@ -295,7 +295,7 @@ bool physicsInit() {
 
     b3WorldDef worldDef = b3DefaultWorldDef();
 
-    worldDef.gravity = (b3Vec3){ 0.0f, -9.81f, 0.0f };
+    worldDef.gravity = (b3Vec3){ 0.0f, -11.43f, 0.0f };
 
     if (!physicsSchedulerInit(&PhysicsSchedulerManager, 4))
         return false;
