@@ -9675,9 +9675,7 @@ static bool portalBuildPlacementTransform(
         glm_vec3_dot(hitPosition, right)
     );
 
-    float snappedUp = portalSnapGridCoordinate(
-        glm_vec3_dot(hitPosition, up)
-    );
+    float snappedUp = roundf(glm_vec3_dot(hitPosition, up));
 
     float normalDistance = glm_vec3_dot(
         hitPosition,
