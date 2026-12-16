@@ -17,33 +17,6 @@ PortalSystem portalSystem = {0};
 static bool physicsInitialized = false;
 static float physicsAccumulator = 0.0f;
 
-
-
-static float physicsPortalProjectedExtent(
-    b3Vec3 bodyExtent,
-    b3Quat bodyRotation,
-    b3Quat portalRotation,
-    b3Vec3 portalLocalAxis
-)
-{
-    // Express the portal axis in the body's local coordinate system.
-    b3Vec3 worldAxis = b3RotateVector(
-        portalRotation,
-        portalLocalAxis
-    );
-
-    b3Vec3 bodyAxis = b3InvRotateVector(
-        bodyRotation,
-        worldAxis
-    );
-
-    // Project the body's conservative local extents onto that axis.
-    return
-        fabsf(bodyAxis.x) * bodyExtent.x +
-        fabsf(bodyAxis.y) * bodyExtent.y +
-        fabsf(bodyAxis.z) * bodyExtent.z;
-}
-
 static bool physicsPortalContactAllowsPassage(
     PortalSystem *system,
     b3BodyId body,
@@ -53,17 +26,7 @@ static bool physicsPortalContactAllowsPassage(
     if (!system || !b3Body_IsValid(body))
         return false;
 
-    b3WorldTransform bodyTransform =
-        b3Body_GetTransform(body);
-
-    b3Vec3 velocity =
-        b3Body_GetLinearVelocity(body);
-
-    // Conservative body extents measured from its origin.
-    b3Vec3 extent = b3Body_GetMaxExtentOrigin(body);
-
-    const float apertureEpsilon = 0.025f;
-    const float colliderDepthAllowance = 0.5f;
+    b3Vec3 velocity = b3Body_GetLinearVelocity(body);
 
     for (size_t i = 0; i < system->count; ++i) {
         const Portal *portal = &system->portals[i];
@@ -80,50 +43,30 @@ static bool physicsPortalContactAllowsPassage(
         if (!destination || !destination->active)
             continue;
 
-        b3Vec3 localBodyPosition = b3InvTransformWorldPoint(
+        /*
+         * Test the actual collision point against the portal
+         * aperture, in portal-local coordinates.
+         */
+        b3Vec3 localContact = b3InvTransformWorldPoint(
             portal->transform,
-            bodyTransform.p
+            contactPoint
         );
 
-        // Calculate the body's actual projected footprint
-        // along the portal's horizontal and vertical axes.
-        float extentX = physicsPortalProjectedExtent(
-            extent,
-            bodyTransform.q,
-            portal->transform.q,
-            (b3Vec3){1.0f, 0.0f, 0.0f}
-        );
-
-        float extentY = physicsPortalProjectedExtent(
-            extent,
-            bodyTransform.q,
-            portal->transform.q,
-            (b3Vec3){0.0f, 1.0f, 0.0f}
-        );
-
-        // The complete body must fit through the aperture.
-        if (fabsf(localBodyPosition.x) + extentX >
-            portal->width * 0.5f + apertureEpsilon)
+        if (fabsf(localContact.z) > PORTAL_CONTACT_DEPTH)
             continue;
 
-        if (fabsf(localBodyPosition.y) + extentY >
-            portal->height * 0.5f + apertureEpsilon)
+        if (fabsf(localContact.x) >
+            portal->width * 0.5f + PORTAL_CONTACT_EPSILON)
             continue;
 
-        // The body must be close enough to overlap the
-        // backing collider at the portal plane.
-        float bodyRadius = sqrtf(
-            extent.x * extent.x +
-            extent.y * extent.y +
-            extent.z * extent.z
-        );
-
-        if (fabsf(localBodyPosition.z) >
-            bodyRadius + colliderDepthAllowance)
+        if (fabsf(localContact.y) >
+            portal->height * 0.5f + PORTAL_CONTACT_EPSILON)
             continue;
 
-        // Only suppress collisions while approaching
-        // the front of the portal.
+        /*
+         * Only suppress contacts when approaching the front
+         * of the portal. Contacts from behind remain solid.
+         */
         b3Vec3 normal = portalGetNormal(portal);
 
         float approachSpeed =
@@ -139,7 +82,6 @@ static bool physicsPortalContactAllowsPassage(
 
     return false;
 }
-
 
 static bool physicsPortalPreSolve(
     b3ShapeId shapeA,

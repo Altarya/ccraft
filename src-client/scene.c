@@ -67,6 +67,12 @@ void sceneRenderWorldPass(
 #define PORTAL_RENDER_MIN_HEIGHT 128
 #define PORTAL_RENDER_MAX_HEIGHT 1024
 #define PORTAL_PLACEMENT_CLEARANCE 0.15f
+#define PORTAL_PLACEMENT_WIDTH  1.25f
+#define PORTAL_PLACEMENT_HEIGHT 2.0f
+
+static float portalSnapGridCoordinate(float value) {
+    return roundf(value - 0.5f) + 0.5f;
+}
 
 static PortalId testPortalA = PORTAL_NULL_ID;
 static PortalId testPortalB = PORTAL_NULL_ID;
@@ -9655,21 +9661,43 @@ static bool portalBuildPlacementTransform(
         .s = rotation[3]
     };
 
-    // Use the exact world-space ray intersection.
-    transform->p.x =
+        // Get the exact world-space ray intersection.
+    vec3 hitPosition = {
         camera.position[0] +
-        camera.direction[0] * hit->distance +
-        normal[0] * PORTAL_PLACEMENT_CLEARANCE;
+            camera.direction[0] * hit->distance,
+        camera.position[1] +
+            camera.direction[1] * hit->distance,
+        camera.position[2] +
+            camera.direction[2] * hit->distance
+    };
+
+    float snappedRight = portalSnapGridCoordinate(
+        glm_vec3_dot(hitPosition, right)
+    );
+
+    float snappedUp = portalSnapGridCoordinate(
+        glm_vec3_dot(hitPosition, up)
+    );
+
+    float normalDistance = glm_vec3_dot(
+        hitPosition,
+        normal
+    );
+
+    transform->p.x =
+        right[0] * snappedRight +
+        up[0] * snappedUp +
+        normal[0] * (normalDistance + PORTAL_PLACEMENT_CLEARANCE);
 
     transform->p.y =
-        camera.position[1] +
-        camera.direction[1] * hit->distance +
-        normal[1] * PORTAL_PLACEMENT_CLEARANCE;
+        right[1] * snappedRight +
+        up[1] * snappedUp +
+        normal[1] * (normalDistance + PORTAL_PLACEMENT_CLEARANCE);
 
     transform->p.z =
-        camera.position[2] +
-        camera.direction[2] * hit->distance +
-        normal[2] * PORTAL_PLACEMENT_CLEARANCE;
+        right[2] * snappedRight +
+        up[2] * snappedUp +
+        normal[2] * (normalDistance + PORTAL_PLACEMENT_CLEARANCE);
 
     return true;
 }
@@ -9701,8 +9729,8 @@ static bool portalPlaceTestPortal(
         *id = portalCreate(
             &portalSystem,
             transform,
-            1.0f,
-            2.0f
+            PORTAL_PLACEMENT_WIDTH,
+            PORTAL_PLACEMENT_HEIGHT
         );
 
         if (*id == PORTAL_NULL_ID)
@@ -9722,8 +9750,8 @@ static bool portalPlaceTestPortal(
         portalSetSize(
             &portalSystem,
             *id,
-            1.0f,
-            2.0f
+            PORTAL_PLACEMENT_WIDTH,
+            PORTAL_PLACEMENT_HEIGHT
         );
     }
 
