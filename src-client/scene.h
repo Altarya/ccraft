@@ -1,6 +1,9 @@
 #ifndef SCENEHED
 #define SCENEHED
 
+#include "physics.h"
+#include "renderer.h"
+
 typedef enum {
     MAIN_MENU = 0,
     LOADING,
@@ -15,6 +18,14 @@ typedef struct {
     void (*unload)(void);
 } gameScene;
 
+void scenePortalRegisterRenderable(
+    b3BodyId body,
+    const GPUMesh *opaqueMesh,
+    const GPUMesh *translucentMesh,
+    const GPUTexture *texture,
+    float boundsRadius
+);
+
 extern gameStateList gameState;
 extern gameScene gameSceneList[3];
 extern int selectedBlockType;
@@ -24,5 +35,6 @@ extern int selectedBlockDepth;
 extern int selectedBlockShape;
 
 void setupScenes();
+void scenePortalUnregisterRenderable(b3BodyId body);
 
 #endif

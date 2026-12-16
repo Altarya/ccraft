@@ -26,6 +26,18 @@ gameStateList gameState = 0;
 gameScene gameSceneList[3] = {0};
 bool terrainGenEnabled;
 
+typedef struct {
+    b3BodyId body;
+    const GPUMesh *opaqueMesh;
+    const GPUMesh *translucentMesh;
+    const GPUTexture *texture;
+    float boundsRadius;
+} PortalRenderable;
+
+static PortalRenderable *portalRenderables = NULL;
+static size_t portalRenderableCount = 0;
+static size_t portalRenderableCapacity = 0;
+
 static VoxelSelection voxelSelection;
 static VoxelRayHit hit = {0};
 
@@ -6433,8 +6445,20 @@ static void renderPhysicsTestBody(
     transform[3][1] = (float)bodyTransform.p.y;
     transform[3][2] = (float)bodyTransform.p.z;
 
+    scenePortalRegisterRenderable(
+        bodyId,
+        mesh,
+        NULL,
+        tex,
+        1.0f
+    );
+
     rendererDrawMesh(mesh, basicProgram, view, transform, tex);
 }
+
+static float voxelAssemblyBoundingRadius(
+    const VoxelAssembly *assembly
+);
 
 static void renderVoxelAssembly(
     const VoxelAssembly *assembly,
@@ -6485,6 +6509,14 @@ static void renderVoxelAssembly(
     transform[3][0] = (float)bodyTransform.p.x;
     transform[3][1] = (float)bodyTransform.p.y;
     transform[3][2] = (float)bodyTransform.p.z;
+
+    scenePortalRegisterRenderable(
+        assembly->physicsBody,
+        &assembly->opaqueGpuMesh,
+        &assembly->translucentGpuMesh,
+        voxelAtlasGetTexture(),
+        voxelAssemblyBoundingRadius(assembly)
+    );
 
     const GPUTexture *atlas = voxelAtlasGetTexture();
 
@@ -6562,31 +6594,37 @@ static float voxelAssemblyBoundingRadius(
     return isfinite(radius) ? radius : 0.0f;
 }
 
-/*
- * Render the portion of assemblies that has crossed a destination
- * portal as a transformed copy in front of the source portal.
- *
- * The normal assembly rendering continues to handle the destination
- * side. This copy supplies the other half.
- */
-static void renderPortalSplitAssemblies(void)
+static void renderPortalSplitObjects(void)
 {
     if (!theWorldInitialized)
         return;
 
-    b3Pos cameraPosition = {
-        camera.position[0],
-        camera.position[1],
-        camera.position[2]
-    };
+    for (size_t i = 0; i < portalRenderableCount;) {
+        PortalRenderable *entry = &portalRenderables[i];
+
+        if (!b3Body_IsValid(entry->body)) {
+            if (i + 1 < portalRenderableCount) {
+                memmove(
+                    &portalRenderables[i],
+                    &portalRenderables[i + 1],
+                    (portalRenderableCount - i - 1) *
+                        sizeof(*portalRenderables)
+                );
+            }
+
+            --portalRenderableCount;
+            continue;
+        }
+
+        ++i;
+    }
 
     for (size_t p = 0; p < portalSystem.count; ++p) {
         const Portal *source = &portalSystem.portals[p];
 
         if (!source->active ||
-            source->linked_id == PORTAL_NULL_ID) {
+            source->linked_id == PORTAL_NULL_ID)
             continue;
-        }
 
         const Portal *destination = portalGetConst(
             &portalSystem,
@@ -6596,22 +6634,11 @@ static void renderPortalSplitAssemblies(void)
         if (!destination || !destination->active)
             continue;
 
-        /*
-         * Only render the copy for portals viewed from their front.
-         */
-        b3Vec3 sourceCameraLocal = b3InvTransformWorldPoint(
-            source->transform,
-            cameraPosition
-        );
-
-        if (sourceCameraLocal.z <= 0.0f)
-            continue;
-
         b3Vec3 sourceNormal = portalGetNormal(source);
 
         /*
-         * Keep the mapped geometry on the front side of the source
-         * portal. The shader discards negative signed distances.
+         * Retain the portion of the mapped object on the
+         * viewer-facing side of the source portal.
          */
         float clipPlane[4] = {
             sourceNormal.x,
@@ -6626,68 +6653,42 @@ static void renderPortalSplitAssemblies(void)
 
         rendererSetPortalClipPlane(true, clipPlane);
 
-        for (c_each(it, AssemblyMap, theWorld.assemblies)) {
-            VoxelAssembly *assembly = it.ref->second;
-
-            if (!assembly ||
-                !b3Body_IsValid(assembly->physicsBody) ||
-                (
-                    assembly->mesh.opaque.indexCount == 0 &&
-                    assembly->mesh.translucent.indexCount == 0
-                )) {
-                continue;
-            }
+        for (size_t i = 0; i < portalRenderableCount; ++i) {
+            const PortalRenderable *entry = &portalRenderables[i];
 
             b3WorldTransform bodyTransform;
 
             if (!physicsGetBodyTransform(
-                assembly->physicsBody,
+                entry->body,
                 &bodyTransform
-            )) {
-                continue;
-            }
-
-            float radius = voxelAssemblyBoundingRadius(assembly);
-
-            if (!(radius > 0.0f))
+            ))
                 continue;
 
-            /*
-             * Test the assembly against the destination portal
-             * in destination-local coordinates.
-             */
             b3Vec3 localPosition = b3InvTransformWorldPoint(
                 destination->transform,
                 bodyTransform.p
             );
 
-            /*
-             * The body origin must still be on the front side,
-             * while its bounds extend across the portal plane.
-             */
-            if (localPosition.z < 0.0f ||
-                localPosition.z >= radius) {
-                continue;
-            }
+            float radius = entry->boundsRadius;
 
             /*
-             * Conservative aperture test. Requiring the complete
-             * bounding sphere to fit prevents the copy from leaking
-             * outside the portal surface.
+             * The body has crossed the destination plane,
+             * but its trailing geometry has not cleared it.
              */
-            if (
-                fabs(localPosition.x) + radius >
-                    destination->width * 0.5f ||
-                fabs(localPosition.y) + radius >
-                    destination->height * 0.5f
-            ) {
+            if (localPosition.z < -0.001f ||
+                localPosition.z >= radius)
                 continue;
-            }
 
             /*
-             * Map the body from the destination portal back to
-             * the source portal.
+             * Broad-phase aperture test only. Do not require
+             * the complete bounding sphere to fit.
              */
+            if (fabsf(localPosition.x) >
+                    destination->width * 0.5f + radius ||
+                fabsf(localPosition.y) >
+                    destination->height * 0.5f + radius)
+                continue;
+
             b3WorldTransform mappedTransform =
                 portalTransformWorldTransform(
                     destination,
@@ -6709,23 +6710,25 @@ static void renderPortalSplitAssemblies(void)
             transform[3][1] = (float)mappedTransform.p.y;
             transform[3][2] = (float)mappedTransform.p.z;
 
-            const GPUTexture *atlas = voxelAtlasGetTexture();
+            if (entry->opaqueMesh) {
+                rendererDrawMesh(
+                    entry->opaqueMesh,
+                    basicProgram,
+                    GAME_VIEW,
+                    transform,
+                    entry->texture
+                );
+            }
 
-            rendererDrawMesh(
-                &assembly->opaqueGpuMesh,
-                basicProgram,
-                GAME_VIEW,
-                transform,
-                atlas
-            );
-
-            rendererDrawMeshTranslucent(
-                &assembly->translucentGpuMesh,
-                basicProgram,
-                GAME_VIEW,
-                transform,
-                atlas
-            );
+            if (entry->translucentMesh) {
+                rendererDrawMeshTranslucent(
+                    entry->translucentMesh,
+                    basicProgram,
+                    GAME_VIEW,
+                    transform,
+                    entry->texture
+                );
+            }
         }
 
         rendererSetPortalClipPlane(false, NULL);
@@ -8141,6 +8144,82 @@ static bool terrainInitialRegionReady(void) {
     return true;
 }
 
+void scenePortalRegisterRenderable(
+    b3BodyId body,
+    const GPUMesh *opaqueMesh,
+    const GPUMesh *translucentMesh,
+    const GPUTexture *texture,
+    float boundsRadius
+) {
+    if (!b3Body_IsValid(body))
+        return;
+
+    if ((!opaqueMesh || opaqueMesh->indexCount == 0) &&
+        (!translucentMesh || translucentMesh->indexCount == 0))
+        return;
+
+    if (!isfinite(boundsRadius) || boundsRadius <= 0.0f)
+        return;
+
+    for (size_t i = 0; i < portalRenderableCount; ++i) {
+        PortalRenderable *entry = &portalRenderables[i];
+
+        if (!B3_ID_EQUALS(entry->body, body))
+            continue;
+
+        entry->opaqueMesh = opaqueMesh;
+        entry->translucentMesh = translucentMesh;
+        entry->texture = texture;
+        entry->boundsRadius = boundsRadius;
+        return;
+    }
+
+    if (portalRenderableCount == portalRenderableCapacity) {
+        size_t capacity = portalRenderableCapacity
+            ? portalRenderableCapacity * 2
+            : 32;
+
+        PortalRenderable *entries = realloc(
+            portalRenderables,
+            capacity * sizeof(*entries)
+        );
+
+        if (!entries)
+            return;
+
+        portalRenderables = entries;
+        portalRenderableCapacity = capacity;
+    }
+
+    portalRenderables[portalRenderableCount++] = (PortalRenderable) {
+        .body = body,
+        .opaqueMesh = opaqueMesh,
+        .translucentMesh = translucentMesh,
+        .texture = texture,
+        .boundsRadius = boundsRadius
+    };
+}
+
+void scenePortalUnregisterRenderable(b3BodyId body)
+{
+    for (size_t i = 0; i < portalRenderableCount; ++i) {
+        if (!B3_ID_EQUALS(portalRenderables[i].body, body))
+            continue;
+
+        if (i + 1 < portalRenderableCount) {
+            memmove(
+                &portalRenderables[i],
+                &portalRenderables[i + 1],
+                (portalRenderableCount - i - 1) *
+                    sizeof(*portalRenderables)
+            );
+        }
+
+        --portalRenderableCount;
+        return;
+    }
+}
+
 // --------------------------------------------------
 // Scene lifecycle
 // --------------------------------------------------
@@ -8266,6 +8345,11 @@ static void gameUnload(void) {
     lastTerrainCenterY = INT64_MIN;
     lastTerrainCenterZ = INT64_MIN;
     loadingFailed = false;
+
+    free(portalRenderables);
+    portalRenderables = NULL;
+    portalRenderableCount = 0;
+    portalRenderableCapacity = 0;
 
     destroyPhysicsTestScene();
     portalRenderingShutdown();
@@ -9156,7 +9240,7 @@ static void gameRender(void) {
 
     sceneRenderWorldPass(GAME_VIEW, &camera);
 
-    renderPortalSplitAssemblies();
+    renderPortalSplitObjects();
 
     cloudCoverRender();
 
