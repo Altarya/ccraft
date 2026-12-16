@@ -4,6 +4,9 @@
 
 #include "physics.h"
 
+#define PORTAL_CONTACT_DEPTH 0.30f
+#define PORTAL_CONTACT_EPSILON 0.001f
+
 typedef uint64_t PortalId;
 
 #define PORTAL_NULL_ID 0

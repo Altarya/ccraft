@@ -6416,6 +6416,74 @@ static void getCornerWorldPosition(
     );
 }
 
+
+static bool portalGetEnteringObjectClipPlane(
+    b3BodyId body,
+    float radius,
+    float plane[4]
+)
+{
+    if (!b3Body_IsValid(body))
+        return false;
+
+    b3WorldTransform transform = b3Body_GetTransform(body);
+    b3Vec3 velocity = b3Body_GetLinearVelocity(body);
+
+    for (size_t i = 0; i < portalSystem.count; ++i) {
+        const Portal *portal = &portalSystem.portals[i];
+
+        if (!portal->active ||
+            portal->linked_id == PORTAL_NULL_ID)
+            continue;
+
+        const Portal *destination = portalGetConst(
+            &portalSystem,
+            portal->linked_id
+        );
+
+        if (!destination || !destination->active)
+            continue;
+
+        b3Vec3 localPosition = b3InvTransformWorldPoint(
+            portal->transform,
+            transform.p
+        );
+
+        if (localPosition.z <= 0.0f ||
+            localPosition.z >= radius)
+            continue;
+
+        if (fabsf(localPosition.x) >
+                portal->width * 0.5f + radius ||
+            fabsf(localPosition.y) >
+                portal->height * 0.5f + radius)
+            continue;
+
+        b3Vec3 normal = portalGetNormal(portal);
+
+        float approachSpeed =
+            velocity.x * normal.x +
+            velocity.y * normal.y +
+            velocity.z * normal.z;
+
+        if (approachSpeed >= -PORTAL_CONTACT_EPSILON)
+            continue;
+
+        plane[0] = normal.x;
+        plane[1] = normal.y;
+        plane[2] = normal.z;
+        plane[3] = -(
+            normal.x * (float)portal->transform.p.x +
+            normal.y * (float)portal->transform.p.y +
+            normal.z * (float)portal->transform.p.z
+        );
+
+        return true;
+    }
+
+    return false;
+}
+
 static void renderPhysicsTestBody(
     b3BodyId bodyId,
     const GPUMesh *mesh,
@@ -6453,7 +6521,23 @@ static void renderPhysicsTestBody(
         1.0f
     );
 
+    float clipPlane[4];
+
+    bool clippedEnteringObject =
+        view == GAME_VIEW &&
+        portalGetEnteringObjectClipPlane(
+            bodyId,
+            1.0f,
+            clipPlane
+        );
+
+    if (clippedEnteringObject)
+        rendererSetPortalClipPlane(true, clipPlane);
+
     rendererDrawMesh(mesh, basicProgram, view, transform, tex);
+
+    if (clippedEnteringObject)
+        rendererSetPortalClipPlane(false, NULL);
 }
 
 static float voxelAssemblyBoundingRadius(
@@ -6520,6 +6604,19 @@ static void renderVoxelAssembly(
 
     const GPUTexture *atlas = voxelAtlasGetTexture();
 
+    float clipPlane[4];
+
+    bool clippedEnteringObject =
+        view == GAME_VIEW &&
+        portalGetEnteringObjectClipPlane(
+            assembly->physicsBody,
+            voxelAssemblyBoundingRadius(assembly),
+            clipPlane
+        );
+
+    if (clippedEnteringObject)
+        rendererSetPortalClipPlane(true, clipPlane);
+
     rendererDrawMesh(
         &assembly->opaqueGpuMesh,
         basicProgram,
@@ -6535,6 +6632,9 @@ static void renderVoxelAssembly(
         transform,
         atlas
     );
+
+    if (clippedEnteringObject)
+        rendererSetPortalClipPlane(false, NULL);
 }
 
 
@@ -8566,6 +8666,116 @@ static bool portalRenderingInit(void)
     return true;
 }
 
+
+static void portalRenderIncomingObjects(
+    const Portal *source,
+    const Portal *destination,
+    bgfx_view_id_t view
+)
+{
+    if (!source || !destination)
+        return;
+
+    for (size_t i = 0; i < portalRenderableCount; ++i) {
+        const PortalRenderable *entry = &portalRenderables[i];
+
+        if (!b3Body_IsValid(entry->body))
+            continue;
+
+        b3WorldTransform bodyTransform;
+
+        if (!physicsGetBodyTransform(
+            entry->body,
+            &bodyTransform
+        ))
+            continue;
+
+        b3Vec3 localPosition = b3InvTransformWorldPoint(
+            source->transform,
+            bodyTransform.p
+        );
+
+        float radius = entry->boundsRadius;
+
+        /*
+         * The body is still on the entrance side, but
+         * its leading geometry may already intersect
+         * the portal plane.
+         */
+        if (localPosition.z <= 0.0f ||
+            localPosition.z >= radius)
+            continue;
+
+        /*
+         * Broad-phase aperture test. The shader's portal
+         * plane clips the actual geometry.
+         */
+        if (fabsf(localPosition.x) >
+                source->width * 0.5f + radius ||
+            fabsf(localPosition.y) >
+                source->height * 0.5f + radius)
+            continue;
+
+        b3Vec3 velocity = b3Body_GetLinearVelocity(entry->body);
+        b3Vec3 normal = portalGetNormal(source);
+
+        float approachSpeed =
+            velocity.x * normal.x +
+            velocity.y * normal.y +
+            velocity.z * normal.z;
+
+        if (approachSpeed >= -PORTAL_CONTACT_EPSILON)
+            continue;
+
+        /*
+         * Map the approaching object into the destination
+         * world. The portal view's existing clip plane
+         * retains only the part beyond the destination plane.
+         */
+        b3WorldTransform mappedTransform =
+            portalTransformWorldTransform(
+                source,
+                destination,
+                bodyTransform
+            );
+
+        versor rotation = {
+            mappedTransform.q.v.x,
+            mappedTransform.q.v.y,
+            mappedTransform.q.v.z,
+            mappedTransform.q.s
+        };
+
+        mat4 transform;
+        glm_quat_mat4(rotation, transform);
+
+        transform[3][0] = (float)mappedTransform.p.x;
+        transform[3][1] = (float)mappedTransform.p.y;
+        transform[3][2] = (float)mappedTransform.p.z;
+
+        if (entry->opaqueMesh) {
+            rendererDrawMesh(
+                entry->opaqueMesh,
+                basicProgram,
+                view,
+                transform,
+                entry->texture
+            );
+        }
+
+        if (entry->translucentMesh) {
+            rendererDrawMeshTranslucent(
+                entry->translucentMesh,
+                basicProgram,
+                view,
+                transform,
+                entry->texture
+            );
+        }
+    }
+}
+
+
 static void portalRenderingShutdown(void)
 {
     if (!portalRenderingInitialized)
@@ -8949,6 +9159,12 @@ static void portalRenderingRender(void)
         rendererSetPortalClipPlane(true, clipPlane);
 
         sceneRenderWorldPass(view, &virtualCamera);
+
+        portalRenderIncomingObjects(
+            portal,
+            destination,
+            view
+        );
 
         rendererSetPortalClipPlane(false, NULL);
     }
