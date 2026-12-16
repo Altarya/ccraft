@@ -8951,103 +8951,14 @@ static void portalBuildVirtualCamera(
     );
   
     outCamera->aspect = aspect;
-
-    versor portalRotation = {
-        destinationPortal->transform.q.v.x,
-        destinationPortal->transform.q.v.y,
-        destinationPortal->transform.q.v.z,
-        destinationPortal->transform.q.s
-    };
-
-    vec3 localRight = { 1.0f, 0.0f, 0.0f };
-    vec3 localUp = { 0.0f, 1.0f, 0.0f };
-    vec3 portalRight;
-    vec3 portalUp;
-
-    glm_quat_rotatev(portalRotation, localRight, portalRight);
-    glm_quat_rotatev(portalRotation, localUp, portalUp);
-
-    const float halfWidth = destinationPortal->width * 0.5f;
-    const float halfHeight = destinationPortal->height * 0.5f;
-
-    const float cornerX[4] = {
-        -halfWidth, halfWidth, halfWidth, -halfWidth
-    };
-
-    const float cornerY[4] = {
-        -halfHeight, -halfHeight, halfHeight, halfHeight
-    };
-
-    float left = 1e30f;
-    float right = -1e30f;
-    float bottom = 1e30f;
-    float top = -1e30f;
-
-    const float nearPlane = fmaxf(outCamera->zNear, 0.01f);
-    bool validFrustum = true;
-
-    for (int i = 0; i < 4; ++i) {
-        vec3 corner = {
-            (float)destinationPortal->transform.p.x,
-            (float)destinationPortal->transform.p.y,
-            (float)destinationPortal->transform.p.z
-        };
-
-        vec3 offsetRight;
-        vec3 offsetUp;
-
-        glm_vec3_scale(portalRight, cornerX[i], offsetRight);
-        glm_vec3_scale(portalUp, cornerY[i], offsetUp);
-
-        glm_vec3_add(corner, offsetRight, corner);
-        glm_vec3_add(corner, offsetUp, corner);
-
-        vec3 fromCamera;
-        glm_vec3_sub(corner, outCamera->position, fromCamera);
-
-        const float depth =
-            glm_vec3_dot(fromCamera, outCamera->direction);
-
-        if (depth <= 0.001f) {
-            validFrustum = false;
-            break;
-        }
-
-        const float projectedX =
-            glm_vec3_dot(fromCamera, outCamera->right) *
-            nearPlane / depth;
-
-        const float projectedY =
-            glm_vec3_dot(fromCamera, outCamera->up) *
-            nearPlane / depth;
-
-        if (projectedX < left) left = projectedX;
-        if (projectedX > right) right = projectedX;
-        if (projectedY < bottom) bottom = projectedY;
-        if (projectedY > top) top = projectedY;
-    }
-
-    if (validFrustum &&
-        right - left > 0.0001f &&
-        top - bottom > 0.0001f) {
-        glm_frustum(
-            left,
-            right,
-            bottom,
-            top,
-            nearPlane,
-            outCamera->zFar,
-            outCamera->proj
-        );
-    } else {
-        glm_perspective(
-            glm_rad(outCamera->fov),
-            aspect,
-            nearPlane,
-            outCamera->zFar,
-            outCamera->proj
-        );
-    }
+    
+    glm_perspective(
+        glm_rad(outCamera->fov),
+        aspect,
+        outCamera->zNear,
+        outCamera->zFar,
+        outCamera->proj
+    );
 
 
     const bgfx_caps_t *caps = bgfx_get_caps();
