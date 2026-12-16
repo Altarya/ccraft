@@ -42,8 +42,7 @@ static float physicsPortalProjectedExtent(
 static bool physicsPortalContactAllowsPassage(
     PortalSystem *system,
     b3BodyId body,
-    b3Pos contactPoint,
-    b3Vec3 contactNormal
+    b3Pos contactPoint
 )
 {
     if (!system || !b3Body_IsValid(body))
@@ -104,18 +103,6 @@ static bool physicsPortalContactAllowsPassage(
         );
 
         b3Vec3 portalNormal = portalGetNormal(portal);
-
-        /*
-         * The collision must actually be with the surface
-         * facing the portal, rather than an adjacent wall
-         * or unrelated surface.
-         */
-        float normalAlignment = fabsf(
-            physicsPortalDot(contactNormal, portalNormal)
-        );
-
-        if (normalAlignment < 0.5f)
-            continue;
 
         /*
          * Project the body's bounds onto the portal's local
@@ -237,8 +224,7 @@ static bool physicsPortalPreSolve(
             return !physicsPortalContactAllowsPassage(
                 system,
                 bodyA,
-                contactPoint,
-                normal
+                contactPoint
             );
         }
 
@@ -248,8 +234,7 @@ static bool physicsPortalPreSolve(
             return !physicsPortalContactAllowsPassage(
                 system,
                 bodyB,
-                contactPoint,
-                normal
+                contactPoint
             );
         }
     }
