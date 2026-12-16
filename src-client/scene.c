@@ -8605,16 +8605,6 @@ static void portalRenderingRender(void)
 
         b3Vec3 normal = portalGetNormal(destination);
 
-        b3Vec3 right = b3RotateVector(
-            destination->transform.q,
-            (b3Vec3){1.0f, 0.0f, 0.0f}
-        );
-
-        b3Vec3 up = b3RotateVector(
-            destination->transform.q,
-            (b3Vec3){0.0f, 1.0f, 0.0f}
-        );
-
         float clipPlane[4] = {
             normal.x,
             normal.y,
@@ -8626,38 +8616,30 @@ static void portalRenderingRender(void)
             )
         };
 
-        float clipRight[4] = {
-            right.x,
-            right.y,
-            right.z,
-            destination->width * 0.5f
-        };
+        float cameraSide =
+            normal.x * (
+                virtualCamera.position[0] -
+                (float)destination->transform.p.x
+            ) +
+            normal.y * (
+                virtualCamera.position[1] -
+                (float)destination->transform.p.y
+            ) +
+            normal.z * (
+                virtualCamera.position[2] -
+                (float)destination->transform.p.z
+            );
 
-        float clipUp[4] = {
-            up.x,
-            up.y,
-            up.z,
-            destination->height * 0.5f
-        };
+        if (cameraSide > 0.0f) {
+            for (int axis = 0; axis < 4; ++axis)
+                clipPlane[axis] = -clipPlane[axis];
+        }
 
-        float clipCenter[4] = {
-            (float)destination->transform.p.x,
-            (float)destination->transform.p.y,
-            (float)destination->transform.p.z,
-            0.0f
-        };
-
-        rendererSetPortalClipPlane(
-            true,
-            clipPlane,
-            clipRight,
-            clipUp,
-            clipCenter
-        );
+        rendererSetPortalClipPlane(true, clipPlane);
 
         sceneRenderWorldPass(view, &virtualCamera);
 
-        rendererSetPortalClipPlane(false, NULL, NULL, NULL, NULL);
+        rendererSetPortalClipPlane(false, NULL);
     }
 
     /*

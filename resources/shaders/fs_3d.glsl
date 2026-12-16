@@ -7,9 +7,6 @@ SAMPLER2D(s_texColor, 0);
 uniform vec4 u_meshParams;
 uniform vec4 u_graphicsParams;
 uniform vec4 u_portalClipPlane;
-uniform vec4 u_portalClipRight;
-uniform vec4 u_portalClipUp;
-uniform vec4 u_portalClipCenter;
 
 uint hashTexturePosition(ivec3 cell, uint face)
 {
@@ -331,29 +328,11 @@ void main()
         u_portalClipPlane.xyz,
         u_portalClipPlane.xyz
     ) > 0.5) {
-        vec3 relativePosition =
-            v_worldPosition - u_portalClipCenter.xyz;
+        float distanceFromPlane =
+            dot(v_worldPosition, u_portalClipPlane.xyz) +
+            u_portalClipPlane.w;
 
-        float distanceFromPlane = dot(
-            relativePosition,
-            u_portalClipPlane.xyz
-        );
-
-        float apertureX = abs(dot(
-            relativePosition,
-            u_portalClipRight.xyz
-        ));
-
-        float apertureY = abs(dot(
-            relativePosition,
-            u_portalClipUp.xyz
-        ));
-
-        bool insideAperture =
-            apertureX < u_portalClipRight.w &&
-            apertureY < u_portalClipUp.w;
-
-        if (insideAperture && distanceFromPlane < -0.01)
+        if (distanceFromPlane < -0.01)
             discard;
     }
 
