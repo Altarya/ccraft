@@ -6505,6 +6505,233 @@ static void renderVoxelAssembly(
     );
 }
 
+
+/*
+ * Returns a conservative bounding sphere radius for an assembly.
+ * Each block is bounded by its complete 1x1x1 local cell.
+ */
+static float voxelAssemblyBoundingRadius(
+    const VoxelAssembly *assembly
+) {
+    if (!assembly)
+        return 0.0f;
+
+    double maxDistanceSquared = 0.0;
+    bool foundBlock = false;
+
+    for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
+        const AssemblyBlockKey *key = &it.ref->first;
+
+        double x[2] = {
+            (double)key->x,
+            (double)key->x + 1.0
+        };
+
+        double y[2] = {
+            (double)key->y,
+            (double)key->y + 1.0
+        };
+
+        double z[2] = {
+            (double)key->z,
+            (double)key->z + 1.0
+        };
+
+        for (int ix = 0; ix < 2; ++ix) {
+            for (int iy = 0; iy < 2; ++iy) {
+                for (int iz = 0; iz < 2; ++iz) {
+                    double distanceSquared =
+                        x[ix] * x[ix] +
+                        y[iy] * y[iy] +
+                        z[iz] * z[iz];
+
+                    if (distanceSquared > maxDistanceSquared)
+                        maxDistanceSquared = distanceSquared;
+                }
+            }
+        }
+
+        foundBlock = true;
+    }
+
+    if (!foundBlock)
+        return 0.0f;
+
+    float radius = (float)sqrt(maxDistanceSquared);
+
+    return isfinite(radius) ? radius : 0.0f;
+}
+
+/*
+ * Render the portion of assemblies that has crossed a destination
+ * portal as a transformed copy in front of the source portal.
+ *
+ * The normal assembly rendering continues to handle the destination
+ * side. This copy supplies the other half.
+ */
+static void renderPortalSplitAssemblies(void)
+{
+    if (!theWorldInitialized)
+        return;
+
+    b3Pos cameraPosition = {
+        camera.position[0],
+        camera.position[1],
+        camera.position[2]
+    };
+
+    for (size_t p = 0; p < portalSystem.count; ++p) {
+        const Portal *source = &portalSystem.portals[p];
+
+        if (!source->active ||
+            source->linked_id == PORTAL_NULL_ID) {
+            continue;
+        }
+
+        const Portal *destination = portalGetConst(
+            &portalSystem,
+            source->linked_id
+        );
+
+        if (!destination || !destination->active)
+            continue;
+
+        /*
+         * Only render the copy for portals viewed from their front.
+         */
+        b3Vec3 sourceCameraLocal = b3InvTransformWorldPoint(
+            source->transform,
+            cameraPosition
+        );
+
+        if (sourceCameraLocal.z <= 0.0f)
+            continue;
+
+        b3Vec3 sourceNormal = portalGetNormal(source);
+
+        /*
+         * Keep the mapped geometry on the front side of the source
+         * portal. The shader discards negative signed distances.
+         */
+        float clipPlane[4] = {
+            sourceNormal.x,
+            sourceNormal.y,
+            sourceNormal.z,
+            -(
+                sourceNormal.x * (float)source->transform.p.x +
+                sourceNormal.y * (float)source->transform.p.y +
+                sourceNormal.z * (float)source->transform.p.z
+            )
+        };
+
+        rendererSetPortalClipPlane(true, clipPlane);
+
+        for (c_each(it, AssemblyMap, theWorld.assemblies)) {
+            VoxelAssembly *assembly = it.ref->second;
+
+            if (!assembly ||
+                !b3Body_IsValid(assembly->physicsBody) ||
+                (
+                    assembly->mesh.opaque.indexCount == 0 &&
+                    assembly->mesh.translucent.indexCount == 0
+                )) {
+                continue;
+            }
+
+            b3WorldTransform bodyTransform;
+
+            if (!physicsGetBodyTransform(
+                assembly->physicsBody,
+                &bodyTransform
+            )) {
+                continue;
+            }
+
+            float radius = voxelAssemblyBoundingRadius(assembly);
+
+            if (!(radius > 0.0f))
+                continue;
+
+            /*
+             * Test the assembly against the destination portal
+             * in destination-local coordinates.
+             */
+            b3Vec3 localPosition = b3InvTransformWorldPoint(
+                destination->transform,
+                bodyTransform.p
+            );
+
+            /*
+             * The body origin must still be on the front side,
+             * while its bounds extend across the portal plane.
+             */
+            if (localPosition.z < 0.0f ||
+                localPosition.z >= radius) {
+                continue;
+            }
+
+            /*
+             * Conservative aperture test. Requiring the complete
+             * bounding sphere to fit prevents the copy from leaking
+             * outside the portal surface.
+             */
+            if (
+                fabs(localPosition.x) + radius >
+                    destination->width * 0.5f ||
+                fabs(localPosition.y) + radius >
+                    destination->height * 0.5f
+            ) {
+                continue;
+            }
+
+            /*
+             * Map the body from the destination portal back to
+             * the source portal.
+             */
+            b3WorldTransform mappedTransform =
+                portalTransformWorldTransform(
+                    destination,
+                    source,
+                    bodyTransform
+                );
+
+            versor rotation = {
+                mappedTransform.q.v.x,
+                mappedTransform.q.v.y,
+                mappedTransform.q.v.z,
+                mappedTransform.q.s
+            };
+
+            mat4 transform;
+            glm_quat_mat4(rotation, transform);
+
+            transform[3][0] = (float)mappedTransform.p.x;
+            transform[3][1] = (float)mappedTransform.p.y;
+            transform[3][2] = (float)mappedTransform.p.z;
+
+            const GPUTexture *atlas = voxelAtlasGetTexture();
+
+            rendererDrawMesh(
+                &assembly->opaqueGpuMesh,
+                basicProgram,
+                GAME_VIEW,
+                transform,
+                atlas
+            );
+
+            rendererDrawMeshTranslucent(
+                &assembly->translucentGpuMesh,
+                basicProgram,
+                GAME_VIEW,
+                transform,
+                atlas
+            );
+        }
+
+        rendererSetPortalClipPlane(false, NULL);
+    }
+}
+
 // --------------------------------------------------
 // Voxel raycasting
 // --------------------------------------------------
@@ -8929,6 +9156,8 @@ static void gameRender(void) {
 
     sceneRenderWorldPass(GAME_VIEW, &camera);
 
+    renderPortalSplitAssemblies();
+
     cloudCoverRender();
 
     portalRenderingRender();
@@ -9285,9 +9514,12 @@ static void inputGame(void *_event) {
         case SDL_EVENT_MOUSE_BUTTON_DOWN: {
             const bool *mouseKeys = SDL_GetKeyboardState(NULL);
 
+            const bool controlHeld =
+                mouseKeys[SDL_SCANCODE_LCTRL];
+            const bool shiftHeld =
+                    mouseKeys[SDL_SCANCODE_LSHIFT];
             const bool altHeld =
-                mouseKeys[SDL_SCANCODE_LALT] ||
-                mouseKeys[SDL_SCANCODE_RALT];
+                    mouseKeys[SDL_SCANCODE_LALT];
 
             if (altHeld &&
                 (
@@ -9309,11 +9541,7 @@ static void inputGame(void *_event) {
             }
 
             if (
-                event->button.button == SDL_BUTTON_LEFT &&
-                (
-                    mouseKeys[SDL_SCANCODE_LSHIFT] ||
-                    mouseKeys[SDL_SCANCODE_RSHIFT]
-                )
+                event->button.button == SDL_BUTTON_LEFT && shiftHeld
             ) {
                 throwCubeFromCamera();
                 break;
@@ -9325,7 +9553,8 @@ static void inputGame(void *_event) {
                 break;
 
             if (event->button.button == SDL_BUTTON_RIGHT) {
-                if (!placeTargetedBlock(&blockHit, false))
+
+                if (!placeTargetedBlock(&blockHit, shiftHeld))
                     SDL_Log("Could not place block.");
             }
             else if (event->button.button == SDL_BUTTON_LEFT) {
