@@ -20,6 +20,7 @@ static float physicsAccumulator = 0.0f;
 #define PORTAL_CONTACT_DEPTH 0.30f
 #define PORTAL_CONTACT_EPSILON 0.001f
 
+
 static bool physicsPortalContactAllowsPassage(
     PortalSystem *system,
     b3BodyId body,
@@ -35,13 +36,26 @@ static bool physicsPortalContactAllowsPassage(
     b3Vec3 velocity =
         b3Body_GetLinearVelocity(body);
 
+    /*
+     * Get a conservative radius covering every shape
+     * attached to this body, measured from its origin.
+     */
+    b3Vec3 extent = b3Body_GetMaxExtentOrigin(body);
+
+    float bodyRadius = sqrtf(
+        extent.x * extent.x +
+        extent.y * extent.y +
+        extent.z * extent.z
+    );
+
+    const float colliderDepthAllowance = 0.5f;
+
     for (size_t i = 0; i < system->count; ++i) {
         const Portal *portal = &system->portals[i];
 
         if (!portal->active ||
-            portal->linked_id == PORTAL_NULL_ID) {
+            portal->linked_id == PORTAL_NULL_ID)
             continue;
-        }
 
         const Portal *destination = portalGetConst(
             system,
@@ -51,29 +65,26 @@ static bool physicsPortalContactAllowsPassage(
         if (!destination || !destination->active)
             continue;
 
-        b3Vec3 localPoint = b3InvTransformWorldPoint(
+        b3Vec3 localContact = b3InvTransformWorldPoint(
             portal->transform,
             contactPoint
         );
 
-        /*
-         * The contact must be close to the portal plane.
-         */
-        if (fabsf(localPoint.z) > PORTAL_CONTACT_DEPTH)
+        if (fabsf(localContact.x) >= portal->width * 0.5f ||
+            fabsf(localContact.y) >= portal->height * 0.5f)
             continue;
 
-        /*
-         * The contact must be inside the aperture.
-         */
-        if (fabsf(localPoint.x) >= portal->width * 0.5f ||
-            fabsf(localPoint.y) >= portal->height * 0.5f) {
-            continue;
-        }
+        b3Vec3 localBodyPosition = b3InvTransformWorldPoint(
+            portal->transform,
+            bodyTransform.p
+        );
 
-        /*
-         * Only allow movement from the portal's front
-         * toward its back.
-         */
+        float allowedDepth =
+            bodyRadius + colliderDepthAllowance;
+
+        if (fabsf(localBodyPosition.z) > allowedDepth)
+            continue;
+
         b3Vec3 normal = portalGetNormal(portal);
 
         float approachSpeed =
@@ -84,10 +95,6 @@ static bool physicsPortalContactAllowsPassage(
         if (approachSpeed >= -PORTAL_CONTACT_EPSILON)
             continue;
 
-        /*
-         * This contact belongs to an object entering
-         * the portal through its valid side.
-         */
         return true;
     }
 
