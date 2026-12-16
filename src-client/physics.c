@@ -17,16 +17,66 @@ PortalSystem portalSystem = {0};
 static bool physicsInitialized = false;
 static float physicsAccumulator = 0.0f;
 
+
+static float physicsPortalDot(b3Vec3 a, b3Vec3 b)
+{
+    return a.x * b.x +
+           a.y * b.y +
+           a.z * b.z;
+}
+
+static float physicsPortalProjectedExtent(
+    b3Vec3 extents,
+    b3Vec3 axisX,
+    b3Vec3 axisY,
+    b3Vec3 axisZ,
+    b3Vec3 portalAxis
+)
+{
+    return
+        fabsf(physicsPortalDot(axisX, portalAxis)) * extents.x +
+        fabsf(physicsPortalDot(axisY, portalAxis)) * extents.y +
+        fabsf(physicsPortalDot(axisZ, portalAxis)) * extents.z;
+}
+
 static bool physicsPortalContactAllowsPassage(
     PortalSystem *system,
     b3BodyId body,
-    b3Pos contactPoint
+    b3Pos contactPoint,
+    b3Vec3 contactNormal
 )
 {
     if (!system || !b3Body_IsValid(body))
         return false;
 
-    b3Vec3 velocity = b3Body_GetLinearVelocity(body);
+    b3WorldTransform bodyTransform =
+        b3Body_GetTransform(body);
+
+    b3Vec3 velocity =
+        b3Body_GetLinearVelocity(body);
+
+    /*
+     * Box3D's maximum extent is expressed in body-local axes.
+     * Project it onto each portal axis so rotated bodies are
+     * handled correctly.
+     */
+    b3Vec3 extents =
+        b3Body_GetMaxExtentOrigin(body);
+
+    b3Vec3 bodyAxisX = b3RotateVector(
+        bodyTransform.q,
+        (b3Vec3){1.0f, 0.0f, 0.0f}
+    );
+
+    b3Vec3 bodyAxisY = b3RotateVector(
+        bodyTransform.q,
+        (b3Vec3){0.0f, 1.0f, 0.0f}
+    );
+
+    b3Vec3 bodyAxisZ = b3RotateVector(
+        bodyTransform.q,
+        (b3Vec3){0.0f, 0.0f, 1.0f}
+    );
 
     for (size_t i = 0; i < system->count; ++i) {
         const Portal *portal = &system->portals[i];
@@ -43,38 +93,114 @@ static bool physicsPortalContactAllowsPassage(
         if (!destination || !destination->active)
             continue;
 
+        b3Vec3 portalRight = b3RotateVector(
+            portal->transform.q,
+            (b3Vec3){1.0f, 0.0f, 0.0f}
+        );
+
+        b3Vec3 portalUp = b3RotateVector(
+            portal->transform.q,
+            (b3Vec3){0.0f, 1.0f, 0.0f}
+        );
+
+        b3Vec3 portalNormal = portalGetNormal(portal);
+
         /*
-         * Test the actual collision point against the portal
-         * aperture, in portal-local coordinates.
+         * The collision must actually be with the surface
+         * facing the portal, rather than an adjacent wall
+         * or unrelated surface.
          */
+        float normalAlignment = fabsf(
+            physicsPortalDot(contactNormal, portalNormal)
+        );
+
+        if (normalAlignment < 0.5f)
+            continue;
+
+        /*
+         * Project the body's bounds onto the portal's local
+         * horizontal, vertical, and normal axes.
+         */
+        float extentX = physicsPortalProjectedExtent(
+            extents,
+            bodyAxisX,
+            bodyAxisY,
+            bodyAxisZ,
+            portalRight
+        );
+
+        float extentY = physicsPortalProjectedExtent(
+            extents,
+            bodyAxisX,
+            bodyAxisY,
+            bodyAxisZ,
+            portalUp
+        );
+
+        float extentZ = physicsPortalProjectedExtent(
+            extents,
+            bodyAxisX,
+            bodyAxisY,
+            bodyAxisZ,
+            portalNormal
+        );
+
         b3Vec3 localContact = b3InvTransformWorldPoint(
             portal->transform,
             contactPoint
         );
 
-        if (fabsf(localContact.z) > PORTAL_CONTACT_DEPTH)
-            continue;
+        b3Vec3 localCenter = b3InvTransformWorldPoint(
+            portal->transform,
+            bodyTransform.p
+        );
 
-        if (fabsf(localContact.x) >
-            portal->width * 0.5f + PORTAL_CONTACT_EPSILON)
-            continue;
-
-        if (fabsf(localContact.y) >
-            portal->height * 0.5f + PORTAL_CONTACT_EPSILON)
+        /*
+         * The contact must be close to the portal plane.
+         * This accounts for the small placement clearance
+         * between the portal and its backing surface.
+         */
+        if (fabsf(localContact.z) >
+            PORTAL_CONTACT_DEPTH + 0.05f)
             continue;
 
         /*
-         * Only suppress contacts when approaching the front
-         * of the portal. Contacts from behind remain solid.
+         * The body must still intersect the portal plane
+         * from its front side.
          */
-        b3Vec3 normal = portalGetNormal(portal);
+        if (localCenter.z < -extentZ - 0.05f)
+            continue;
 
-        float approachSpeed =
-            velocity.x * normal.x +
-            velocity.y * normal.y +
-            velocity.z * normal.z;
+        /*
+         * Test both the body's center and the actual contact
+         * point against the aperture expanded by the body's
+         * projected bounds.
+         *
+         * This avoids relying on Box3D's first manifold point
+         * being inside the aperture itself.
+         */
+        float allowedX = portal->width * 0.5f + extentX;
+        float allowedY = portal->height * 0.5f + extentY;
 
-        if (approachSpeed >= -0.001f)
+        if (fabsf(localCenter.x) > allowedX ||
+            fabsf(localCenter.y) > allowedY)
+            continue;
+
+        if (fabsf(localContact.x) > allowedX ||
+            fabsf(localContact.y) > allowedY)
+            continue;
+
+        /*
+         * Do not disable contacts for objects moving away
+         * from the portal. Stationary or approaching bodies
+         * are allowed to continue through.
+         */
+        float normalSpeed = physicsPortalDot(
+            velocity,
+            portalNormal
+        );
+
+        if (normalSpeed > 0.05f)
             continue;
 
         return true;
@@ -91,8 +217,6 @@ static bool physicsPortalPreSolve(
     void *context
 )
 {
-    (void)normal;
-
     PortalSystem *system = context;
 
     if (!system)
@@ -101,10 +225,6 @@ static bool physicsPortalPreSolve(
     b3BodyId bodyA = b3Shape_GetBody(shapeA);
     b3BodyId bodyB = b3Shape_GetBody(shapeB);
 
-    /*
-     * Only suppress dynamic-versus-static contacts.
-     * Objects must still collide with one another.
-     */
     if (b3Body_IsValid(bodyA) &&
         b3Body_IsValid(bodyB)) {
 
@@ -117,7 +237,8 @@ static bool physicsPortalPreSolve(
             return !physicsPortalContactAllowsPassage(
                 system,
                 bodyA,
-                contactPoint
+                contactPoint,
+                normal
             );
         }
 
@@ -127,7 +248,8 @@ static bool physicsPortalPreSolve(
             return !physicsPortalContactAllowsPassage(
                 system,
                 bodyB,
-                contactPoint
+                contactPoint,
+                normal
             );
         }
     }
