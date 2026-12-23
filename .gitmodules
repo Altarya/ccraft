@@ -73,3 +73,6 @@
 [submodule "deps/Faithful-32x-Mods"]
 	path = deps/Faithful-32x-Mods
 	url = https://github.com/Faithful-Resource-Pack/Faithful-32x-Mods.git
+[submodule "deps/tomlc17"]
+	path = deps/tomlc17
+	url = https://github.com/cktan/tomlc17

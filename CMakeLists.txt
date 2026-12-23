@@ -304,3 +304,9 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/box3d/include)
 add_subdirectory(${CMAKE_CURRENT_SOURCE_DIR}/deps/FastNoise2/)
 target_link_libraries(ccraft PRIVATE FastNoise2)
 include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/FastNoise2/include)
+
+#tomlc17
+set(TOMLC_DIR "${CMAKE_CURRENT_SOURCE_DIR}/deps/tomlc17")
+add_library(tomlc17 ${TOMLC_DIR}/src/tomlc17.h ${TOMLC_DIR}/src/tomlcpp.hpp ${TOMLC_DIR}/src/tomlc17.c)
+target_link_libraries(ccraft PRIVATE tomlc17)
+include_directories(${TOMLC_DIR}/src)
