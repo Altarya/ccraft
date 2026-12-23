@@ -1,0 +1,75 @@
+[properties]
+    name = "ccraft:grass"
+	display_name = "Grass"
+	hardness = 60 #0 is unbreakable, counts in ticks(60 tick per second)
+	tool = "ccraft:shovel"
+	tool_level = 0
+	opacity = 1.0
+	tint = [255, 255, 255]
+	translucent = false
+	occludes_opaque = true
+	collidable = true #gltf models must offer collision geometry
+	density = 1.0
+	cancels_gravity = false
+	flammability = 0
+	blast_resistance = 1
+	friction = 1.0
+[lighting]
+	is_emissive = false #on makes the block texture glow
+	light_source = [0, 0, 0, 0, 0] #RGB then radius and falloff, applies to all directions in a circle
+	#directional lights where: enabled, RGB, length, falloff
+	dir_north = [false, 0, 0, 0, 0, 0]
+	dir_south = [false, 0, 0, 0, 0, 0]
+	dir_east = [false, 0, 0, 0, 0, 0]
+	dir_west = [false, 0, 0, 0, 0, 0]
+	dir_up = [false, 0, 0, 0, 0, 0]
+	dir_down = [false, 0, 0, 0, 0, 0]
+[model]
+	path = "" #if defined, block will not use a voxel model, only gltf models are valid
+	scale = [1.0, 1.0, 1.0]
+	can_be_cube = true
+	can_be_slab = true
+	can_be_ramp = true
+	can_be_cross = false
+	can_be_corner_slope = true
+	can_be_pyramid_slope = true
+[faces]
+	texture = "resources/textures/blocks/grass.png" #Not required for gltf models
+	texture_scale = 1.0
+	slab_uses_full_height = true
+	cross_has_random_coords = false #on means a cross will have a random world-seed determined offset when placed
+	flutters_on_wind = false #on means the block may flutter with the wind(ie: vegetation)
+    north = [0, 0, 0, false] #texture slot, number of frames, fps, use random rotation
+	south = [0, 0, 0, false]
+	east = [0, 0, 0, false]
+	west = [0, 0, 0, false]
+	up = [1, 0, 0, true]
+	down = [2, 0, 0, true]
+[sounds]
+	step = ""
+	break = ""
+	place = ""
+	interact = ""
+	ambient = "" #Plays at random intervals when player is nearby
+	ambient_interval = 0.0
+	ambient_loop = "" #Continuously plays when player is nearby
+	reverb = -1.0 #Negative numbers dampen sound positive means more echo/reverb
+[script]
+	script_path = ""
+	storage_definition = ""
+	particle_definition = ""
+	#callbacks
+	on_tick = ""
+	on_load = ""
+	on_unload = ""
+	on_place = ""
+	on_break = ""
+	on_collide = ""
+	on_interact = ""
+	on_neighbour_change = ""
+	on_hour = ""
+	on_day = ""
+	on_week = ""
+	on_month = ""
+	on_year = ""
+	on_ambient_sound_interval = ""

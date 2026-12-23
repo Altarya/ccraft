@@ -1,0 +1,61 @@
+[properties]
+    name = "ccraft:water"
+	display_name = 'Water'
+	can_be_stored = true #If the fluid can be put inside fluid storage containers, almost always true
+	fluid_storage_level = 0 #Higher levels mean more specialised containers
+	opacity = 0.72
+	tint = [255, 255, 255]
+    viscosity = 3
+	gravity_modifier = 0.3
+	slippery_modifier = 0.0
+	drag_modifier = 3.0
+	evaporation_time = 30.0
+	minimum_evaporation_amount = 1
+	evaporates_to_material = "ccraft:air"
+	evaporation_result = 0 # 0 disappear, 1 fluid, 2 block
+	flow_direction = -1
+	gaseous = false
+[lighting]
+	is_emissive = false #on makes the block texture glow
+	light_source = [0, 0, 0, 0, 0] #RGB then radius and falloff, applies to all directions in a circle
+[faces]
+    texture = "resources/textures/fluids/water.png"
+	texture_scale = 1.0
+    north = [0, 0, 0, false] #texture slot, number of frames, fps, use random rotation
+	south = [0, 0, 0, false]
+	east = [0, 0, 0, false]
+	west = [0, 0, 0, false]
+	up = [0, 0, 0, false]
+	down = [0, 0, 0, false]
+[sounds]
+	break = ""
+	place = ""
+	interact = ""
+	swim = ""
+	flow = ""
+	ambient = "" #Plays at random intervals when player is nearby
+	ambient_interval = 0.0
+	ambient_loop = "" #Continuously plays when player is nearby
+	reverb = -1.0 #Negative numbers dampen sound positive means more echo/reverb
+	muffle = 5.0 #How much the fluid dampens all sounds when the player swims in it and when sounds are played within it
+[script]
+	script_path = ""
+	particle_definition = ""
+	#callbacks
+	on_tick = ""
+	on_load = ""
+	on_unload = ""
+	on_place = ""
+	on_break = ""
+	on_collide = ""
+	on_swim = ""
+	on_flow = ""
+	on_contact_with_fluid = ""
+	on_interact = ""
+	on_neighbour_change = ""
+	on_hour = ""
+	on_day = ""
+	on_week = ""
+	on_month = ""
+	on_year = ""
+	on_ambient_sound_interval = ""
