@@ -1776,6 +1776,10 @@ static void emitGreedyCubeFace(
     const VoxelMaterial *material =
         voxelGetMaterial(blockType);
 
+    if (!material) {
+        SDL_Log("Got invalid material! While emitting greedy cube face");
+        return;
+    }
     VoxelFace face;
 
     if (axis == 0) {

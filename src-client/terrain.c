@@ -112,12 +112,8 @@ static void removeIslandRegistryEntry(uint64_t assemblyId) {
 #define CAVE_MINIMUM_DEPTH          (-128)
 
 #define CAVE_TUNNEL_FREQUENCY       0.01f
-#define CAVE_TUNNEL_THRESHOLD       0.06f
-
 #define CAVE_CAVERN_FREQUENCY       0.004f
-#define CAVE_CAVERN_THRESHOLD       0.26f
 #define CAVE_DETAIL_FREQUENCY       0.04f
-#define CAVE_DETAIL_THRESHOLD       0.11f
 
 #define TERRAIN_CONTINENTAL_FREQUENCY 0.0012f
 #define TERRAIN_HILLS_FREQUENCY       0.016f
@@ -1016,40 +1012,29 @@ static bool terrainLuaGenerateHeightmap(
 
     lua_State *L = context->generatorLua;
 
+    const int stackBase = lua_gettop(L);
+
     lua_getglobal(L, "terrainGenerateHeightmap");
 
     if (!lua_isfunction(L, -1)) {
         SDL_Log(
-            "Terrain worker %d has no terrainGenerateHeightmap Lua function.",
+            "Terrain worker %d: terrainGenerateHeightmap is not a Lua function.",
             context->index
         );
 
-        lua_pop(L, 1);
+        lua_settop(L, stackBase);
         return false;
     }
 
-    /*
-     * Noise arrays: 0-7.
-     */
-    for (int i = 0; i < 8; ++i) {
+    for (int i = 0; i < 8; ++i)
         lua_pushlightuserdata(L, batch->noise2D[i]);
-    }
 
-    /*
-     * Output arrays.
-     */
     lua_pushlightuserdata(L, heightEntry->heights);
     lua_pushlightuserdata(L, heightEntry->cloudTopHeights);
     lua_pushlightuserdata(L, heightEntry->cloudBottomHeights);
 
-    /*
-     * Dimensions.
-     */
     lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
 
-    /*
-     * Pass coordinate pointers to preserve full int64 precision.
-     */
     const int64_t originX = baseWorldX - CORNER_PAD;
     const int64_t originZ = baseWorldZ - CORNER_PAD;
 
@@ -1061,7 +1046,9 @@ static bool terrainLuaGenerateHeightmap(
         (double)CLOUD_TERRAIN_BASE_HEIGHT
     );
 
-    if (lua_pcall(L, 15, 0, 0) != LUA_OK) {
+    const int result = lua_pcall(L, 15, 0, 0);
+
+    if (result != LUA_OK) {
         const char *error = lua_tostring(L, -1);
 
         SDL_Log(
@@ -1070,9 +1057,11 @@ static bool terrainLuaGenerateHeightmap(
             error ? error : "unknown Lua error"
         );
 
-        lua_pop(L, 1);
+        lua_settop(L, stackBase);
         return false;
     }
+
+    lua_settop(L, stackBase);
 
     return true;
 }
@@ -2062,6 +2051,80 @@ static bool terrainNoiseBatchGenerateCaves(
     return batch->caveNoiseReady;
 }
 
+static bool terrainLuaGenerateCaveMasks(
+    TerrainWorkerContext *context,
+    TerrainNoiseBatch *batch
+) {
+    if (
+        !context ||
+        !context->generatorLua ||
+        !batch ||
+        !batch->storage ||
+        !batch->caveNoiseReady ||
+        batch->caveHeight <= 0
+    ) {
+        return false;
+    }
+
+    lua_State *L = context->generatorLua;
+
+    lua_getglobal(L, "terrainGenerateCaveMasks");
+
+    if (!lua_isfunction(L, -1)) {
+        SDL_Log(
+            "Terrain worker %d has no terrainGenerateCaveMasks Lua function.",
+            context->index
+        );
+
+        lua_pop(L, 1);
+        return false;
+    }
+
+    const size_t volume =
+        (size_t)TERRAIN_NOISE_GRID_SIZE *
+        (size_t)batch->caveHeight *
+        (size_t)TERRAIN_NOISE_GRID_SIZE;
+
+    /*
+     * The noise batch's scratch allocation is large enough
+     * to hold two byte masks.
+     *
+     * All four noise arrays have already been generated, so
+     * the scratch memory is no longer needed by FastNoise2.
+     */
+    uint8_t *tunnelMask =
+        (uint8_t *)batch->scratch;
+
+    uint8_t *cavernMask =
+        tunnelMask + volume;
+
+    lua_pushlightuserdata(L, batch->noise3D[0]);
+    lua_pushlightuserdata(L, batch->noise3D[1]);
+    lua_pushlightuserdata(L, batch->noise3D[2]);
+    lua_pushlightuserdata(L, batch->noise3D[3]);
+
+    lua_pushlightuserdata(L, tunnelMask);
+    lua_pushlightuserdata(L, cavernMask);
+
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, batch->caveHeight);
+
+    if (lua_pcall(L, 8, 0, 0) != LUA_OK) {
+        const char *error = lua_tostring(L, -1);
+
+        SDL_Log(
+            "Terrain cave Lua error in worker %d: %s",
+            context->index,
+            error ? error : "unknown Lua error"
+        );
+
+        lua_pop(L, 1);
+        return false;
+    }
+
+    return true;
+}
+
 static size_t terrainNoiseIndex2D(
     const TerrainNoiseBatch *batch,
     int64_t worldX,
@@ -2139,85 +2202,6 @@ static float terrainNoiseBatch3D(
     return batch->noise3D[layer - CAVE_NOISE_TUNNEL_A][
         terrainNoiseIndex3D(batch, worldX, worldY, worldZ)
     ];
-}
-
-// --------------------------------------------------
-// Cave generation
-// --------------------------------------------------
-
-static bool isCave(void *generator, int64_t worldX, int64_t worldY, int64_t worldZ, const TerrainNoiseBatch *batch, bool _isTopSoil) {
-    float tunnelA = 0.0f;
-    float tunnelB = 0.0f;
-    float cavern = 0.0f;
-    float detail = 0.0f;
-
-    if (batch) {
-        tunnelA = terrainNoiseBatch3D(
-            batch, CAVE_NOISE_TUNNEL_A,
-            worldX, worldY, worldZ
-        );
-
-        tunnelB = terrainNoiseBatch3D(
-            batch, CAVE_NOISE_TUNNEL_B,
-            worldX, worldY, worldZ
-        );
-
-        if (!_isTopSoil) {
-            cavern = terrainNoiseBatch3D(
-                batch, CAVE_NOISE_CAVERN,
-                worldX, worldY, worldZ
-            );
-
-            detail = terrainNoiseBatch3D(
-                batch, CAVE_NOISE_CAVERN_DETAIL,
-                worldX, worldY, worldZ
-            );
-        }
-    }
-    else {
-        tunnelA = terrainNoise3D(
-            generator,
-            worldX, worldY, worldZ,
-            CAVE_TUNNEL_FREQUENCY,
-            CAVE_NOISE_TUNNEL_A, 3
-        );
-
-        tunnelB = terrainNoise3D(
-            generator,
-            worldX, worldY, worldZ,
-            CAVE_TUNNEL_FREQUENCY,
-            CAVE_NOISE_TUNNEL_B, 3
-        );
-
-        if (!_isTopSoil) {
-            cavern = terrainNoise3D(
-                generator,
-                worldX, worldY, worldZ,
-                CAVE_CAVERN_FREQUENCY,
-                CAVE_NOISE_CAVERN, 4
-            );
-
-            detail = terrainNoise3D(
-                generator,
-                worldX, worldY, worldZ,
-                CAVE_DETAIL_FREQUENCY,
-                CAVE_NOISE_CAVERN_DETAIL, 2
-            );
-        }
-    }
-
-    bool tunnel =
-        fabsf(tunnelA) < CAVE_TUNNEL_THRESHOLD &&
-        fabsf(tunnelB) < CAVE_TUNNEL_THRESHOLD;
-
-    if (tunnel)
-        return true;
-
-    float cavernThreshold =
-        CAVE_CAVERN_THRESHOLD +
-        detail * CAVE_DETAIL_THRESHOLD;
-
-    return cavern > cavernThreshold;
 }
 
 // --------------------------------------------------
@@ -2349,7 +2333,6 @@ static TerrainHeightCacheEntry *terrainHeightCacheAcquire(
 // --------------------------------------------------
 
 static uint8_t getGeneratedTerrainBlock(
-    void *generator,
     int64_t worldX,
     int64_t worldY,
     int64_t worldZ,
@@ -2361,7 +2344,7 @@ static uint8_t getGeneratedTerrainBlock(
     if (worldY > terrainHeight)
         return BLOCK_AIR;
 
-    bool beach =
+    const bool beach =
         terrainHeight <= TERRAIN_SEA_LEVEL + TERRAIN_BEACH_DEPTH;
 
     if (worldY == terrainHeight) {
@@ -2380,12 +2363,40 @@ static uint8_t getGeneratedTerrainBlock(
         blockType = BLOCK_STONE;
     }
 
-    int64_t depth = terrainHeight - worldY;
-    bool isTopSoil = (blockType == BLOCK_DIRT || blockType == BLOCK_GRASS);
+    const int64_t depth = terrainHeight - worldY;
 
-    if (blockType == BLOCK_STONE || isTopSoil) {
-        if (depth >= CAVE_MINIMUM_DEPTH
-            && isCave(generator, worldX, worldY, worldZ, noiseBatch, isTopSoil)) {
+    const bool isTopSoil =
+        blockType == BLOCK_DIRT ||
+        blockType == BLOCK_GRASS;
+
+    if (
+        (blockType == BLOCK_STONE || isTopSoil) &&
+        depth >= CAVE_MINIMUM_DEPTH &&
+        noiseBatch &&
+        noiseBatch->caveNoiseReady
+    ) {
+        const size_t index = terrainNoiseIndex3D(
+            noiseBatch,
+            worldX,
+            worldY,
+            worldZ
+        );
+
+        const size_t volume =
+            (size_t)TERRAIN_NOISE_GRID_SIZE *
+            (size_t)noiseBatch->caveHeight *
+            (size_t)TERRAIN_NOISE_GRID_SIZE;
+
+        const uint8_t *tunnelMask =
+            (const uint8_t *)noiseBatch->scratch;
+
+        const uint8_t *cavernMask =
+            tunnelMask + volume;
+
+        if (
+            tunnelMask[index] ||
+            (!isTopSoil && cavernMask[index])
+        ) {
             return BLOCK_AIR;
         }
     }
@@ -2832,6 +2843,14 @@ static bool generateTerrainBlocks(
             terrainNoiseBatchDestroy(&noiseBatch);
             return false;
         }
+
+        if (!terrainLuaGenerateCaveMasks(
+            context,
+            &noiseBatch
+        )) {
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
+        }
     }
 
 
@@ -2913,13 +2932,7 @@ static bool generateTerrainBlocks(
                 const int64_t cloudBottom =
                     heightEntry->cloudBottomHeights[heightIndex];
 
-                /*
-                * Always generate the ordinary overworld first.
-                *
-                * Floating terrain must never influence overworld generation.
-                */
                 uint8_t blockType = getGeneratedTerrainBlock(
-                    generator,
                     worldX,
                     worldY,
                     worldZ,
@@ -2931,10 +2944,6 @@ static bool generateTerrainBlocks(
 
                 /*
                 * Cloud cover and skylands.
-                *
-                * The two generators contribute to a shared density field.
-                * Their union creates a continuous transition between
-                * the cloud layer and the floating islands.
                 */
                 const float cloudCoreDensity =
                     cloudCoverTerrainDensity(
