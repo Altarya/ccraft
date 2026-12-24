@@ -23,6 +23,7 @@
 
 gameStateList gameState = 0;
 gameScene gameSceneList[3] = {0};
+bool loadingFailed = false;
 
 typedef struct {
     b3BodyId body;
@@ -39,7 +40,6 @@ static size_t portalRenderableCapacity = 0;
 static VoxelSelection voxelSelection;
 static VoxelRayHit hit = {0};
 
-bool theWorldInitialized = false;
 static void *loadingScreenDoc = NULL;
 static void *HUDDoc = NULL;
 
@@ -1501,7 +1501,7 @@ static bool breakTargetedBlock(const VoxelRayHit *hit) {
         if (AssemblyBlockMap_size(&assembly->blocks) == 0) {
             uint64_t id = assembly->id;
 
-            terrainRemoveIslandAssembly(id);
+            //terrainRemoveIslandAssembly(id);
 
             return voxelWorldRemoveAssembly(
                 &theWorld,
@@ -1904,16 +1904,6 @@ static void gameUnload(void) {
         voxelWorldDestroy(&theWorld);
         theWorldInitialized = false;
     }
-
-    if (islandAssembliesInitialized) {
-        IslandAssemblyMap_drop(&islandAssemblies);
-        islandAssembliesInitialized = false;
-    }
-
-    lastTerrainCenterX = INT64_MIN;
-    lastTerrainCenterY = INT64_MIN;
-    lastTerrainCenterZ = INT64_MIN;
-    loadingFailed = false;
 
     free(portalRenderables);
     portalRenderables = NULL;

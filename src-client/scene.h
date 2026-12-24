@@ -33,7 +33,6 @@ extern int selectedBlockWidth;
 extern int selectedBlockHeight;
 extern int selectedBlockDepth;
 extern int selectedBlockShape;
-extern bool theWorldInitialized;
 
 void setupScenes();
 void scenePortalUnregisterRenderable(b3BodyId body);

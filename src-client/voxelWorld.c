@@ -4,6 +4,7 @@
 
 VoxelWorld theWorld;
 uint64_t worldSeed = 0;
+bool theWorldInitialized = false;
 
 static bool rebuildOneAssembly(
     VoxelWorld *world,

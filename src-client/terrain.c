@@ -12,7 +12,6 @@
 #include "cloudCover.h"
 #include "player.h"
 #include "renderer.h"
-#include "scene.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -6472,7 +6471,7 @@ Block terrainGetBlock(
 // Terrain editing
 // --------------------------------------------------
 
-bool setTerrainBlock(
+bool terrainSetBlock(
     int64_t worldX,
     int64_t worldY,
     int64_t worldZ,
@@ -6562,7 +6561,7 @@ bool setTerrainBlock(
     return true;
 }
 
-bool setTerrainFluid(
+bool terrainSetFluid(
     int64_t worldX,
     int64_t worldY,
     int64_t worldZ,
