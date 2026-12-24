@@ -13,11 +13,11 @@ function M.generate(
     depth,
     pad
 )
-    local blockTypes = ffi.cast("const uint8_t*", blockTypesPtr)
-    local collision = ffi.cast("const uint8_t*", collisionPtr)
+    local blockTypes = ffi.cast("const unsigned char*", blockTypesPtr)
+    local collision = ffi.cast("const unsigned char*", collisionPtr)
 
-    local slabOutput = ffi.cast("uint8_t*", slabOutputPtr)
-    local flipOutput = ffi.cast("uint8_t*", flipOutputPtr)
+    local slabOutput = ffi.cast("unsigned char*", slabOutputPtr)
+    local flipOutput = ffi.cast("unsigned char*", flipOutputPtr)
 
     local canBeSlab = terrainRegistry.canBeSlab
 
@@ -26,22 +26,22 @@ function M.generate(
     ffi.fill(slabOutput, volume, 0)
     ffi.fill(flipOutput, volume, 0)
 
+    -- Coordinates are already padded-array coordinates.
     local function index(x, y, z)
-        return ((z + pad) * height + (y + pad)) * width + (x + pad)
+        return x + y * width + z * width * height
     end
 
-    for z = 0, depth - 1 do
-        for y = 0, height - 1 do
-            for x = 0, width - 1 do
+    -- Only process the unpadded interior.
+    for z = pad, depth - pad - 1 do
+        for y = pad, height - pad - 1 do
+            for x = pad, width - pad - 1 do
                 local current = index(x, y, z)
                 local blockId = blockTypes[current]
 
-                -- Eligibility comes entirely from the definition registry.
                 if canBeSlab[blockId] and collision[current] ~= 0 then
                     local above = collision[index(x, y + 1, z)] ~= 0
                     local below = collision[index(x, y - 1, z)] ~= 0
 
-                    -- Vertically enclosed blocks remain full cubes.
                     if not (above and below) then
                         local covered = 0
 

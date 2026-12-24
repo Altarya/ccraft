@@ -3157,9 +3157,11 @@ static bool generateTerrainBlocks(
         sizeof(uint16_t)
     );
 
-    if (!fluidCapacities || !slabMask) {
-        SDL_free(fluidCapacities);
+    if (!fluidCapacities) {
+        SDL_free(collisionMask);
         SDL_free(slabMask);
+        SDL_free(flipMask);
+        SDL_free(overworldTypes);
 
         terrainNoiseBatchDestroy(&noiseBatch);
         return false;
@@ -3205,7 +3207,10 @@ static bool generateTerrainBlocks(
         &hasFluids
     )) {
         SDL_free(fluidCapacities);
+        SDL_free(collisionMask);
         SDL_free(slabMask);
+        SDL_free(flipMask);
+        SDL_free(overworldTypes);
 
         terrainNoiseBatchDestroy(&noiseBatch);
         return false;
