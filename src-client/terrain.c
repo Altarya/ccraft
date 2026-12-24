@@ -68,6 +68,34 @@ static inline bool islandKeyEqual(
 static IslandAssemblyMap islandAssemblies;
 static bool islandAssembliesInitialized = false;
 
+// --------------------------------------------------
+// Island registry cleanup
+// --------------------------------------------------
+
+static void removeIslandRegistryEntry(uint64_t assemblyId) {
+    if (!islandAssembliesInitialized)
+        return;
+
+    IslandAssemblyMap_iter it =
+        IslandAssemblyMap_begin(&islandAssemblies);
+
+    while (it.ref) {
+        IslandAssemblyMap_iter next = it;
+        IslandAssemblyMap_next(&next);
+
+        if (it.ref->second == assemblyId) {
+            IslandAssemblyMap_erase_at(
+                &islandAssemblies,
+                it
+            );
+
+            return;
+        }
+
+        it = next;
+    }
+}
+
 #define TERRAIN_SEA_LEVEL                (-8)
 #define TERRAIN_DIRT_DEPTH               3
 #define TERRAIN_BEACH_DEPTH              2
@@ -5874,6 +5902,445 @@ static void ensureTerrainAroundCamera(void) {
     );
 }
 
+static Corner *getOrCreateTerrainCorner(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    int64_t *outCornerX,
+    int64_t *outCornerY,
+    int64_t *outCornerZ
+) {
+    int64_t cornerX = floorDivInt64(worldX, CORNER_SIZE);
+    int64_t cornerY = floorDivInt64(worldY, CORNER_SIZE);
+    int64_t cornerZ = floorDivInt64(worldZ, CORNER_SIZE);
+
+    if (outCornerX)
+        *outCornerX = cornerX;
+
+    if (outCornerY)
+        *outCornerY = cornerY;
+
+    if (outCornerZ)
+        *outCornerZ = cornerZ;
+
+    return ensureCorner(
+        cornerX,
+        cornerY,
+        cornerZ,
+        NULL
+    );
+}
+
+// --------------------------------------------------
+// Terrain padding
+// --------------------------------------------------
+
+static void refreshTerrainCornerPadding(
+    Corner *corner,
+    int64_t globalCornerX,
+    int64_t globalCornerY,
+    int64_t globalCornerZ
+) {
+    if (!corner)
+        return;
+
+    bool changed = false;
+
+    for (int z = -1; z <= CORNER_SIZE; ++z) {
+        for (int y = -1; y <= CORNER_SIZE; ++y) {
+            for (int x = -1; x <= CORNER_SIZE; ++x) {
+                if (
+                    x >= 0 && x < CORNER_SIZE &&
+                    y >= 0 && y < CORNER_SIZE &&
+                    z >= 0 && z < CORNER_SIZE
+                ) {
+                    continue;
+                }
+
+                Block block = terrainGetBlock(
+                    globalCornerX * CORNER_SIZE + x,
+                    globalCornerY * CORNER_SIZE + y,
+                    globalCornerZ * CORNER_SIZE + z
+                );
+
+                size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                Block current = corner->blocks
+                    ? corner->blocks[index]
+                    : voxelBlockCreate(BLOCK_AIR);
+
+                if (SDL_memcmp(&current, &block, sizeof(Block)) != 0) {
+                    if (block.type != BLOCK_AIR) {
+                        if (!voxelCornerEnsureBlockStorage(corner))
+                            return;
+                    }
+
+                    if (corner->blocks) {
+                        corner->blocks[index] = block;
+                        changed = true;
+                    }
+                }
+            }
+        }
+    }
+
+    if (changed) {
+        if (
+            corner->hasFluids ||
+            corner->fluidGpuMesh.indexCount > 0
+        ) {
+            corner->fluidDirty = true;
+        }
+        corner->dirty = true;
+        corner->collisionDirty = true;
+        ++corner->blockRevision;
+    }
+    voxelCornerReleaseIfEmpty(corner);
+}
+
+/*
+ * Copies the portion of sourceCorner that touches targetCorner
+ * into targetCorner's one-block padding.
+ *
+ * A missing sourceCorner represents unloaded space and therefore
+ * contributes AIR.
+ */
+static void refreshTerrainCornerNeighborPadding(
+    Corner *targetCorner,
+    Corner *sourceCorner,
+    int dx,
+    int dy,
+    int dz
+) {
+    if (!targetCorner)
+        return;
+
+    bool changed = false;
+
+    /*
+     * dx/dy/dz describe the source's position relative to
+     * the target corner.
+     *
+     * Negative: source is on the negative side of target.
+     * Positive: source is on the positive side of target.
+     */
+    int targetX = dx < 0 ? -1 : CORNER_SIZE;
+    int targetY = dy < 0 ? -1 : CORNER_SIZE;
+    int targetZ = dz < 0 ? -1 : CORNER_SIZE;
+
+    int sourceX = dx < 0 ? CORNER_SIZE - 1 : 0;
+    int sourceY = dy < 0 ? CORNER_SIZE - 1 : 0;
+    int sourceZ = dz < 0 ? CORNER_SIZE - 1 : 0;
+
+    int xCount = dx == 0 ? CORNER_SIZE : 1;
+    int yCount = dy == 0 ? CORNER_SIZE : 1;
+    int zCount = dz == 0 ? CORNER_SIZE : 1;
+
+    for (int iz = 0; iz < zCount; ++iz) {
+        for (int iy = 0; iy < yCount; ++iy) {
+            for (int ix = 0; ix < xCount; ++ix) {
+                int tx = dx == 0 ? ix : targetX;
+                int ty = dy == 0 ? iy : targetY;
+                int tz = dz == 0 ? iz : targetZ;
+
+                int sx = dx == 0 ? ix : sourceX;
+                int sy = dy == 0 ? iy : sourceY;
+                int sz = dz == 0 ? iz : sourceZ;
+
+                Block block = voxelBlockCreate(BLOCK_AIR);
+
+                if (sourceCorner && sourceCorner->blocks) {
+                    block = sourceCorner->blocks[
+                        CORNER_BLOCK_INDEX(sx, sy, sz)
+                    ];
+                }
+
+                size_t targetIndex = CORNER_INDEX(
+                    tx + CORNER_PAD,
+                    ty + CORNER_PAD,
+                    tz + CORNER_PAD
+                );
+
+                Block current = targetCorner->blocks
+                    ? targetCorner->blocks[targetIndex]
+                    : voxelBlockCreate(BLOCK_AIR);
+
+                if (SDL_memcmp(&current, &block, sizeof(Block)) != 0) {
+                    if (block.type != BLOCK_AIR) {
+                        if (!voxelCornerEnsureBlockStorage(targetCorner))
+                            return;
+                    }
+
+                    if (targetCorner->blocks) {
+                        targetCorner->blocks[targetIndex] = block;
+                        changed = true;
+                    }
+                }
+
+                                FluidCell fluid = {0};
+
+                if (sourceCorner && sourceCorner->fluids) {
+                    fluid = sourceCorner->fluids[
+                        CORNER_BLOCK_INDEX(sx, sy, sz)
+                    ];
+                }
+
+                FluidCell currentFluid = targetCorner->fluids
+                    ? targetCorner->fluids[targetIndex]
+                    : (FluidCell){0};
+
+                if (SDL_memcmp(
+                    &currentFluid,
+                    &fluid,
+                    sizeof(FluidCell)
+                ) != 0) {
+                    if (!voxelFluidIsEmpty(fluid)) {
+                        if (!voxelCornerEnsureFluidStorage(targetCorner))
+                            return;
+                    }
+
+                    if (targetCorner->fluids) {
+                        targetCorner->fluids[targetIndex] = fluid;
+                        targetCorner->fluidDirty = true;
+                        ++targetCorner->fluidRevision;
+                        changed = true;
+                    }
+                }
+
+                if (sourceCorner && sourceCorner->meshPriority)
+                    targetCorner->meshPriority = true;
+            }
+        }
+    }
+
+    if (changed) {
+        if (
+            targetCorner->hasFluids ||
+            targetCorner->fluidGpuMesh.indexCount > 0
+        ) {
+            targetCorner->fluidDirty = true;
+        }
+        targetCorner->dirty = true;
+        targetCorner->collisionDirty = true;
+        ++targetCorner->blockRevision;
+    }
+    voxelCornerReleaseIfEmpty(targetCorner);
+}
+
+static void refreshTerrainCornerNeighborhood(
+    int64_t globalCornerX,
+    int64_t globalCornerY,
+    int64_t globalCornerZ
+) {
+    Corner *sourceCorner = findTerrainCorner((TerrainCoord) {
+        .x = globalCornerX,
+        .y = globalCornerY,
+        .z = globalCornerZ
+    });
+
+    /*
+     * The source corner's own padding may contain stale procedural
+     * data. Refresh it once against the currently loaded world.
+     */
+    if (sourceCorner) {
+        refreshTerrainCornerPadding(
+            sourceCorner,
+            globalCornerX,
+            globalCornerY,
+            globalCornerZ
+        );
+
+        if (
+            sourceCorner->hasFluids ||
+            sourceCorner->fluidGpuMesh.indexCount > 0
+        ) {
+            sourceCorner->fluidDirty = true;
+
+            queueTerrainCornerFluidMesh(
+                sourceCorner,
+                globalCornerX,
+                globalCornerY,
+                globalCornerZ
+            );
+        }
+
+        if (sourceCorner->dirty) {
+            queueTerrainCornerMesh(
+                sourceCorner,
+                globalCornerX,
+                globalCornerY,
+                globalCornerZ
+            );
+        }
+
+        if (sourceCorner->collisionDirty && !sourceCorner->dirty) {
+            queueTerrainCornerCollision(
+                sourceCorner,
+                globalCornerX,
+                globalCornerY,
+                globalCornerZ
+            );
+        }
+    }
+
+    /*
+     * Update only the face, edge, or corner of each neighbor
+     * that actually touches the source corner.
+     */
+    for (int dz = -1; dz <= 1; ++dz) {
+        for (int dy = -1; dy <= 1; ++dy) {
+            for (int dx = -1; dx <= 1; ++dx) {
+                if (dx == 0 && dy == 0 && dz == 0)
+                    continue;
+
+                int64_t cx = globalCornerX + dx;
+                int64_t cy = globalCornerY + dy;
+                int64_t cz = globalCornerZ + dz;
+
+                Corner *neighbor = findTerrainCorner((TerrainCoord) {
+                    .x = cx,
+                    .y = cy,
+                    .z = cz
+                });
+
+                if (!neighbor)
+                    continue;
+
+                refreshTerrainCornerNeighborPadding(
+                    neighbor,
+                    sourceCorner,
+                    -dx,
+                    -dy,
+                    -dz
+                );
+
+                refreshTerrainCornerNeighborPadding(
+                    sourceCorner,
+                    neighbor,
+                    dx,
+                    dy,
+                    dz
+                );
+
+                if (
+                    neighbor->hasFluids ||
+                    neighbor->fluidGpuMesh.indexCount > 0
+                ) {
+                    neighbor->fluidDirty = true;
+
+                    queueTerrainCornerFluidMesh(
+                        neighbor,
+                        cx,
+                        cy,
+                        cz
+                    );
+                }
+
+                if (neighbor->dirty) {
+                    queueTerrainCornerMesh(
+                        neighbor,
+                        cx,
+                        cy,
+                        cz
+                    );
+                }
+
+                if (neighbor->collisionDirty && !neighbor->dirty) {
+                    queueTerrainCornerCollision(
+                        neighbor,
+                        cx,
+                        cy,
+                        cz
+                    );
+                }
+            }
+        }
+    }
+}
+
+static bool terrainCornerHasBlocks(const Corner *corner)
+{
+    if (!corner || !corner->blocks)
+        return false;
+
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                if (corner->blocks[
+                    CORNER_BLOCK_INDEX(x, y, z)
+                ].type != BLOCK_AIR) {
+                    return true;
+                }
+            }
+        }
+    }
+
+    return false;
+}
+
+// --------------------------------------------------
+// Initial loading region
+// --------------------------------------------------
+
+bool terrainInitialRegionReady(void) {
+    const int64_t centerX = floorDiv32(
+        (int64_t)floorf(camera.position[0])
+    );
+
+    const int64_t centerY = floorDiv32(
+        (int64_t)floorf(camera.position[1])
+    );
+
+    const int64_t centerZ = floorDiv32(
+        (int64_t)floorf(camera.position[2])
+    );
+
+    /*
+     * A 3x3x3 playable bubble is generated before control is handed
+     * to the player. This includes empty chunks above the surface;
+     * each must have completed mesh upload and collision processing.
+     */
+    for (int x = -2; x <= 2; ++x) {
+        for (int y = -2; y <= 2; ++y) {
+            for (int z = -2; z <= 2; ++z) {
+                int64_t cornerX = centerX + x;
+                int64_t cornerY = centerY + y;
+                int64_t cornerZ = centerZ + z;
+
+                District *district = voxelWorldFindDistrict(
+                    &theWorld,
+                    floorDiv32(cornerX),
+                    floorDiv32(cornerY),
+                    floorDiv32(cornerZ)
+                );
+
+                if (!district)
+                    return false;
+
+                Corner *corner = voxelDistrictFindCorner(
+                    district,
+                    positiveMod32(cornerX),
+                    positiveMod32(cornerY),
+                    positiveMod32(cornerZ)
+                );
+
+                if (
+                    !corner ||
+                    corner->dirty ||
+                    corner->collisionDirty
+                ) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    return true;
+}
 
 bool terrainIsInitialized(void)
 {
@@ -5941,4 +6408,291 @@ void terrainShutdown(void)
     lastTerrainCenterZ = INT64_MIN;
 
     terrainGenEnabled = false;
+}
+
+// --------------------------------------------------
+// Terrain block access
+// --------------------------------------------------
+
+Block terrainGetBlock(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+) {
+    int64_t cornerX = floorDivInt64(worldX, CORNER_SIZE);
+    int64_t cornerY = floorDivInt64(worldY, CORNER_SIZE);
+    int64_t cornerZ = floorDivInt64(worldZ, CORNER_SIZE);
+
+    int64_t districtX = floorDivInt64(
+        cornerX,
+        DISTRICT_CORNER_COUNT
+    );
+
+    int64_t districtY = floorDivInt64(
+        cornerY,
+        DISTRICT_CORNER_COUNT
+    );
+
+    int64_t districtZ = floorDivInt64(
+        cornerZ,
+        DISTRICT_CORNER_COUNT
+    );
+
+    District *district = voxelWorldFindDistrict(
+        &theWorld,
+        districtX,
+        districtY,
+        districtZ
+    );
+
+    if (!district)
+        return voxelBlockCreate(BLOCK_AIR);
+
+    int64_t localX =
+        positiveMod32(cornerX) * CORNER_SIZE +
+        positiveMod32(worldX);
+
+    int64_t localY =
+        positiveMod32(cornerY) * CORNER_SIZE +
+        positiveMod32(worldY);
+
+    int64_t localZ =
+        positiveMod32(cornerZ) * CORNER_SIZE +
+        positiveMod32(worldZ);
+
+    return voxelDistrictGetBlock(
+        district,
+        localX,
+        localY,
+        localZ
+    );
+}
+
+// --------------------------------------------------
+// Terrain editing
+// --------------------------------------------------
+
+bool setTerrainBlock(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    Block block
+) {
+    if (block.shape >= BLOCK_SHAPE_COUNT ||
+        block.rotation >= BLOCK_ROT_COUNT ||
+        block.width > BLOCK_MAX_DIMENSION ||
+        block.height > BLOCK_MAX_DIMENSION ||
+        block.depth > BLOCK_MAX_DIMENSION) {
+        return false;
+    }
+
+    int64_t targetCornerX;
+    int64_t targetCornerY;
+    int64_t targetCornerZ;
+
+    Corner *target = getOrCreateTerrainCorner(
+        worldX,
+        worldY,
+        worldZ,
+        &targetCornerX,
+        &targetCornerY,
+        &targetCornerZ
+    );
+
+    if (!target)
+        return false;
+
+    int localX = (int)(
+        worldX - targetCornerX * CORNER_SIZE
+    );
+
+    int localY = (int)(
+        worldY - targetCornerY * CORNER_SIZE
+    );
+
+    int localZ = (int)(
+        worldZ - targetCornerZ * CORNER_SIZE
+    );
+
+    size_t index = CORNER_BLOCK_INDEX(
+        localX,
+        localY,
+        localZ
+    );
+
+    Block current = target->blocks
+        ? target->blocks[index]
+        : voxelBlockCreate(BLOCK_AIR);
+
+    if (block.type == BLOCK_AIR) {
+        if (current.type == BLOCK_AIR)
+            return false;
+    }
+    else {
+        if (current.type != BLOCK_AIR)
+            return false;
+
+        if (!voxelCornerEnsureBlockStorage(target))
+            return false;
+    }
+
+    target->blocks[index] = block;
+
+    target->dirty = true;
+    target->collisionDirty = true;
+    target->meshPriority = true;
+    ++target->blockRevision;
+
+    refreshTerrainCornerNeighborhood(
+        targetCornerX,
+        targetCornerY,
+        targetCornerZ
+    );
+
+    target->hasBlocks = terrainCornerHasBlocks(target);
+    voxelCornerReleaseIfEmpty(target);
+
+    fluidSimulationWakeBlock(
+        &theWorld,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    return true;
+}
+
+bool setTerrainFluid(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    uint8_t type
+) {
+    if (!voxelFluidGetDefinition(type))
+        return false;
+
+    const FluidDefinition *definition =
+        voxelFluidGetDefinition(type);
+
+    if (!definition)
+        return false;
+
+    int64_t cornerX;
+    int64_t cornerY;
+    int64_t cornerZ;
+
+    Corner *target = getOrCreateTerrainCorner(
+        worldX,
+        worldY,
+        worldZ,
+        &cornerX,
+        &cornerY,
+        &cornerZ
+    );
+
+    if (!target)
+        return false;
+
+    int localX = (int)(
+        worldX - cornerX * CORNER_SIZE
+    );
+
+    int localY = (int)(
+        worldY - cornerY * CORNER_SIZE
+    );
+
+    int localZ = (int)(
+        worldZ - cornerZ * CORNER_SIZE
+    );
+
+    const size_t index = CORNER_BLOCK_INDEX(
+        localX,
+        localY,
+        localZ
+    );
+
+    Block block = target->blocks
+        ? target->blocks[index]
+        : voxelBlockCreate(BLOCK_AIR);
+
+    /*
+     * Respect the actual geometry's available fluid capacity.
+     * This permits fluids inside suitable partial blocks.
+     */
+    const uint16_t capacity =
+        voxelBlockFluidCapacity(block);
+
+    if (capacity == 0)
+        return false;
+
+    FluidCell current = voxelCornerGetFluid(
+        target,
+        localX,
+        localY,
+        localZ
+    );
+
+    if (!voxelFluidIsEmpty(current))
+        return false;
+
+    FluidCell fluid = {
+        .amount = capacity,
+        .type = (uint8_t)type,
+        .flags = 0
+    };
+
+    if (!voxelCornerSetFluid(
+        target,
+        localX,
+        localY,
+        localZ,
+        fluid
+    )) {
+        return false;
+    }
+
+    queueTerrainCornerFluidMesh(
+        target,
+        cornerX,
+        cornerY,
+        cornerZ
+    );
+
+    fluidSimulationActivateCell(
+        &theWorld,
+        worldX,
+        worldY,
+        worldZ
+    );
+
+    return true;
+}
+
+void terrainProcessFluidMeshUpdates(void)
+{
+    int64_t cornerX;
+    int64_t cornerY;
+    int64_t cornerZ;
+
+    while (fluidSimulationPopDirtyCorner(
+        &cornerX,
+        &cornerY,
+        &cornerZ
+    )) {
+        Corner *corner = findTerrainCorner((TerrainCoord) {
+            .x = cornerX,
+            .y = cornerY,
+            .z = cornerZ
+        });
+
+        if (!corner)
+            continue;
+
+        queueTerrainCornerFluidMesh(
+            corner,
+            cornerX,
+            cornerY,
+            cornerZ
+        );
+    }
 }

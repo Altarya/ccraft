@@ -3,6 +3,8 @@
 #define TERRAIN_H
 
 #include "commonHeaders.h"
+#include "corner.h"
+#include "voxelWorld.h"
 
 extern bool terrainGenEnabled;
 extern uint8_t TERRAIN_RENDER_DISTANCE;
@@ -33,5 +35,32 @@ bool terrainInitialRegionReady(void);
  * Indicates whether the terrain worker subsystem is ready.
  */
 bool terrainIsInitialized(void);
+
+/* Terrain block access and editing. */
+Block terrainGetBlock(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ
+);
+
+bool terrainSetBlock(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    Block block
+);
+
+bool terrainSetFluid(
+    int64_t worldX,
+    int64_t worldY,
+    int64_t worldZ,
+    uint8_t type
+);
+
+/* Remove an island registry entry when its assembly is destroyed. */
+void terrainRemoveIslandAssembly(uint64_t assemblyId);
+
+/* Process fluid simulation's dirty-corner notifications. */
+void terrainProcessFluidMeshUpdates(void);
 
 #endif
