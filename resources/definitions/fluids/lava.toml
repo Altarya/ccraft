@@ -16,6 +16,7 @@
     flow_direction = -1
     gaseous = false
     damage_amount_on_swim = 150
+    flammability = 0
 [lighting]
     is_emissive = true
     light_source = [255, 100, 25, 8, 1.5]

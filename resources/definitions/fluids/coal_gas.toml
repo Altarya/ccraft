@@ -1,0 +1,62 @@
+[properties]
+    name = "ccraft:coalgas"
+    display_name = "Coal Gas"
+    can_be_stored = true
+    fluid_storage_level = 2
+    opacity = 0.25
+    tint = [155, 145, 125]
+    viscosity = 2
+    gravity_modifier = -0.15
+    slippery_modifier = 0.0
+    drag_modifier = 0.5
+    evaporation_time = 15.0
+    minimum_evaporation_amount = 1
+    evaporates_to_material = "ccraft:air"
+    evaporation_result = 0
+    flow_direction = 1
+    gaseous = true
+    damage_amount_on_swim = 2
+    flammability = 120
+[lighting]
+    is_emissive = false
+    light_source = [0, 0, 0, 0, 0]
+[faces]
+    texture = "resources/textures/fluids/coalgas.png"
+    texture_scale = 1.0
+    north = [0, 0, 0, false]
+    south = [0, 0, 0, false]
+    east = [0, 0, 0, false]
+    west = [0, 0, 0, false]
+    up = [0, 0, 0, false]
+    down = [0, 0, 0, false]
+[sounds]
+    break = ""
+    place = ""
+    interact = ""
+    swim = ""
+    flow = ""
+    ambient = ""
+    ambient_interval = 0.0
+    ambient_loop = ""
+    reverb = -1.0
+    muffle = 2.5
+[script]
+    script_path = ""
+    particle_definition = ""
+    on_tick = ""
+    on_load = ""
+    on_unload = ""
+    on_place = ""
+    on_break = ""
+    on_collide = ""
+    on_swim = ""
+    on_flow = ""
+    on_contact_with_fluid = ""
+    on_interact = ""
+    on_neighbour_change = ""
+    on_hour = ""
+    on_day = ""
+    on_week = ""
+    on_month = ""
+    on_year = ""
+    on_ambient_sound_interval = ""
