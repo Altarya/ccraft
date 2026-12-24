@@ -17,6 +17,8 @@
     gaseous = false
     damage_amount_on_swim = 150
     flammability = 0
+    source_replenish_fraction = 0.5
+    evaporation_amount = 500
 [lighting]
     is_emissive = true
     light_source = [255, 100, 25, 8, 1.5]

@@ -346,7 +346,7 @@ static bool fluidMoveListPush(
 static uint32_t fluidReservedIncoming(
     const FluidMoveList *moves,
     FluidCoord target,
-    FluidType type
+    uint8_t type
 ) {
     uint32_t reserved = 0;
 
@@ -366,7 +366,7 @@ static uint32_t fluidReservedIncoming(
 
 static bool fluidCanReceive(
     FluidCellRef *target,
-    FluidType type,
+    uint8_t type,
     uint16_t *capacity
 ) {
     if (!target || !capacity)
@@ -416,7 +416,7 @@ static bool fluidPlanMove(
     if (!source || voxelFluidIsEmpty(source->fluid))
         return false;
 
-    FluidType type = (FluidType)source->fluid.type;
+    uint8_t type = source->fluid.type;
 
     if (
         !source ||
@@ -632,7 +632,7 @@ static bool fluidApplyMove(
         return false;
     }
 
-    FluidType type = (FluidType)move->type;
+    uint8_t type = move->type;
 
     if (
         voxelFluidIsEmpty(source.fluid) ||
@@ -787,12 +787,19 @@ static void fluidReplenishSource(
     if (!cell || !voxelFluidIsSource(cell->fluid))
         return;
 
-    if (cell->fluid.type != FLUID_WATER)
+    const FluidDefinition *definition =
+        voxelFluidGetDefinition(cell->fluid.type);
+
+    if (!definition ||
+        definition->sourceReplenishFraction <= 0.0f) {
         return;
+    }
 
     uint16_t capacity = fluidGetCapacity(cell->block);
 
-    uint16_t target = capacity / 2;
+    uint16_t target = (uint16_t)lroundf(
+        capacity * definition->sourceReplenishFraction
+    );
 
     if (target > capacity)
         target = capacity;
@@ -802,6 +809,8 @@ static void fluidReplenishSource(
 
     FluidCell replenished = cell->fluid;
     replenished.amount = target;
+    replenished.evaporationTicks = 0;
+    replenished.flowTicks = 0;
 
     if (voxelCornerSetFluid(
         cell->corner,
@@ -900,7 +909,7 @@ static bool fluidUpdateEvaporation(
     }
 
     const FluidDefinition *definition =
-        voxelFluidGetDefinition((FluidType)fluid.type);
+        voxelFluidGetDefinition(fluid.type);
 
     if (
         !definition ||
@@ -1002,7 +1011,7 @@ static bool fluidAdvanceFlowTimer(FluidCellRef *cell)
         return false;
 
     const FluidDefinition *definition =
-        voxelFluidGetDefinition((FluidType)cell->fluid.type);
+        voxelFluidGetDefinition(cell->fluid.type);
 
     if (!definition || definition->viscosity <= 1)
         return true;

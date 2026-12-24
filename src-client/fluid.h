@@ -48,6 +48,7 @@ typedef struct {
     int8_t flowY;
     uint8_t viscosity;
     bool gaseous;
+    float sourceReplenishFraction;
 
     float evaporationTime;
     uint16_t minimumEvaporationAmount;

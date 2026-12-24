@@ -17,6 +17,8 @@
 	gaseous = false
 	damage_amount_on_swim = 0 #Damage done to entities that are immersed in the fluid
 	flammability = 0
+	source_replenish_fraction = 0.5
+	evaporation_amount = 0
 [lighting]
 	is_emissive = false #on makes the block texture glow
 	light_source = [0, 0, 0, 0, 0] #RGB then radius and falloff, applies to all directions in a circle

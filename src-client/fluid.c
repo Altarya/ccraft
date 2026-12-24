@@ -154,6 +154,18 @@ static bool fluidInitializeDefinition(
     out->viscosity = (uint8_t)viscosity;
     out->gaseous = fluidGetBool(properties, "gaseous", false);
 
+    out->sourceReplenishFraction = (float)fluidGetNumber(
+        properties,
+        "source_replenish_fraction",
+        0.5
+    );
+
+    if (out->sourceReplenishFraction < 0.0f)
+        out->sourceReplenishFraction = 0.0f;
+
+    if (out->sourceReplenishFraction > 1.0f)
+        out->sourceReplenishFraction = 1.0f;
+
     out->evaporationTime = (float)fluidGetNumber(
         properties, "evaporation_time", 0.0
     );
@@ -225,8 +237,19 @@ static bool fluidInitializeDefinition(
         out->evaporationBlock = target->id;
     }
 
-    /* A zero evaporationAmount preserves the current fluid amount. */
-    out->evaporationAmount = 0;
+    double evaporationAmount = fluidGetNumber(
+        properties,
+        "evaporation_amount",
+        0
+    );
+
+    if (evaporationAmount < 0)
+        evaporationAmount = 0;
+
+    if (evaporationAmount > UINT16_MAX)
+        evaporationAmount = UINT16_MAX;
+
+    out->evaporationAmount = (uint16_t)evaporationAmount;
 
     out->canBeStored =
         fluidGetBool(properties, "can_be_stored", true);

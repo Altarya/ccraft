@@ -9,7 +9,7 @@
     gravity_modifier = 0.2
     slippery_modifier = 0.9
     drag_modifier = 2.0
-    evaporation_time = 120.0
+    evaporation_time = -1.0
     minimum_evaporation_amount = 1
     evaporates_to_material = "ccraft:air"
     evaporation_result = 0
@@ -17,6 +17,8 @@
     gaseous = false
     damage_amount_on_swim = 0
     flammability = 100
+    source_replenish_fraction = 0
+    evaporation_amount = 0
 [lighting]
     is_emissive = false
     light_source = [0, 0, 0, 0, 0]
