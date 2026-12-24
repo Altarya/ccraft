@@ -37,6 +37,7 @@
 	interact = ""
 	swim = ""
 	flow = ""
+	collide = ""
 	ambient = "" #Plays at random intervals when player is nearby
 	ambient_interval = 0.0
 	ambient_loop = "" #Continuously plays when player is nearby

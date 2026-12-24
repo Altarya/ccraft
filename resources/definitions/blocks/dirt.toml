@@ -50,6 +50,8 @@
 	place = ""
 	interact = ""
 	ambient = ""
+	collide = ""
+    scrape = ""
 	ambient_interval = 0.0
 	ambient_loop = ""
 	reverb = -1.0

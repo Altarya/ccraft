@@ -51,6 +51,8 @@
 	place = ""
 	interact = ""
 	ambient = "" #Plays at random intervals when player is nearby
+	collide = ""
+    scrape = ""
 	ambient_interval = 0.0
 	ambient_loop = "" #Continuously plays when player is nearby
 	reverb = -5.0 #Negative numbers dampen sound positive means more echo/reverb

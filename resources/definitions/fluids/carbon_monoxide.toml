@@ -36,6 +36,7 @@
     interact = ""
     swim = ""
     flow = ""
+    collide = ""
     ambient = ""
     ambient_interval = 0.0
     ambient_loop = ""

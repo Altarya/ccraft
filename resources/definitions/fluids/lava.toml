@@ -53,6 +53,7 @@
     on_collide = ""
     on_swim = ""
     on_flow = ""
+    collide = ""
     on_contact_with_fluid = ""
     on_interact = ""
     on_neighbour_change = ""

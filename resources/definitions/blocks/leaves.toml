@@ -50,6 +50,8 @@
     break = ""
     place = ""
     interact = ""
+    collide = ""
+    scrape = ""
     ambient = ""
     ambient_interval = 0.0
     ambient_loop = ""
