@@ -1489,6 +1489,10 @@ static bool shouldRenderCubeFace(Block currentBlock, Block neighborBlock)
     const VoxelMaterial *neighbor =
         voxelGetMaterial(neighborBlock.type);
 
+    if (!current && !neighbor) {
+        return false;
+    }
+
     /* Opaque neighbours hide faces behind them. */
     if (neighbor->occludesOpaque)
         return false;

@@ -3,8 +3,8 @@
 #include "physics.h"
 #include "scene.h"
 #include "window.h"
-#include "corner.h"
 #include "player.h"
+#include "voxel_interaction.h"
 
 #include <malloc.h>
 
