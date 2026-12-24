@@ -2290,6 +2290,104 @@ static bool terrainLuaGenerateOverworldBlocks(
     return true;
 }
 
+
+static bool terrainLuaGenerateCloudCover(
+    TerrainWorkerContext *context,
+    const TerrainHeightCacheEntry *heightEntry,
+    const SkylandsNoiseBatch *skylandsBatch,
+    int64_t baseWorldX,
+    int64_t baseWorldY,
+    int64_t baseWorldZ,
+    bool skylandsActive,
+    uint8_t *output,
+    bool *outHasBlocks
+) {
+    if (
+        !context ||
+        !context->generatorLua ||
+        !heightEntry ||
+        !output ||
+        !outHasBlocks ||
+        (skylandsActive && !skylandsBatch)
+    ) {
+        return false;
+    }
+
+    lua_State *L = context->generatorLua;
+    const int stackBase = lua_gettop(L);
+
+    lua_getglobal(L, "terrainGenerateCloudCover");
+
+    if (!lua_isfunction(L, -1)) {
+        SDL_Log(
+            "Terrain worker %d has no terrainGenerateCloudCover Lua function.",
+            context->index
+        );
+
+        lua_settop(L, stackBase);
+        return false;
+    }
+
+    lua_pushlightuserdata(L, output);
+    lua_pushlightuserdata(L, heightEntry->cloudTopHeights);
+    lua_pushlightuserdata(L, heightEntry->cloudBottomHeights);
+
+    if (skylandsActive) {
+        lua_pushlightuserdata(L, skylandsBatch->scratch);
+        lua_pushlightuserdata(L, skylandsBatch->clouds);
+        lua_pushlightuserdata(L, skylandsBatch->continental);
+        lua_pushlightuserdata(L, skylandsBatch->detail);
+    }
+    else {
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushnil(L);
+        lua_pushnil(L);
+    }
+
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+
+    lua_pushinteger(L, CORNER_PAD);
+
+    lua_pushinteger(L, baseWorldX - CORNER_PAD);
+    lua_pushinteger(L, baseWorldY - CORNER_PAD);
+    lua_pushinteger(L, baseWorldZ - CORNER_PAD);
+
+    lua_pushinteger(L, baseWorldY);
+
+    lua_pushnumber(L, SKYLANDS_MIN_Y);
+    lua_pushnumber(L, SKYLANDS_MAX_Y);
+    lua_pushnumber(L, SKYLANDS_CENTER_Y);
+    lua_pushnumber(L, SKYLANDS_HALF_HEIGHT);
+
+    lua_pushnumber(L, SKYLANDS_CLOUD_BRIDGE_HEIGHT);
+    lua_pushnumber(L, SKYLANDS_CLOUD_BLEND_DISTANCE);
+    lua_pushnumber(L, SKYLANDS_DENSITY_SCALE);
+    lua_pushnumber(L, SKYLANDS_DENSITY_THRESHOLD);
+
+    lua_pushboolean(L, skylandsActive);
+
+    if (lua_pcall(L, 23, 1, 0) != LUA_OK) {
+        const char *error = lua_tostring(L, -1);
+
+        SDL_Log(
+            "Cloud-cover Lua error in worker %d: %s",
+            context->index,
+            error ? error : "unknown Lua error"
+        );
+
+        lua_settop(L, stackBase);
+        return false;
+    }
+
+    *outHasBlocks = lua_toboolean(L, -1) != 0;
+
+    lua_settop(L, stackBase);
+
+    return true;
+}
+
 static size_t terrainNoiseIndex2D(
     const TerrainNoiseBatch *batch,
     int64_t worldX,
@@ -3015,11 +3113,35 @@ static bool generateTerrainBlocks(
             terrainNoiseBatchDestroy(&noiseBatch);
             return false;
         }
+
+        /*
+        * Compose overworld terrain, cloud cover, and skylands in Lua.
+        */
+        bool hasGeneratedBlocks = false;
+
+        if (!terrainLuaGenerateCloudCover(
+            context,
+            heightEntry,
+            skylandsBatch,
+            baseWorldX,
+            baseWorldY,
+            baseWorldZ,
+            skylandsActive,
+            overworldTypes,
+            &hasGeneratedBlocks
+        )) {
+            SDL_free(overworldTypes);
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
+        }
+
+        hasBlocks = hasGeneratedBlocks;
     }
 
 
-    /*
-     * First pass: populate the entire padded block and fluid arrays.
+        /*
+     * Convert Lua's registry IDs into engine block storage.
+     * No terrain material IDs or names are known to C.
      */
     for (int z = -CORNER_PAD;
          z < CORNER_SIZE + CORNER_PAD;
@@ -3031,142 +3153,17 @@ static bool generateTerrainBlocks(
                  x < CORNER_SIZE + CORNER_PAD;
                  ++x) {
 
-                const int64_t worldX = baseWorldX + x;
-                const int64_t worldY = baseWorldY + y;
-                const int64_t worldZ = baseWorldZ + z;
-
-                const size_t heightIndex =
-                    (size_t)(z + CORNER_PAD) *
-                    TERRAIN_NOISE_GRID_SIZE +
-                    (size_t)(x + CORNER_PAD);
-
-                const int64_t height =
-                    heights[heightIndex];
-
-                const int64_t cloudTop =
-                    heightEntry->cloudTopHeights[heightIndex];
-
-                const int64_t cloudBottom =
-                    heightEntry->cloudBottomHeights[heightIndex];
-
                 const size_t index = CORNER_INDEX(
                     x + CORNER_PAD,
                     y + CORNER_PAD,
                     z + CORNER_PAD
                 );
 
-                uint8_t blockType = overworldTypes[index];
-
-                /*
-                * Cloud cover and skylands.
-                */
-                const float cloudCoreDensity =
-                    cloudCoverTerrainDensity(
-                        worldY,
-                        cloudTop,
-                        cloudBottom
-                    );
-
-                /*
-                * Outside the transition region, retain the original
-                * cloud-cover behavior.
-                */
-                if (!skylandsActive) {
-                    if (
-                        worldY >= cloudBottom &&
-                        worldY <= cloudTop
-                    ) {
-                        blockType = BLOCK_THICK_CLOUD;
-                    }
-                }
-                else {
-                    const float cloudBridgeDensity =
-                        cloudCoverBridgeDensity(
-                            skylandsBatch,
-                            worldX,
-                            worldY,
-                            worldZ,
-                            cloudTop
-                        );
-
-                    /*
-                    * First combine the solid cloud layer with its
-                    * upward-extending cloud formations.
-                    */
-                    const float cloudDensity = terrainSmoothMax(
-                        cloudCoreDensity,
-                        cloudBridgeDensity,
-                        SKYLANDS_CLOUD_BLEND_DISTANCE
-                    );
-
-                    /*
-                    * Convert skylands density to approximately the
-                    * same distance scale as the cloud density.
-                    */
-                    const float skylandsRawDensity =
-                        skylandsDensityCached(
-                            skylandsBatch,
-                            worldX,
-                            worldY,
-                            worldZ
-                        );
-
-                    const float skylandsFieldDensity =
-                        (
-                            skylandsRawDensity -
-                            SKYLANDS_DENSITY_THRESHOLD
-                        ) * SKYLANDS_DENSITY_SCALE;
-
-                    /*
-                    * Smoothly merge the two terrain fields.
-                    */
-                    const float combinedDensity = terrainSmoothMax(
-                        cloudDensity,
-                        skylandsFieldDensity,
-                        SKYLANDS_CLOUD_BLEND_DISTANCE
-                    );
-
-                    if (combinedDensity >= 0.0f) {
-                        /*
-                        * Preserve the original material identities
-                        * wherever one of the two fields dominates.
-                        */
-                        if (skylandsFieldDensity > 0.0f) {
-                            blockType = getSkylandsTerrainBlock(
-                                skylandsBatch,
-                                worldX,
-                                worldY,
-                                worldZ,
-                                skylandsRawDensity
-                            );
-                        }
-                        else if (
-                            cloudCoreDensity > cloudBridgeDensity &&
-                            cloudCoreDensity > 0.0f
-                        ) {
-                            blockType = BLOCK_THICK_CLOUD;
-                        }
-                        else {
-                            blockType = BLOCK_CLOUD;
-                        }
-                    }
-                }
-
-                /* Store the final terrain block. */
                 blocks[index] = voxelBlockCreate(
-                    (BlockType)blockType
+                    overworldTypes[index]
                 );
 
                 fluids[index] = (FluidCell){0};
-
-                if (
-                    x >= 0 && x < CORNER_SIZE &&
-                    y >= 0 && y < CORNER_SIZE &&
-                    z >= 0 && z < CORNER_SIZE
-                ) {
-                    if (blockType != BLOCK_AIR)
-                        hasBlocks = true;
-                }
             }
         }
     }
