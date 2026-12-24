@@ -17,6 +17,7 @@ function M.generate(
     detailPtr,
     width,
     height,
+    pad,
     originX,
     originY,
     originZ,

@@ -3068,12 +3068,10 @@ static bool generateTerrainBlocks(
         return false;
     }
 
-
     /*
-     * Skylands have their own 3D density batch.
-     * Only allocate it for corners intersecting the skylands layer.
-     */
-    
+    * Skylands have their own 3D density batch.
+    * Only allocate it for corners intersecting the skylands layer.
+    */
     SkylandsNoiseBatch *skylandsBatch = NULL;
 
     const int64_t cornerMinY =
@@ -3096,6 +3094,7 @@ static bool generateTerrainBlocks(
             );
 
             if (!skylandsBatch) {
+                SDL_free(overworldTypes);
                 terrainNoiseBatchDestroy(&noiseBatch);
                 return false;
             }
@@ -3110,37 +3109,38 @@ static bool generateTerrainBlocks(
             baseWorldY,
             baseWorldZ
         )) {
-            terrainNoiseBatchDestroy(&noiseBatch);
-            return false;
-        }
-
-        /*
-        * Compose cloud cover and skylands when applicable.
-        *
-        * This stage also checks whether the actual corner contains
-        * blocks. It must run even when skylands are inactive,
-        * otherwise ordinary overworld corners are reported empty.
-        */
-        bool hasGeneratedBlocks = false;
-
-        if (!terrainLuaGenerateCloudCover(
-            context,
-            heightEntry,
-            skylandsBatch,
-            baseWorldX,
-            baseWorldY,
-            baseWorldZ,
-            skylandsActive,
-            overworldTypes,
-            &hasGeneratedBlocks
-        )) {
             SDL_free(overworldTypes);
             terrainNoiseBatchDestroy(&noiseBatch);
             return false;
         }
-
-        hasBlocks = hasGeneratedBlocks;
     }
+
+    /*
+    * Always compose cloud cover and determine whether the
+    * actual corner contains blocks.
+    *
+    * Skylands noise is optional; ordinary overworld corners
+    * still need the cloud-cover stage's occupancy check.
+    */
+    bool hasGeneratedBlocks = false;
+
+    if (!terrainLuaGenerateCloudCover(
+        context,
+        heightEntry,
+        skylandsBatch,
+        baseWorldX,
+        baseWorldY,
+        baseWorldZ,
+        skylandsActive,
+        overworldTypes,
+        &hasGeneratedBlocks
+    )) {
+        SDL_free(overworldTypes);
+        terrainNoiseBatchDestroy(&noiseBatch);
+        return false;
+    }
+
+    hasBlocks = hasGeneratedBlocks;
 
 
     /*
