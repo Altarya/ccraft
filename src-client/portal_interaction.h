@@ -8,5 +8,6 @@
 bool portalInteractionPlaceTestPortal(const VoxelRayHit *hit, bool portalA);
 void portalInteractionReset(void);
 void createTestPortalPair();
+float portalSnapGridCoordinate(float value);
 
 #endif

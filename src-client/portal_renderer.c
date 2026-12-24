@@ -33,10 +33,6 @@ static PortalRenderTarget portalRenderTargets[PORTAL_RENDER_MAX];
 
 static GPUMesh portalSurfaceMesh;
 
-float portalSnapGridCoordinate(float value) {
-    return roundf(value - 0.5f) + 0.5f;
-}
-
 bool portalRendererGetEnteringObjectClipPlane(
     b3BodyId body,
     float radius,
@@ -535,7 +531,6 @@ static void portalRenderIncomingObjects(
         }
     }
 }
-
 
 void portalRendererShutdown(void)
 {

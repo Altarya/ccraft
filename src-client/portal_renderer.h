@@ -35,6 +35,4 @@ bool portalRendererGetEnteringObjectClipPlane(
     float plane[4]
 );
 
-float portalSnapGridCoordinate(float value);
-
 #endif

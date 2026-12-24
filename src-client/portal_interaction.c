@@ -190,6 +190,10 @@ static bool portalBuildPlacementTransform(
     return true;
 }
 
+float portalSnapGridCoordinate(float value) {
+    return roundf(value - 0.5f) + 0.5f;
+}
+
 bool portalInteractionPlaceTestPortal(
     const VoxelRayHit *hit,
     bool portalA
