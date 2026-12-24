@@ -49,6 +49,21 @@ enum {
     BOX_FACE_ALL    = (1u << 6) - 1u
 };
 
+bool isRegisteredBlockType(uint8_t type)
+{
+    return type != 0 &&
+        definitionGetBlock(
+            &voxelContentDefinitions,
+            type
+        ) != NULL;
+}
+
+static bool isRegisteredFluidType(uint8_t type)
+{
+    return type != 0 &&
+        voxelFluidGetDefinition(type) != NULL;
+}
+
 static float pointDistance(GeometryPoint a, GeometryPoint b)
 {
     float dx = b.x - a.x;
@@ -129,7 +144,7 @@ static VoxelFace getFaceFromNormal(GeometryPoint normal)
         : VOXEL_FACE_POS_Z;
 }
 
-static void getBlockColor(BlockType type, float *r, float *g, float *b)
+static void getBlockColor(uint8_t type, float *r, float *g, float *b)
 {
     /*switch (type) {
         case BLOCK_GRASS:
@@ -380,39 +395,54 @@ static bool materialsShareGreedyFace(
 }
 
 static void buildGreedyMaterialKeys(
-    uint8_t keys[BLOCK_TYPE_COUNT][VOXEL_FACE_COUNT],
+    uint8_t keys[UINT8_MAX + 1u][VOXEL_FACE_COUNT],
     bool collidableOnly
 ) {
-    for (uint8_t type = BLOCK_AIR + 1;
-         type < BLOCK_TYPE_COUNT;
-         ++type) {
+    const size_t blockCount =
+        voxelContentDefinitions.blockCount;
 
+    memset(
+        keys,
+        0,
+        (UINT8_MAX + 1u) * VOXEL_FACE_COUNT
+    );
+
+    for (
+        uint16_t type = 1;
+        type < blockCount;
+        ++type
+    ) {
         const VoxelMaterial *material =
-            voxelGetMaterial((BlockType)type);
+            voxelGetMaterial((uint8_t)type);
+
+        if (!material)
+            continue;
 
         for (int face = 0; face < VOXEL_FACE_COUNT; ++face) {
-            keys[type][face] = type;
+            keys[type][face] = (uint8_t)type;
 
-            /*
-             * Collision geometry does not need texture matching.
-             * Keep its existing block-type grouping.
-             */
             if (collidableOnly)
                 continue;
 
-            for (uint8_t candidate = BLOCK_AIR + 1;
-                 candidate < type;
-                 ++candidate) {
-
+            for (
+                uint16_t candidate = 1;
+                candidate < type;
+                ++candidate
+            ) {
                 const VoxelMaterial *other =
-                    voxelGetMaterial((BlockType)candidate);
+                    voxelGetMaterial((uint8_t)candidate);
+
+                if (!other)
+                    continue;
 
                 if (materialsShareGreedyFace(
                     material,
                     other,
                     (VoxelFace)face
                 )) {
-                    keys[type][face] = keys[candidate][face];
+                    keys[type][face] =
+                        keys[candidate][face];
+
                     break;
                 }
             }
@@ -941,7 +971,7 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
 
     memset(out, 0, sizeof(*out));
 
-    if (block.type <= BLOCK_AIR || block.type >= BLOCK_TYPE_COUNT)
+    if (!isRegisteredBlockType(block.type))
         return true;
 
     if (block.shape >= BLOCK_SHAPE_COUNT ||
@@ -957,7 +987,7 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
     GeometryBuilder builder = {0};
 
     const VoxelMaterial *material =
-        voxelGetMaterial((BlockType)block.type);
+        voxelGetMaterial(block.type);
 
     builder.alpha = material->opacity;
 
@@ -1175,8 +1205,7 @@ bool voxelBuildBlockGeometry(Block block, VoxelGeometry *out)
 bool voxelBlockHasCollision(Block block)
 {
     if (
-        block.type <= BLOCK_AIR ||
-        block.type >= BLOCK_TYPE_COUNT
+        !isRegisteredBlockType(block.type)
     ) {
         return false;
     }
@@ -1184,19 +1213,13 @@ bool voxelBlockHasCollision(Block block)
     if (block.shape == BLOCK_SHAPE_CROSS)
         return false;
 
-    if(!(BlockType)block.type) {
-        SDL_Log("Got invalid block type! On has collision check");
-        return false;
-    }
-
-    return voxelGetMaterial((BlockType)block.type)->collidable;
+    return voxelGetMaterial(block.type)->collidable;
 }
 
 static bool isFullCube(Block block)
 {
     return
-        block.type > BLOCK_AIR &&
-        block.type < BLOCK_TYPE_COUNT &&
+        !isRegisteredBlockType(block.type) &&
         block.shape == BLOCK_SHAPE_CUBE &&
         block.width == BLOCK_MAX_DIMENSION &&
         block.height == BLOCK_MAX_DIMENSION &&
@@ -1206,7 +1229,7 @@ static bool isFullCube(Block block)
 static bool isFullOccludingCube(Block block)
 {
     return isFullCube(block) &&
-        voxelGetMaterial((BlockType)block.type)->occludesOpaque;
+        voxelGetMaterial(block.type)->occludesOpaque;
 }
 
 static bool slabFaceOccludedBySlab(
@@ -1222,10 +1245,8 @@ static bool slabFaceOccludedBySlab(
     }
 
     if (
-        current.type <= BLOCK_AIR ||
-        current.type >= BLOCK_TYPE_COUNT ||
-        neighbor.type <= BLOCK_AIR ||
-        neighbor.type >= BLOCK_TYPE_COUNT
+        !isRegisteredBlockType(current.type) ||
+        !isRegisteredBlockType(neighbor.type)
     ) {
         return false;
     }
@@ -1304,10 +1325,10 @@ static bool slabFaceOccludedBySlab(
     }
 
     const VoxelMaterial *currentMaterial =
-        voxelGetMaterial((BlockType)current.type);
+        voxelGetMaterial(current.type);
 
     const VoxelMaterial *neighborMaterial =
-        voxelGetMaterial((BlockType)neighbor.type);
+        voxelGetMaterial(neighbor.type);
 
     if (neighborMaterial->occludesOpaque)
         return true;
@@ -1336,8 +1357,7 @@ static bool blockTopFaceOccluded(
     ];
 
     if (
-        neighbor.type <= BLOCK_AIR ||
-        neighbor.type >= BLOCK_TYPE_COUNT
+        !isRegisteredBlockType(neighbor.type)
     ) {
         return false;
     }
@@ -1346,10 +1366,10 @@ static bool blockTopFaceOccluded(
         return false;
 
     const VoxelMaterial *currentMaterial =
-        voxelGetMaterial((BlockType)current.type);
+        voxelGetMaterial(current.type);
 
     const VoxelMaterial *neighborMaterial =
-        voxelGetMaterial((BlockType)neighbor.type);
+        voxelGetMaterial(neighbor.type);
 
     if (neighborMaterial->occludesOpaque)
         return true;
@@ -1464,10 +1484,10 @@ static bool shouldRenderCubeFace(Block currentBlock, Block neighborBlock)
         return true;
 
     const VoxelMaterial *current =
-        voxelGetMaterial((BlockType)currentBlock.type);
+        voxelGetMaterial(currentBlock.type);
 
     const VoxelMaterial *neighbor =
-        voxelGetMaterial((BlockType)neighborBlock.type);
+        voxelGetMaterial(neighborBlock.type);
 
     /* Opaque neighbours hide faces behind them. */
     if (neighbor->occludesOpaque)
@@ -1603,7 +1623,7 @@ static void emitGreedySlabTopFace(
     );
 
     const VoxelMaterial *material =
-        voxelGetMaterial((BlockType)blockType);
+        voxelGetMaterial(blockType);
     
     builder->alpha = material->opacity;
 
@@ -1745,7 +1765,7 @@ static void emitGreedyCubeFace(
     }
 
     const VoxelMaterial *material =
-        voxelGetMaterial((BlockType)blockType);
+        voxelGetMaterial(blockType);
 
     VoxelFace face;
 
@@ -1791,7 +1811,7 @@ static void buildGreedyCubeFaces(
     uint8_t mask[CORNER_SIZE * CORNER_SIZE];
 
     uint8_t materialKeys[
-        BLOCK_TYPE_COUNT
+        UINT8_MAX + 1u
     ][VOXEL_FACE_COUNT];
 
     buildGreedyMaterialKeys(
@@ -1844,7 +1864,7 @@ static void buildGreedyCubeFaces(
                             continue;
 
                         const VoxelMaterial *material =
-                            voxelGetMaterial((BlockType)block.type);
+                            voxelGetMaterial(block.type);
                         if (!material) {
                             SDL_Log("Got invalid material! At building chunk greedy mesh");
                             continue;
@@ -1979,7 +1999,7 @@ static void buildGreedyCubeFaces(
                         }
 
                         const VoxelMaterial *material =
-                            voxelGetMaterial((BlockType)blockType);
+                            voxelGetMaterial(blockType);
 
                         VoxelFace face;
 
@@ -2036,7 +2056,7 @@ static void buildGreedySlabTopFaces(
     uint8_t mask[CORNER_SIZE * CORNER_SIZE];
 
     uint8_t materialKeys[
-        BLOCK_TYPE_COUNT
+        UINT8_MAX + 1u
     ][VOXEL_FACE_COUNT];
 
     buildGreedyMaterialKeys(
@@ -2057,8 +2077,7 @@ static void buildGreedySlabTopFaces(
                     ];
 
                     if (
-                        block.type <= BLOCK_AIR ||
-                        block.type >= BLOCK_TYPE_COUNT ||
+                        !isRegisteredBlockType(block.type) ||
                         block.shape != BLOCK_SHAPE_SLAB ||
                         block.width != BLOCK_MAX_DIMENSION ||
                         block.depth != BLOCK_MAX_DIMENSION
@@ -2067,7 +2086,7 @@ static void buildGreedySlabTopFaces(
                     }
 
                     const VoxelMaterial *material =
-                        voxelGetMaterial((BlockType)block.type);
+                        voxelGetMaterial(block.type);
 
                     if (material->translucent != translucentBatch)
                         continue;
@@ -2173,7 +2192,7 @@ static void buildGreedySlabTopFaces(
                     }
 
                     const VoxelMaterial *material =
-                        voxelGetMaterial((BlockType)blockType);
+                        voxelGetMaterial(blockType);
 
                     uint8_t textureMode = collidableOnly
                         ? 0
@@ -2364,7 +2383,7 @@ static bool voxelBuildMeshInternal(
                 }
 
                 const VoxelMaterial *material =
-                    voxelGetMaterial((BlockType)block.type);
+                    voxelGetMaterial(block.type);
 
                 if (!buildRenderMesh && !material->collidable)
                     continue;
@@ -2775,7 +2794,7 @@ bool voxelBuildFluidSpace(
      * Invalid blocks are treated as completely obstructing.
      */
     if (
-        block.type >= BLOCK_TYPE_COUNT ||
+        !isRegisteredBlockType(block.type) ||
         block.shape >= BLOCK_SHAPE_COUNT ||
         block.rotation >= BLOCK_ROT_COUNT ||
         block.width > BLOCK_MAX_DIMENSION ||
@@ -3060,14 +3079,14 @@ bool voxelBuildFluidCellOccupancy(
         return true;
 
     if (
-        fluid.type >= FLUID_TYPE_COUNT ||
+        !isRegisteredFluidType(fluid.type) ||
         fluid.amount > FLUID_MAX_AMOUNT
     ) {
         return false;
     }
 
     const FluidDefinition *definition =
-        voxelFluidGetDefinition((FluidType)fluid.type);
+        voxelFluidGetDefinition(fluid.type);
 
     if (!definition)
         return false;
@@ -3873,7 +3892,7 @@ static bool fluidNeighborMatches(
     int x,
     int y,
     int z,
-    FluidType type
+    uint8_t type
 ) {
     FluidCell neighbor = fluids[
         CORNER_BLOCK_INDEX(x, y, z)
@@ -4009,9 +4028,8 @@ static const uint8_t *fluidGetOcclusionMask(
     const size_t maskSize = grid * grid;
 
     if (
-        block.type <= BLOCK_AIR ||
-        block.type >= BLOCK_TYPE_COUNT ||
-        !voxelGetMaterial((BlockType)block.type)->occludesOpaque
+        !isRegisteredBlockType(block.type) || 
+        !voxelGetMaterial(block.type)->occludesOpaque
     ) {
         memset(fallback, 0, maskSize);
         return fallback;
@@ -4232,7 +4250,7 @@ static bool buildFluidCellSurface(
     int cellX,
     int cellY,
     int cellZ,
-    FluidType type,
+    uint8_t type,
     bool gaseous
 ) {
     float top[VOXEL_FLUID_MESH_GRID_SIZE][VOXEL_FLUID_MESH_GRID_SIZE];
@@ -4863,8 +4881,7 @@ bool voxelBuildFluidMeshFromBlocksAndFluids(
                     continue;
 
                 if (
-                    fluid.type <= FLUID_NONE ||
-                    fluid.type >= FLUID_TYPE_COUNT ||
+                    !isRegisteredFluidType(fluid.type) ||
                     fluid.amount > FLUID_MAX_AMOUNT
                 ) {
                     goto fail;
@@ -4882,10 +4899,10 @@ bool voxelBuildFluidMeshFromBlocksAndFluids(
                     continue;
 
                 const FluidDefinition *definition =
-                    voxelFluidGetDefinition((FluidType)fluid.type);
+                    voxelFluidGetDefinition(fluid.type);
 
                 const VoxelFluidMaterial *material =
-                    voxelGetFluidMaterial((FluidType)fluid.type);
+                    voxelGetFluidMaterial(fluid.type);
 
                 if (!definition || !material)
                     goto fail;

@@ -7771,7 +7771,7 @@ static bool setTerrainBlock(
     int64_t worldZ,
     Block block
 ) {
-    if (block.type >= BLOCK_TYPE_COUNT ||
+    if (!isRegisteredBlockType(block.type) ||
         block.shape >= BLOCK_SHAPE_COUNT ||
         block.rotation >= BLOCK_ROT_COUNT ||
         block.width > BLOCK_MAX_DIMENSION ||

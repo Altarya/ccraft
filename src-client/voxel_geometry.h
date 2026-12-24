@@ -80,6 +80,7 @@ void voxelMaterialsShutdown(void);
 const VoxelFluidMaterial *voxelGetFluidMaterial(uint8_t type);
 bool voxelSetFluidMaterialTexture(uint8_t type, VoxelAtlasRect rect);
 const VoxelMaterial *voxelGetMaterial(uint8_t type);
+bool isRegisteredBlockType(uint8_t type);
 bool voxelSetMaterialOpacity(uint8_t type, float opacity);
 bool voxelSetMaterialFaceTexture(uint8_t type, VoxelFace face, VoxelAtlasRect rect);
 bool voxelSetMaterialFaceRotation(uint8_t type, VoxelFace face, uint8_t quarterTurns);

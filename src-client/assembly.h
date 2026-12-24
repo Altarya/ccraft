@@ -79,7 +79,7 @@ bool voxelAssemblySetBlock(
     int64_t x,
     int64_t y,
     int64_t z,
-    BlockType type
+    uint8_t type
 );
 
 /*

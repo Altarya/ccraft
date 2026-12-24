@@ -13,94 +13,9 @@ typedef struct {
 } AssemblyRegionKey;
 
 typedef struct {
-    float density;
-    bool collidable;
-    bool cancelsGravity;
-} BlockPhysicsProperties;
-
-typedef struct {
     PhysicsConvexHull hull;
     b3Vec3 *vertices;
 } AssemblyHullStorage;
-
-// Gameplay density values. These are relative values.
-static const BlockPhysicsProperties blockPhysicsProperties[BLOCK_TYPE_COUNT] = {
-    [BLOCK_AIR] = {
-        .density = 0.0f,
-        .collidable = false,
-        .cancelsGravity = false
-    },
-    [BLOCK_GRASS] = {
-        .density = 1.0f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_DIRT] = {
-        .density = 1.2f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_STONE] = {
-        .density = 2.5f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_CRYSTAL] = {
-        .density = 1.3f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_GLASS] = {
-        .density = 0.9f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_LANTERN] = {
-        .density = 0.8f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_LEAVES] = {
-        .density = 0.2f,
-        .collidable = false,
-        .cancelsGravity = false
-    },
-    [BLOCK_MARBLE] = {
-        .density = 2.0f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_PLANKS] = {
-        .density = 0.5f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_WOOD] = {
-        .density = 0.75f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_BEDROCK] = {
-        .density = 8.5f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_SAND] = {
-        .density = 1.6f,
-        .collidable = true,
-        .cancelsGravity = false
-    },
-    [BLOCK_CLOUD] = {
-        .density = 1.0f,
-        .collidable = true,
-        .cancelsGravity = true
-    },
-    [BLOCK_THICK_CLOUD] = {
-        .density = 1.0f,
-        .collidable = true,
-        .cancelsGravity = true
-    },
-};
 
 // --------------------------------------------------
 // Coordinate helpers
@@ -148,18 +63,30 @@ static int compareAssemblyRegions(
 
 static bool validBlock(Block block)
 {
-    if (block.type <= BLOCK_AIR ||
-        block.type >= BLOCK_TYPE_COUNT)
+    if (
+        block.type == 0 ||
+        !definitionGetBlock(
+            &voxelContentDefinitions,
+            block.type
+        )
+    ) {
         return false;
+    }
 
-    if (block.shape >= BLOCK_SHAPE_COUNT ||
-        block.rotation >= BLOCK_ROT_COUNT)
+    if (
+        block.shape >= BLOCK_SHAPE_COUNT ||
+        block.rotation >= BLOCK_ROT_COUNT
+    ) {
         return false;
+    }
 
-    if (block.width > BLOCK_MAX_DIMENSION ||
+    if (
+        block.width > BLOCK_MAX_DIMENSION ||
         block.height > BLOCK_MAX_DIMENSION ||
-        block.depth > BLOCK_MAX_DIMENSION)
+        block.depth > BLOCK_MAX_DIMENSION
+    ) {
         return false;
+    }
 
     return true;
 }
@@ -508,15 +435,20 @@ static bool buildCollisionGeometry(
         if (!validBlock(block))
             return false;
 
-        const BlockPhysicsProperties *properties =
-            &blockPhysicsProperties[block.type];
+        const VoxelMaterial *properties =
+            voxelGetMaterial(block.type);
+
+        if (!properties)
+            return false;
 
         if (properties->cancelsGravity)
             *hasCloudOut = true;
 
         if (properties->collidable &&
             voxelBlockHasCollision(block))
+        {
             ++collidableCount;
+        }
     }
 
     if (collidableCount == 0)
@@ -553,8 +485,11 @@ static bool buildCollisionGeometry(
     for (c_each(it, AssemblyBlockMap, assembly->blocks)) {
         Block block = it.ref->second;
 
-        const BlockPhysicsProperties *properties =
-            &blockPhysicsProperties[block.type];
+        const VoxelMaterial *properties =
+            voxelGetMaterial(block.type);
+
+        if (!properties)
+            goto fail;
 
         if (!properties->collidable ||
             !voxelBlockHasCollision(block))
@@ -948,10 +883,17 @@ bool voxelAssemblySetBlock(
     int64_t x,
     int64_t y,
     int64_t z,
-    BlockType type
+    uint8_t type
 ) {
-    if (type <= BLOCK_AIR || type >= BLOCK_TYPE_COUNT)
+    if (
+        !definitionGetBlock(
+            &voxelContentDefinitions,
+            type
+        ) ||
+        type == 0
+    ) {
         return false;
+    }
 
     return voxelAssemblySetBlockShape(
         assembly,
