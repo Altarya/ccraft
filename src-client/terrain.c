@@ -2193,6 +2193,84 @@ static bool terrainLuaGenerateCaveMasks(
     return true;
 }
 
+static bool terrainLuaGenerateOverworldBlocks(
+    TerrainWorkerContext *context,
+    const TerrainNoiseBatch *batch,
+    const TerrainHeightCacheEntry *heightEntry,
+    int64_t baseWorldY,
+    bool hasCaveMasks,
+    uint8_t *output
+) {
+    if (
+        !context ||
+        !context->generatorLua ||
+        !batch ||
+        !heightEntry ||
+        !output
+    ) {
+        return false;
+    }
+
+    lua_State *L = context->generatorLua;
+
+    lua_getglobal(L, "terrainGenerateOverworldBlocks");
+
+    if (!lua_isfunction(L, -1)) {
+        SDL_Log(
+            "Terrain worker %d has no terrainGenerateOverworldBlocks Lua function.",
+            context->index
+        );
+
+        lua_pop(L, 1);
+        return false;
+    }
+
+    const size_t volume =
+        (size_t)TERRAIN_NOISE_GRID_SIZE *
+        (size_t)batch->caveHeight *
+        (size_t)TERRAIN_NOISE_GRID_SIZE;
+
+    const uint8_t *tunnelMask = NULL;
+    const uint8_t *cavernMask = NULL;
+
+    if (hasCaveMasks) {
+        tunnelMask = (const uint8_t *)batch->scratch;
+        cavernMask = tunnelMask + volume;
+    }
+
+    lua_pushlightuserdata(L, (void *)heightEntry->heights);
+    lua_pushlightuserdata(L, (void *)tunnelMask);
+    lua_pushlightuserdata(L, (void *)cavernMask);
+    lua_pushlightuserdata(L, output);
+
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, baseWorldY - CORNER_PAD);
+
+    lua_pushinteger(L, TERRAIN_SEA_LEVEL);
+    lua_pushinteger(L, TERRAIN_DIRT_DEPTH);
+    lua_pushinteger(L, TERRAIN_BEACH_DEPTH);
+
+    lua_pushinteger(L, batch->caveMinY);
+    lua_pushinteger(L, batch->caveHeight);
+    lua_pushboolean(L, hasCaveMasks);
+
+    if (lua_pcall(L, 13, 0, 0) != LUA_OK) {
+        const char *error = lua_tostring(L, -1);
+
+        SDL_Log(
+            "Terrain overworld Lua error in worker %d: %s",
+            context->index,
+            error ? error : "unknown Lua error"
+        );
+
+        lua_pop(L, 1);
+        return false;
+    }
+
+    return true;
+}
+
 static size_t terrainNoiseIndex2D(
     const TerrainNoiseBatch *batch,
     int64_t worldX,
@@ -2394,82 +2472,6 @@ static TerrainHeightCacheEntry *terrainHeightCacheAcquire(
     selected->lastUse = ++cache->clock;
 
     return selected;
-}
-
-// --------------------------------------------------
-// Procedural terrain block lookup
-// --------------------------------------------------
-
-static uint8_t getGeneratedTerrainBlock(
-    int64_t worldX,
-    int64_t worldY,
-    int64_t worldZ,
-    int64_t terrainHeight,
-    const TerrainNoiseBatch *noiseBatch
-) {
-    uint8_t blockType;
-
-    if (worldY > terrainHeight)
-        return BLOCK_AIR;
-
-    const bool beach =
-        terrainHeight <= TERRAIN_SEA_LEVEL + TERRAIN_BEACH_DEPTH;
-
-    if (worldY == terrainHeight) {
-        blockType = beach ? BLOCK_SAND : BLOCK_GRASS;
-    }
-    else if (
-        beach &&
-        worldY >= terrainHeight - TERRAIN_BEACH_DEPTH
-    ) {
-        blockType = BLOCK_SAND;
-    }
-    else if (worldY >= terrainHeight - TERRAIN_DIRT_DEPTH) {
-        blockType = BLOCK_DIRT;
-    }
-    else {
-        blockType = BLOCK_STONE;
-    }
-
-    const int64_t depth = terrainHeight - worldY;
-
-    const bool isTopSoil =
-        blockType == BLOCK_DIRT ||
-        blockType == BLOCK_GRASS;
-
-    if (
-        (blockType == BLOCK_STONE || isTopSoil) &&
-        depth >= CAVE_MINIMUM_DEPTH &&
-        noiseBatch &&
-        noiseBatch->caveNoiseReady
-    ) {
-        const size_t index = terrainNoiseIndex3D(
-            noiseBatch,
-            worldX,
-            worldY,
-            worldZ
-        );
-
-        const size_t volume =
-            (size_t)TERRAIN_NOISE_GRID_SIZE *
-            (size_t)noiseBatch->caveHeight *
-            (size_t)TERRAIN_NOISE_GRID_SIZE;
-
-        const uint8_t *tunnelMask =
-            (const uint8_t *)noiseBatch->scratch;
-
-        const uint8_t *cavernMask =
-            tunnelMask + volume;
-
-        if (
-            tunnelMask[index] ||
-            (!isTopSoil && cavernMask[index])
-        ) {
-            return BLOCK_AIR;
-        }
-    }
-
-    return blockType;
 }
 
 /*
@@ -2921,6 +2923,34 @@ static bool generateTerrainBlocks(
         }
     }
 
+    /*
+     * Generate overworld materials in Lua.
+     *
+     * The output contains one registry block ID per voxel
+     * in the complete padded corner.
+     */
+    uint8_t *overworldTypes = SDL_malloc(
+        CORNER_PADDED_VOLUME * sizeof(uint8_t)
+    );
+
+    if (!overworldTypes) {
+        terrainNoiseBatchDestroy(&noiseBatch);
+        return false;
+    }
+
+    if (!terrainLuaGenerateOverworldBlocks(
+        context,
+        &noiseBatch,
+        heightEntry,
+        baseWorldY,
+        hasCaveEligibleTerrain,
+        overworldTypes
+    )) {
+        SDL_free(overworldTypes);
+        terrainNoiseBatchDestroy(&noiseBatch);
+        return false;
+    }
+
 
     /*
      * Skylands have their own 3D density batch.
@@ -3000,15 +3030,13 @@ static bool generateTerrainBlocks(
                 const int64_t cloudBottom =
                     heightEntry->cloudBottomHeights[heightIndex];
 
-                uint8_t blockType = getGeneratedTerrainBlock(
-                    worldX,
-                    worldY,
-                    worldZ,
-                    height,
-                    hasCaveEligibleTerrain
-                        ? &noiseBatch
-                        : NULL
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
                 );
+
+                uint8_t blockType = overworldTypes[index];
 
                 /*
                 * Cloud cover and skylands.
@@ -3105,12 +3133,6 @@ static bool generateTerrainBlocks(
                     }
                 }
 
-                const size_t index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    y + CORNER_PAD,
-                    z + CORNER_PAD
-                );
-
                 /* Store the final terrain block. */
                 blocks[index] = voxelBlockCreate(
                     (BlockType)blockType
@@ -3129,6 +3151,9 @@ static bool generateTerrainBlocks(
             }
         }
     }
+
+    SDL_free(overworldTypes);
+    overworldTypes = NULL;
 
     /*
     * Skylands cloud formations.
