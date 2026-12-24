@@ -9,6 +9,7 @@
 #include "sound.h"
 #include "xxhashtable.h"
 #include "voxel_atlas.h"
+#include "definition_loader.h"
 
 void *RmlRender;
 
@@ -70,6 +71,13 @@ int main(int32_t _argc, char** _argv) {
         debugSetup();
 
         startLuaEngine();
+
+        if (!definitionRegistryLoadDefaults(&voxelContentDefinitions)) {
+            SDL_Log("Failed to load voxel content definitions.");
+            definitionRegistryShutdown(&voxelContentDefinitions);
+            SDL_Quit();
+            return -1;
+        }
 
         RmlRender = NULL;
 
@@ -239,6 +247,7 @@ int main(int32_t _argc, char** _argv) {
         rendererDestroyMesh(&planeGPU);
         rendererDestroyTexture(&testTexture);
         voxelAtlasShutdown();
+        definitionRegistryShutdown(&voxelContentDefinitions);
 
         rendererShutdown();
         bgfx_shutdown();
