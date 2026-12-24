@@ -33,4 +33,6 @@ void setupScenes();
 void scenePortalUnregisterRenderable(b3BodyId body);
 const char *sceneGetSelectedMaterialName(bool *isFluid);
 
+bool scenePortalGetEnteringObjectClipPlane(b3BodyId body, float radius, float plane[4]);
+
 #endif
