@@ -38,4 +38,10 @@ bool physicsGetBodyMass(b3BodyId bodyId, float *mass);
 b3BodyId physicsCreateDynamicCompoundHulls(b3Pos position, const PhysicsConvexHull *hulls, size_t hullCount, float gravityScale);
 b3BodyId physicsCreateDynamicCompound(b3Pos position, const PhysicsBox *boxes, size_t boxCount, const PhysicsConvexHull *hulls, size_t hullCount, float gravityScale);
 
+bool physicsTestSceneCreate(void);
+void physicsTestSceneDestroy(void);
+bool physicsTestSceneIsInitialized(void);
+void physicsTestSceneRender(bgfx_view_id_t view);
+void physicsTestSceneThrowCube(void);
+
 #endif

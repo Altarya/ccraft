@@ -80,22 +80,6 @@ static bool portalRenderingInit(void);
 static void portalRenderingShutdown(void);
 static void portalRenderingRender(void);
 
-static b3BodyId physicsTestPlatformBody = {0};
-static b3BodyId physicsTestBodies[6] = {0};
-static GPUMesh physicsTestMeshes[8];
-
-static bool physicsTestMeshReady[5] = { false };
-static bool physicsTestSceneInitialized = false;
-
-static vec3 physicsTestPlatformPosition = {
-    0.0f, 0.0f, 0.0f
-};
-
-#define MAX_THROWN_CUBES 256
-
-static b3BodyId thrownCubes[MAX_THROWN_CUBES] = {0};
-static int thrownCubeCount = 0;
-
 const char *sceneGetSelectedMaterialName(bool *isFluid)
 {
     if (isFluid)
@@ -148,334 +132,6 @@ const char *sceneGetSelectedMaterialName(bool *isFluid)
 
 static void setScene(gameStateList _scene) {
     gameState = _scene;
-}
-
-static void destroyPhysicsTestScene(void) {
-    for (int i = 0; i < 3; ++i) {
-        if (b3Body_IsValid(physicsTestBodies[i]))
-            physicsDestroyBody(physicsTestBodies[i]);
-
-        physicsTestBodies[i] = b3_nullBodyId;
-    }
-
-    if (b3Body_IsValid(physicsTestPlatformBody))
-        physicsDestroyBody(physicsTestPlatformBody);
-
-    physicsTestPlatformBody = b3_nullBodyId;
-
-    for (int i = 0; i < 5; ++i) {
-        if (physicsTestMeshReady[i]) {
-            rendererDestroyMesh(&physicsTestMeshes[i]);
-            physicsTestMeshReady[i] = false;
-        }
-    }
-
-    for (int i = 0; i < thrownCubeCount; ++i) {
-        if (b3Body_IsValid(thrownCubes[i]))
-            physicsDestroyBody(thrownCubes[i]);
-
-        thrownCubes[i] = b3_nullBodyId;
-    }
-
-    thrownCubeCount = 0;
-    physicsTestSceneInitialized = false;
-}
-
-static bool uploadPhysicsTestMesh(int index, Mesh *mesh) {
-    if (!mesh)
-        return false;
-
-    bool success = rendererUploadMesh(
-        &physicsTestMeshes[index],
-        mesh
-    );
-
-    primitiveDestroy(mesh);
-
-    if (success)
-        physicsTestMeshReady[index] = true;
-
-    return success;
-}
-
-static bool createPhysicsTestScene(void) {
-    if (physicsTestSceneInitialized)
-        return true;
-
-    physicsTestPlatformBody = b3_nullBodyId;
-
-    for (int i = 0; i < 3; ++i)
-        physicsTestBodies[i] = b3_nullBodyId;
-
-    vec3 forward = {
-        camera.direction[0],
-        0.0f,
-        camera.direction[2]
-    };
-
-    if (glm_vec3_norm(forward) < 0.001f) {
-        glm_vec3_copy(
-            (vec3){ 0.0f, 0.0f, -1.0f },
-            forward
-        );
-    }
-
-    glm_vec3_normalize(forward);
-
-    vec3 right = {
-        -forward[2],
-        0.0f,
-        forward[0]
-    };
-
-    glm_vec3_scale(
-        forward,
-        7.0f,
-        physicsTestPlatformPosition
-    );
-
-    glm_vec3_add(
-        physicsTestPlatformPosition,
-        camera.position,
-        physicsTestPlatformPosition
-    );
-
-    physicsTestPlatformPosition[1] =
-        camera.position[1] + 2.5f;
-
-    const float platformWidth = 15.0f;
-    const float platformDepth = 8.0f;
-
-    Mesh platform = primitivePlane(
-        platformWidth,
-        platformDepth,
-        (vec4){ 1.0f, 0.15f, 0.65f, 1.0f }
-    );
-
-    if (!uploadPhysicsTestMesh(0, &platform))
-        goto fail;
-
-    physicsTestPlatformBody = physicsCreateStaticPlane(
-        (b3Pos){
-            physicsTestPlatformPosition[0],
-            physicsTestPlatformPosition[1],
-            physicsTestPlatformPosition[2]
-        },
-        platformWidth,
-        platformDepth
-    );
-
-    if (!b3Body_IsValid(physicsTestPlatformBody))
-        goto fail;
-
-    vec3 objectPosition;
-
-    glm_vec3_scale(right, -2.5f, objectPosition);
-    glm_vec3_add(
-        objectPosition,
-        physicsTestPlatformPosition,
-        objectPosition
-    );
-    objectPosition[1] += 8.0f;
-
-    float cubeHalf = 0.5f;
-    physicsTestBodies[0] = physicsCreateDynamicBox(
-        (b3Pos){
-            objectPosition[0],
-            objectPosition[1],
-            objectPosition[2]
-        },
-        (b3Vec3){ cubeHalf, cubeHalf, cubeHalf },
-        1.0f
-    );
-
-    if (!b3Body_IsValid(physicsTestBodies[0]))
-        goto fail;
-
-    physicsTestBodies[3] = physicsCreateDynamicBox(
-        (b3Pos){
-            objectPosition[0]+0.75f+0.5f+0.25f+0.3f,
-            objectPosition[1],
-            objectPosition[2]
-        },
-        (b3Vec3){ cubeHalf*0.25f, cubeHalf*0.25f, cubeHalf*0.25f },
-        1.0f
-    );
-
-    if (!b3Body_IsValid(physicsTestBodies[3]))
-        goto fail;
-
-    physicsTestBodies[4] = physicsCreateDynamicBox(
-        (b3Pos){
-            objectPosition[0]+0.75f+0.5f+0.1f,
-            objectPosition[1],
-            objectPosition[2]
-        },
-        (b3Vec3){ cubeHalf*0.5f, cubeHalf*0.5f, cubeHalf*0.5f },
-        1.0f
-    );
-
-    if (!b3Body_IsValid(physicsTestBodies[3]))
-        goto fail;
-
-    physicsTestBodies[5] = physicsCreateDynamicBox(
-        (b3Pos){
-            objectPosition[0]+0.75f,
-            objectPosition[1],
-            objectPosition[2]
-        },
-        (b3Vec3){ cubeHalf*0.75f, cubeHalf*0.75f, cubeHalf*0.75f },
-        1.0f
-    );
-
-    if (!b3Body_IsValid(physicsTestBodies[3]))
-        goto fail;
-
-    glm_vec3_copy(
-        physicsTestPlatformPosition,
-        objectPosition
-    );
-    objectPosition[1] += 5.0f;
-
-    physicsTestBodies[1] = physicsCreateDynamicSphere(
-        (b3Pos){
-            objectPosition[0],
-            objectPosition[1],
-            objectPosition[2]
-        },
-        0.5f,
-        1.0f
-    );
-
-    if (!b3Body_IsValid(physicsTestBodies[1]))
-        goto fail;
-
-    glm_vec3_scale(right, 2.5f, objectPosition);
-    glm_vec3_add(
-        objectPosition,
-        physicsTestPlatformPosition,
-        objectPosition
-    );
-    objectPosition[1] += 6.0f;
-
-    physicsTestBodies[2] = physicsCreateDynamicCapsule(
-        (b3Pos){
-            objectPosition[0],
-            objectPosition[1],
-            objectPosition[2]
-        },
-        0.4f,
-        0.6f,
-        1.0f
-    );
-
-    if (!b3Body_IsValid(physicsTestBodies[2]))
-        goto fail;
-
-    Mesh cube = primitiveCube(
-        1.0f,
-        (vec4){ 1.0f, 0.45f, 0.1f, 1.0f }
-    );
-
-    Mesh cube3 = primitiveCube(
-        0.5f/2.0f,
-        (vec4){ 1.0f, 0.75f, 0.5f, 1.0f }
-    );
-
-    Mesh cube4 = primitiveCube(
-        0.5f,
-        (vec4){ 1.0f, 0.95f, 0.8f, 1.0f }
-    );
-
-    Mesh cube5 = primitiveCube(
-        0.75f,
-        (vec4){ 0.5f, 1.0f, 0.9f, 1.0f }
-    );
-
-    if (!uploadPhysicsTestMesh(1, &cube))
-        goto fail;
-
-    Mesh sphere = primitiveSphere(
-        0.5f,
-        24,
-        16,
-        (vec4){ 0.1f, 0.75f, 1.0f, 1.0f }
-    );
-
-    if (!uploadPhysicsTestMesh(2, &sphere))
-        goto fail;
-
-    Mesh capsule = primitiveCapsule(
-        0.4f,
-        0.6f,
-        24,
-        8,
-        (vec4){ 0.3f, 1.0f, 0.3f, 1.0f }
-    );
-
-    if (!uploadPhysicsTestMesh(3, &capsule))
-        goto fail;
-
-    Mesh cube2 = primitiveCube(
-        1.0f,
-        (vec4){ 1.0f, 1.0f, 1.0f, 1.0f }
-    );
-
-    if (!uploadPhysicsTestMesh(4, &cube2))
-        goto fail;
-
-    if (!uploadPhysicsTestMesh(5, &cube3))
-        goto fail;
-
-    if (!uploadPhysicsTestMesh(6, &cube4))
-        goto fail;
-
-    if (!uploadPhysicsTestMesh(7, &cube5))
-        goto fail;
-
-    physicsTestSceneInitialized = true;
-
-    SDL_Log("Physics test scene created.");
-
-    return true;
-
-fail:
-    SDL_Log("Failed to create physics test scene.");
-    destroyPhysicsTestScene();
-    return false;
-}
-
-static void throwCubeFromCamera(void) {
-    if (!physicsTestSceneInitialized)
-        return;
-
-    b3Pos origin = {
-        camera.position[0],
-        camera.position[1],
-        camera.position[2]
-    };
-
-    b3Vec3 direction = {
-        camera.direction[0],
-        camera.direction[1],
-        camera.direction[2]
-    };
-
-    b3BodyId cube = physicsThrowCube(origin, direction);
-
-    if (!b3Body_IsValid(cube))
-        return;
-
-    if (thrownCubeCount >= MAX_THROWN_CUBES) {
-        physicsDestroyBody(thrownCubes[0]);
-
-        for (int i = 1; i < MAX_THROWN_CUBES; ++i)
-            thrownCubes[i - 1] = thrownCubes[i];
-
-        --thrownCubeCount;
-    }
-
-    thrownCubes[thrownCubeCount++] = cube;
 }
 
 bool scenePortalGetEnteringObjectClipPlane(
@@ -543,62 +199,6 @@ bool scenePortalGetEnteringObjectClipPlane(
     }
 
     return false;
-}
-
-static void renderPhysicsTestBody(
-    b3BodyId bodyId,
-    const GPUMesh *mesh,
-    GPUTexture *tex,
-    bgfx_view_id_t view
-) {
-    if (!b3Body_IsValid(bodyId) || !mesh)
-        return;
-
-    b3WorldTransform bodyTransform;
-
-    if (!physicsGetBodyTransform(bodyId, &bodyTransform))
-        return;
-
-    versor rotation = {
-        bodyTransform.q.v.x,
-        bodyTransform.q.v.y,
-        bodyTransform.q.v.z,
-        bodyTransform.q.s
-    };
-
-    mat4 transform;
-
-    glm_quat_mat4(rotation, transform);
-
-    transform[3][0] = (float)bodyTransform.p.x;
-    transform[3][1] = (float)bodyTransform.p.y;
-    transform[3][2] = (float)bodyTransform.p.z;
-
-    scenePortalRegisterRenderable(
-        bodyId,
-        mesh,
-        NULL,
-        tex,
-        1.0f
-    );
-
-    float clipPlane[4];
-
-    bool clippedEnteringObject =
-        view == GAME_VIEW &&
-        scenePortalGetEnteringObjectClipPlane(
-            bodyId,
-            1.0f,
-            clipPlane
-        );
-
-    if (clippedEnteringObject)
-        rendererSetPortalClipPlane(true, clipPlane);
-
-    rendererDrawMesh(mesh, basicProgram, view, transform, tex);
-
-    if (clippedEnteringObject)
-        rendererSetPortalClipPlane(false, NULL);
 }
 
 static void renderPortalSplitObjects(void)
@@ -932,7 +532,7 @@ static void gameUnload(void) {
     portalRenderableCount = 0;
     portalRenderableCapacity = 0;
 
-    destroyPhysicsTestScene();
+    physicsTestSceneDestroy();
     portalRenderingShutdown();
     physicsDestroy();
 
@@ -961,7 +561,7 @@ static void setupLoad(void) {
     if (loadingScreenDoc)
         setRmlDocDisplay(loadingScreenDoc, true);
 
-    if (!createPhysicsTestScene())
+    if (!physicsTestSceneCreate())
         SDL_Log("Physics test scene initialization failed.");
 
     if (!voxelAtlasInit()) {
@@ -1670,79 +1270,7 @@ void sceneRenderWorldPass(
     if (!theWorldInitialized || !renderCamera)
         return;
 
-    if (physicsTestSceneInitialized) {
-        vec3 rotation = { 0.0f, 0.0f, 0.0f };
-        vec3 scale = { 1.0f, 1.0f, 1.0f };
-
-        mat4 transform;
-
-        transformMesh(
-            transform,
-            physicsTestPlatformPosition,
-            rotation,
-            scale
-        );
-
-        rendererDrawMesh(
-            &physicsTestMeshes[0],
-            basicProgram,
-            view,
-            transform,
-            NULL
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[0],
-            &physicsTestMeshes[1],
-            NULL,
-            view
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[1],
-            &physicsTestMeshes[2],
-            NULL,
-            view
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[2],
-            &physicsTestMeshes[3],
-            NULL,
-            view
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[3],
-            &physicsTestMeshes[5],
-            NULL,
-            view
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[4],
-            &physicsTestMeshes[6],
-            NULL,
-            view
-        );
-
-        renderPhysicsTestBody(
-            physicsTestBodies[5],
-            &physicsTestMeshes[7],
-            NULL,
-            view
-        );
-
-        for (int i = 0; i < thrownCubeCount; ++i) {
-            renderPhysicsTestBody(
-                thrownCubes[i],
-                &physicsTestMeshes[4],
-                &testTexture,
-                view
-            );
-        }
-    }
-
+    physicsTestSceneRender(view);
     worldRendererRender(view, renderCamera);
 
     /*
@@ -2182,7 +1710,7 @@ static void inputGame(void *_event) {
             if (
                 event->button.button == SDL_BUTTON_LEFT && shiftHeld
             ) {
-                throwCubeFromCamera();
+                physicsTestSceneThrowCube();
                 break;
             }
 
