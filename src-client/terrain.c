@@ -2305,6 +2305,57 @@ static bool terrainLuaGenerateVegetation(
     return true;
 }
 
+static bool terrainLuaClassifyWaterColumns(
+    TerrainWorkerContext *context,
+    TerrainHeightCacheEntry *heightEntry
+) {
+    if (
+        !context ||
+        !context->generatorLua ||
+        !heightEntry
+    ) {
+        return false;
+    }
+
+    lua_State *L = context->generatorLua;
+    const int stackBase = lua_gettop(L);
+
+    lua_getglobal(L, "terrainClassifyWaterColumns");
+
+    if (!lua_isfunction(L, -1)) {
+        SDL_Log(
+            "Terrain worker %d has no terrainClassifyWaterColumns function.",
+            context->index
+        );
+
+        lua_settop(L, stackBase);
+        return false;
+    }
+
+    lua_pushlightuserdata(L, heightEntry->heights);
+    lua_pushlightuserdata(L, heightEntry->dynamicWaterColumns);
+
+    lua_pushinteger(L, TERRAIN_HEIGHT_CACHE_GRID_SIZE);
+    lua_pushinteger(L, 24);
+    lua_pushinteger(L, TERRAIN_SEA_LEVEL);
+
+    if (lua_pcall(L, 5, 0, 0) != LUA_OK) {
+        const char *error = lua_tostring(L, -1);
+
+        SDL_Log(
+            "Water-column Lua error in worker %d: %s",
+            context->index,
+            error ? error : "unknown Lua error"
+        );
+
+        lua_settop(L, stackBase);
+        return false;
+    }
+
+    lua_settop(L, stackBase);
+    return true;
+}
+
 static size_t terrainNoiseIndex2D(
     const TerrainNoiseBatch *batch,
     int64_t worldX,
@@ -2659,105 +2710,72 @@ typedef struct {
     bool valid;
 } TerrainFluidCapacityCacheEntry;
 
-/*
- * Classify connected underwater terrain columns.
- *
- * Small, enclosed components remain simulated.
- * Large components, and components touching the padded
- * heightmap boundary, are static.
- *
- * The padded boundary is important: it prevents a lake
- * crossing a corner boundary from being misclassified
- * as a small pond.
- */
-static void terrainClassifyWaterColumns(
-    const int64_t *heights,
-    bool *dynamicColumns
+static bool terrainLuaGenerateFluids(
+    TerrainWorkerContext *context,
+    const TerrainHeightCacheEntry *heightEntry,
+    const uint16_t *capacities,
+    const uint8_t *slabMask,
+    FluidCell *fluids,
+    int64_t baseWorldY,
+    bool *outHasFluids
 ) {
-    enum {
-        GRID = TERRAIN_HEIGHT_CACHE_GRID_SIZE,
-        PLANE = TERRAIN_HEIGHT_CACHE_GRID_PLANE
-    };
-
-    uint8_t visited[PLANE] = {0};
-    int queue[PLANE];
-
-    memset(dynamicColumns, 0, PLANE * sizeof(bool));
-
-    static const int8_t directions[4][2] = {
-        {-1,  0},
-        { 1,  0},
-        { 0, -1},
-        { 0,  1}
-    };
-
-    for (int start = 0; start < PLANE; ++start) {
-        if (visited[start])
-            continue;
-
-        if (heights[start] > TERRAIN_SEA_LEVEL) {
-            visited[start] = 1;
-            continue;
-        }
-
-        int head = 0;
-        int tail = 0;
-
-        bool touchesBoundary = false;
-
-        queue[tail++] = start;
-        visited[start] = 1;
-
-        while (head < tail) {
-            int index = queue[head++];
-
-            int x = index % GRID;
-            int z = index / GRID;
-
-            if (
-                x == 0 || x == GRID - 1 ||
-                z == 0 || z == GRID - 1
-            ) {
-                touchesBoundary = true;
-            }
-
-            for (int d = 0; d < 4; ++d) {
-                int nx = x + directions[d][0];
-                int nz = z + directions[d][1];
-
-                if (
-                    nx < 0 || nx >= GRID ||
-                    nz < 0 || nz >= GRID
-                ) {
-                    continue;
-                }
-
-                int neighbor = nz * GRID + nx;
-
-                if (visited[neighbor])
-                    continue;
-
-                visited[neighbor] = 1;
-
-                if (heights[neighbor] > TERRAIN_SEA_LEVEL)
-                    continue;
-
-                queue[tail++] = neighbor;
-            }
-        }
-
-        /*
-         * Only small components completely contained
-         * inside the padded heightmap are simulated.
-         */
-        if (
-            !touchesBoundary &&
-            tail <= TERRAIN_MAX_DYNAMIC_POND_COLUMNS
-        ) {
-            for (int i = 0; i < tail; ++i)
-                dynamicColumns[queue[i]] = true;
-        }
+    if (
+        !context ||
+        !context->generatorLua ||
+        !heightEntry ||
+        !capacities ||
+        !slabMask ||
+        !fluids ||
+        !outHasFluids
+    ) {
+        return false;
     }
+
+    lua_State *L = context->generatorLua;
+    const int stackBase = lua_gettop(L);
+
+    lua_getglobal(L, "terrainGenerateFluids");
+
+    if (!lua_isfunction(L, -1)) {
+        SDL_Log(
+            "Terrain worker %d has no terrainGenerateFluids function.",
+            context->index
+        );
+
+        lua_settop(L, stackBase);
+        return false;
+    }
+
+    lua_pushlightuserdata(L, fluids);
+    lua_pushlightuserdata(L, (void *)heightEntry->heights);
+    lua_pushlightuserdata(L, (void *)heightEntry->dynamicWaterColumns);
+    lua_pushlightuserdata(L, (void *)capacities);
+    lua_pushlightuserdata(L, (void *)slabMask);
+
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, CORNER_PAD);
+
+    lua_pushinteger(L, baseWorldY);
+    lua_pushinteger(L, TERRAIN_SEA_LEVEL);
+
+    if (lua_pcall(L, 10, 1, 0) != LUA_OK) {
+        const char *error = lua_tostring(L, -1);
+
+        SDL_Log(
+            "Fluid generation Lua error in worker %d: %s",
+            context->index,
+            error ? error : "unknown Lua error"
+        );
+
+        lua_settop(L, stackBase);
+        return false;
+    }
+
+    *outHasFluids = lua_toboolean(L, -1) != 0;
+
+    lua_settop(L, stackBase);
+    return true;
 }
 
 /*
@@ -2802,24 +2820,6 @@ static uint16_t terrainGetFluidCapacity(
 // --------------------------------------------------
 // Terrain block generation
 // --------------------------------------------------
-
-static uint64_t terrainHashCoordinates(
-    int64_t x,
-    int64_t z
-) {
-    uint64_t hash = terrainMix64(
-        worldSeed ^
-        terrainMix64((uint64_t)x) ^
-        terrainMix64((uint64_t)z + UINT64_C(0x9e3779b97f4a7c15))
-    );
-
-    return hash;
-}
-
-static int terrainPositiveMod(int value, int divisor) {
-    int result = value % divisor;
-    return result < 0 ? result + divisor : result;
-}
 
 static bool generateTerrainBlocks(
     TerrainWorkerContext *context,
@@ -2898,10 +2898,10 @@ static bool generateTerrainBlocks(
             return false;
         }
 
-        terrainClassifyWaterColumns(
-            heightEntry->heights,
-            heightEntry->dynamicWaterColumns
-        );
+        if (!terrainLuaClassifyWaterColumns(context, heightEntry)) {
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
+        }
 
         heightEntry->valid = true;
     }
@@ -3124,22 +3124,33 @@ static bool generateTerrainBlocks(
     }
 
     /*
-     * Third pass: populate water after terrain shaping.
-     *
-     * Large bodies are static. Only small enclosed bodies are
-     * eligible for fluid simulation.
-     */
+    * Third pass: calculate engine geometry information needed
+    * by Lua's fluid-generation pass.
+    */
+    uint16_t *fluidCapacities = SDL_calloc(
+        CORNER_PADDED_VOLUME,
+        sizeof(uint16_t)
+    );
+
+    uint8_t *slabMask = SDL_calloc(
+        CORNER_PADDED_VOLUME,
+        sizeof(uint8_t)
+    );
+
+    if (!fluidCapacities || !slabMask) {
+        SDL_free(fluidCapacities);
+        SDL_free(slabMask);
+
+        terrainNoiseBatchDestroy(&noiseBatch);
+        return false;
+    }
+
     TerrainFluidCapacityCacheEntry fluidCapacityCache[
         TERRAIN_FLUID_CAPACITY_CACHE_SIZE
     ] = {0};
 
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
-            const int64_t worldY = baseWorldY + y;
-
-            if (worldY > TERRAIN_SEA_LEVEL)
-                continue;
-
             for (int x = 0; x < CORNER_SIZE; ++x) {
                 const size_t index = CORNER_INDEX(
                     x + CORNER_PAD,
@@ -3147,64 +3158,41 @@ static bool generateTerrainBlocks(
                     z + CORNER_PAD
                 );
 
-                const size_t heightIndex =
-                    (size_t)(z + CORNER_PAD) *
-                    TERRAIN_NOISE_GRID_SIZE +
-                    (size_t)(x + CORNER_PAD);
-
-                const int64_t height = heights[heightIndex];
-
-                /*
-                 * Do not fill terrain below its surface.
-                 * Surface slabs below sea level can still
-                 * contain water in their available volume.
-                 */
-                if (worldY < height)
-                    continue;
-
                 const Block block = blocks[index];
 
-                if (
-                    block.shape == BLOCK_SHAPE_SLAB &&
-                    worldY == height &&
-                    height == TERRAIN_SEA_LEVEL
-                ) {
-                    continue;
-                }
-
-                const uint16_t capacity = terrainGetFluidCapacity(
+                fluidCapacities[index] = terrainGetFluidCapacity(
                     block,
                     fluidCapacityCache
                 );
 
-                if (capacity == 0)
-                    continue;
-
-                const bool source =
-                    worldY == TERRAIN_SEA_LEVEL;
-
-                const uint16_t amount = source
-                    ? capacity / 2
-                    : capacity;
-
-                if (amount == 0)
-                    continue;
-
-                const bool dynamic =
-                    dynamicWaterColumns[heightIndex];
-
-                fluids[index] = (FluidCell) {
-                    .amount = amount,
-                    .type = FLUID_WATER,
-                    .flags =
-                        (source ? FLUID_FLAG_SOURCE : 0) |
-                        (dynamic ? 0 : FLUID_FLAG_STATIC)
-                };
-
-                hasFluids = true;
+                /*
+                * This is geometry metadata, not a block identity.
+                * Lua uses it to preserve the original slab-surface rule.
+                */
+                slabMask[index] =
+                    block.shape == BLOCK_SHAPE_SLAB;
             }
         }
     }
+
+    if (!terrainLuaGenerateFluids(
+        context,
+        heightEntry,
+        fluidCapacities,
+        slabMask,
+        fluids,
+        baseWorldY,
+        &hasFluids
+    )) {
+        SDL_free(fluidCapacities);
+        SDL_free(slabMask);
+
+        terrainNoiseBatchDestroy(&noiseBatch);
+        return false;
+    }
+
+    SDL_free(fluidCapacities);
+    SDL_free(slabMask);
 
     terrainNoiseBatchDestroy(&noiseBatch);
 
