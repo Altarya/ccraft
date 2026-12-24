@@ -155,6 +155,56 @@ int selectedBlockHeight = BLOCK_MAX_DIMENSION;
 int selectedBlockDepth = BLOCK_MAX_DIMENSION;
 int selectedBlockShape = BLOCK_SHAPE_CUBE;
 
+const char *sceneGetSelectedMaterialName(bool *isFluid)
+{
+    if (isFluid)
+        *isFluid = false;
+
+    if (!voxelContentDefinitions.initialized)
+        return NULL;
+
+    const size_t blockCount =
+        voxelContentDefinitions.blockCount;
+
+    const size_t fluidCount =
+        voxelContentDefinitions.fluidCount;
+
+    if (selectedBlockType <= 0)
+        return NULL;
+
+    const ContentDefinition *definition = NULL;
+
+    if ((size_t)selectedBlockType < blockCount) {
+        definition = definitionGetBlock(
+            &voxelContentDefinitions,
+            (uint8_t)selectedBlockType
+        );
+    }
+    else {
+        size_t fluidId =
+            (size_t)selectedBlockType - blockCount + 1;
+
+        if (fluidId > fluidCount)
+            return NULL;
+
+        definition = definitionGetFluid(
+            &voxelContentDefinitions,
+            (uint8_t)fluidId
+        );
+
+        if (isFluid)
+            *isFluid = true;
+    }
+
+    if (!definition)
+        return NULL;
+
+    if (definition->displayName && definition->displayName[0])
+        return definition->displayName;
+
+    return definition->name;
+}
+
 static BlockRotation getPlacementRotation(
     const VoxelRayHit *hit
 ) {
@@ -206,7 +256,7 @@ static BlockRotation getPlacementRotation(
 
 static Block getSelectedBlock(const VoxelRayHit *hit) {
     Block block = voxelBlockCreate(
-        (BlockType)selectedBlockType
+        (uint8_t)selectedBlockType
     );
 
     block.shape = (uint8_t)selectedBlockShape;
@@ -7810,14 +7860,10 @@ static bool setTerrainFluid(
     int64_t worldX,
     int64_t worldY,
     int64_t worldZ,
-    FluidType type
+    uint8_t type
 ) {
-    if (
-        type <= FLUID_NONE ||
-        type >= FLUID_TYPE_COUNT
-    ) {
+    if (!voxelFluidGetDefinition(type))
         return false;
-    }
 
     const FluidDefinition *definition =
         voxelFluidGetDefinition(type);
@@ -8007,15 +8053,26 @@ static bool placeTargetedBlock(
     if (!hit || !hit->hit)
         return false;
 
-    if (selectedBlockType >= BLOCK_TYPE_COUNT) {
+    const size_t blockCount =
+        voxelContentDefinitions.blockCount;
+
+    if (
+        selectedBlockType <= 0 ||
+        (size_t)selectedBlockType >=
+            blockCount + voxelContentDefinitions.fluidCount
+    ) {
+        return false;
+    }
+
+    if ((size_t)selectedBlockType >= blockCount) {
         if (createAssembly)
             return false;
 
         if (hit->source != VOXEL_SOURCE_TERRAIN)
             return false;
 
-        FluidType selectedFluid = (FluidType)(
-            selectedBlockType - BLOCK_TYPE_COUNT + 1
+        uint8_t selectedFluid = (uint8_t)(
+            (size_t)selectedBlockType - blockCount + 1
         );
 
         int64_t targetX = hit->x + hit->normalX;
@@ -9945,19 +10002,29 @@ static void inputGame(void *_event) {
                 ) % BLOCK_SHAPE_COUNT;
             }
             else {
-                    const int blockCount = BLOCK_TYPE_COUNT - 1;
-                    const int fluidCount = FLUID_TYPE_COUNT - 1;
-                    const int totalCount = blockCount + fluidCount;
+                const size_t blockCount =
+                    voxelContentDefinitions.blockCount;
 
-                    int selected = selectedBlockType - 1;
+                const size_t fluidCount =
+                    voxelContentDefinitions.fluidCount;
 
-                    selected = (
-                        selected + direction + totalCount
-                    ) % totalCount;
+                if (blockCount <= 1 && fluidCount == 0)
+                    break;
 
-                    selectedBlockType = selected + 1;
-                }
+                const int totalCount =
+                    (int)(blockCount - 1 + fluidCount);
 
+                int selected = selectedBlockType - 1;
+
+                if (selected < 0 || selected >= totalCount)
+                    selected = 0;
+
+                selected = (
+                    selected + direction + totalCount
+                ) % totalCount;
+
+                selectedBlockType = selected + 1;
+            }
             break;
         }
 

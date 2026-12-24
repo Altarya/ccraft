@@ -36,5 +36,6 @@ extern int selectedBlockShape;
 
 void setupScenes();
 void scenePortalUnregisterRenderable(b3BodyId body);
+const char *sceneGetSelectedMaterialName(bool *isFluid);
 
 #endif

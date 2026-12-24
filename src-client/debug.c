@@ -45,68 +45,13 @@ void debugLoop() {
     SDL_snprintf(dbgPrint, 64, "TPS: %lu, TT: %f", TPS, ((double)tickTime)/1000000.0);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
-    char block[32];
-    switch (selectedBlockType) {
-        case BLOCK_AIR:
-            SDL_snprintf(block, 32, "");
-            break;
-        case BLOCK_GRASS:
-            SDL_snprintf(block, 32, "GRASS");
-            break;
-        case BLOCK_DIRT:
-            SDL_snprintf(block, 32, "DIRT");
-            break;
-        case BLOCK_STONE:
-            SDL_snprintf(block, 32, "STONE");
-            break;
-        case BLOCK_SAND:
-            SDL_snprintf(block, 32, "SAND");
-            break;
-        case BLOCK_CLOUD:
-            SDL_snprintf(block, 32, "CLOUD");
-            break;
-        case BLOCK_CRYSTAL:
-            SDL_snprintf(block, 32, "CRYSTAL");
-            break;
-        case BLOCK_GLASS:
-            SDL_snprintf(block, 32, "GLASS");
-            break;
-        case BLOCK_LANTERN:
-            SDL_snprintf(block, 32, "LANTERN");
-            break;
-        case BLOCK_LEAVES:
-            SDL_snprintf(block, 32, "LEAVES");
-            break;
-        case BLOCK_MARBLE:
-            SDL_snprintf(block, 32, "MARBLE");
-            break;
-        case BLOCK_PLANKS:
-            SDL_snprintf(block, 32, "PLANKS");
-            break;
-        case BLOCK_WOOD:
-            SDL_snprintf(block, 32, "WOOD");
-            break;
-        case BLOCK_BEDROCK:
-            SDL_snprintf(block, 32, "BEDROCK");
-            break;
-        case BLOCK_THICK_CLOUD:
-            SDL_snprintf(block, 32, "THICK CLOUD");
-            break;
-        case BLOCK_TYPE_COUNT + FLUID_WATER - 1:
-            SDL_snprintf(block, 32, "WATER");
-            break;
-        case BLOCK_TYPE_COUNT + FLUID_STEAM - 1:
-            SDL_snprintf(block, 32, "STEAM");
-            break;
-        case BLOCK_TYPE_COUNT + FLUID_LAVA - 1:
-            SDL_snprintf(block, 32, "LAVA");
-            break;
-        default:
-            SDL_snprintf(block, 32, "INVALID");
-            break;
-    }
+    char block[64];
+    bool selectedIsFluid = false;
 
-    SDL_snprintf(dbgPrint, 64, "BLOCK SELECTED: %s", block);
+    const char *selectedName = sceneGetSelectedMaterialName(&selectedIsFluid);
+
+    SDL_snprintf(block, sizeof(block), "%s", selectedName ? selectedName : "INVALID");
+    SDL_snprintf(dbgPrint, sizeof(dbgPrint), "VOXEL MATERIAL SELECTED: %s %s", selectedIsFluid ? "FLUID" : "BLOCK", block);
     bgfx_dbg_text_printf(0, dbgLine++, 0x0f, dbgPrint);
 
     switch (selectedBlockShape) {
