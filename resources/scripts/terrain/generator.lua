@@ -4,22 +4,87 @@ ffi.cdef[[
     typedef long int64_t;
 ]]
 
-local registry = terrainRegistry
+-- --------------------------------------------------
+-- Definition registry
+-- --------------------------------------------------
 
-assert(registry, "Terrain definition registry was not initialized")
-assert(registry.blocks["ccraft:air"] == 0,
-    "The terrain registry must reserve block ID 0 for air")
+local function buildRegistry(input)
+    assert(input, "Definition data was not supplied by C")
+    assert(type(input.blocks) == "table")
+    assert(type(input.fluids) == "table")
 
-local overworld = dofile(
-    "./resources/scripts/terrain/overworld.lua"
-)
+    local registry = {
+        blocks = {},
+        fluids = {}
+    }
 
-local caves = dofile(
-    "./resources/scripts/terrain/caves.lua"
-)
+    for _, definition in ipairs(input.blocks) do
+        assert(
+            type(definition.name) == "string",
+            "Block definition has no valid name"
+        )
 
--- C-facing entry points.
--- Keep these names stable while the C bridge is migrated.
+        assert(
+            type(definition.id) == "number",
+            "Block definition has no valid ID"
+        )
+
+        assert(
+            registry.blocks[definition.name] == nil,
+            "Duplicate block definition: " .. definition.name
+        )
+
+        registry.blocks[definition.name] = definition.id
+    end
+
+    for _, definition in ipairs(input.fluids) do
+        assert(
+            type(definition.name) == "string",
+            "Fluid definition has no valid name"
+        )
+
+        assert(
+            type(definition.id) == "number",
+            "Fluid definition has no valid ID"
+        )
+
+        assert(
+            registry.fluids[definition.name] == nil,
+            "Duplicate fluid definition: " .. definition.name
+        )
+
+        registry.fluids[definition.name] = definition.id
+    end
+
+    assert(
+        registry.blocks["ccraft:air"] == 0,
+        "The block registry must reserve ID 0 for air"
+    )
+
+    return registry
+end
+
+local registry = buildRegistry(terrainDefinitionInput)
+
+terrainDefinitionInput = nil
+terrainRegistry = registry
+
+-- --------------------------------------------------
+-- Generation modules
+-- --------------------------------------------------
+
+local function loadModule(name)
+    return dofile(
+        "./resources/scripts/terrain/" .. name .. ".lua"
+    )
+end
+
+local overworld = loadModule("overworld")
+local caves = loadModule("caves")
+
+-- --------------------------------------------------
+-- C-facing entry points
+-- --------------------------------------------------
 
 function terrainGenerateHeightmap(...)
     return overworld.generateHeightmap(...)

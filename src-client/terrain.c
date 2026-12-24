@@ -308,10 +308,14 @@ static bool terrainLuaRegisterDefinitions(
         return false;
 
     lua_State *L = context->generatorLua;
+    const int stackBase = lua_gettop(L);
 
+    /*
+     * Transfer the parsed definitions to Lua.
+     */
     lua_newtable(L);
 
-    /* Block definitions, indexed by namespaced resource ID. */
+    /* Block definitions. */
     lua_newtable(L);
 
     for (size_t i = 0; i < registry->blockCount; ++i) {
@@ -321,13 +325,20 @@ static bool terrainLuaRegisterDefinitions(
         if (!definition->name)
             goto fail;
 
+        lua_newtable(L);
+
+        lua_pushstring(L, definition->name);
+        lua_setfield(L, -2, "name");
+
         lua_pushinteger(L, definition->id);
-        lua_setfield(L, -2, definition->name);
+        lua_setfield(L, -2, "id");
+
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
 
     lua_setfield(L, -2, "blocks");
 
-    /* Fluid definitions, indexed by namespaced resource ID. */
+    /* Fluid definitions. */
     lua_newtable(L);
 
     for (size_t i = 0; i < registry->fluidCount; ++i) {
@@ -337,20 +348,28 @@ static bool terrainLuaRegisterDefinitions(
         if (!definition->name)
             goto fail;
 
+        lua_newtable(L);
+
+        lua_pushstring(L, definition->name);
+        lua_setfield(L, -2, "name");
+
         lua_pushinteger(L, definition->id);
-        lua_setfield(L, -2, definition->name);
+        lua_setfield(L, -2, "id");
+
+        lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
 
     lua_setfield(L, -2, "fluids");
 
-    lua_setglobal(L, "terrainRegistry");
+    lua_setglobal(L, "terrainDefinitionInput");
 
     return true;
 
 fail:
-    lua_pop(L, 1);
+    lua_settop(L, stackBase);
+
     SDL_Log(
-        "Failed to register voxel definitions for terrain worker %d.",
+        "Failed to transfer voxel definitions to terrain worker %d.",
         context->index
     );
 
