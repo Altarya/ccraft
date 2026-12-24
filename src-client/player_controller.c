@@ -2,23 +2,9 @@
 
 #include "camera.h"
 #include "debug.h"
-#include "physics.h"
 #include "player.h"
 #include "renderer.h"
 #include "terrain.h"
-
-#include "player_controller.h"
-
-#include "camera.h"
-#include "debug.h"
-#include "physics.h"
-#include "player.h"
-#include "renderer.h"
-#include "terrain.h"
-
-#include <cglm/cglm.h>
-#include <math.h>
-#include <stdbool.h>
 
 typedef struct PlayerInput {
     float forward;
