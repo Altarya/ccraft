@@ -992,7 +992,7 @@ static bool voxelBuildBlockGeometryInternal(Block block, VoxelGeometry *out, uin
     builder.alpha = material->opacity;
 
     float r, g, blue;
-    getBlockColor((BlockType)block.type, &r, &g, &blue);
+    getBlockColor(block.type, &r, &g, &blue);
 
     float width = (float)block.width / BLOCK_UNITS_PER_VOXEL;
     float height = (float)block.height / BLOCK_UNITS_PER_VOXEL;
@@ -2380,12 +2380,11 @@ static bool voxelBuildMeshInternal(
                     CORNER_BLOCK_INDEX(x, y, z)
                 ];
 
-                if (
-                    block.type == BLOCK_AIR ||
-                    isFullCube(block)
-                ) {
+                if (!isRegisteredBlockType(block.type))
                     continue;
-                }
+
+                if (isFullCube(block))
+                    continue;
 
                 const VoxelMaterial *material =
                     voxelGetMaterial(block.type);
@@ -4936,7 +4935,7 @@ bool voxelBuildFluidMeshFromBlocksAndFluids(
                     &occupancy,
                     material,
                     x, y, z,
-                    (FluidType)fluid.type,
+                    fluid.type,
                     definition->gaseous
                 )) {
                     goto fail;
