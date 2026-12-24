@@ -4,16 +4,15 @@
 
 #include "commonHeaders.h"
 #include "block.h"
+#include "definition_loader.h"
+
+#define FLUID_VOLUME_SCALE 1000
+#define FLUID_MAX_AMOUNT FLUID_VOLUME_SCALE
 
 /*
- * One voxel has a volume of 1000 units.
- *
- * This gives us integer volume accounting while retaining
- * enough precision for partial blocks and fluid transfers.
+ * Legacy names retained temporarily for code that has not yet
+ * migrated to resource-name lookups. These are NOT registry IDs.
  */
-#define FLUID_VOLUME_SCALE 1000
-#define FLUID_MAX_AMOUNT   FLUID_VOLUME_SCALE
-
 typedef enum {
     FLUID_NONE = 0,
     FLUID_WATER,
@@ -30,7 +29,6 @@ enum {
 typedef struct {
     uint16_t amount;
     uint16_t evaporationTicks;
-
     uint8_t type;
     uint8_t flags;
     uint8_t flowTicks;
@@ -46,6 +44,7 @@ typedef enum {
 } FluidEvaporationResult;
 
 typedef struct {
+    /* Simulation */
     int8_t flowY;
     uint8_t viscosity;
     bool gaseous;
@@ -54,11 +53,40 @@ typedef struct {
     uint16_t minimumEvaporationAmount;
 
     FluidEvaporationResult evaporationResult;
-    FluidType evaporationFluid;
-    BlockType evaporationBlock;
+    uint8_t evaporationFluid;
+    uint8_t evaporationBlock;
     uint16_t evaporationAmount;
+
+    /* Storage */
+    bool canBeStored;
+    uint8_t storageLevel;
+
+    /* Physical properties */
+    float gravityModifier;
+    float slipperyModifier;
+    float dragModifier;
+
+    /* Entity interaction */
+    uint16_t damageAmountOnSwim;
+
+    /* Material properties */
+    float opacity;
+    uint8_t tint[3];
+    uint16_t flammability;
+
+    /* Lighting */
+    bool emissive;
+    uint8_t lightColor[3];
+    float lightRadius;
+    float lightFalloff;
 } FluidDefinition;
-const FluidDefinition *voxelFluidGetDefinition(FluidType type);
+
+/* Initialize from the already-loaded definition registry. */
+bool voxelFluidDefinitionsInit(const DefinitionRegistry *registry);
+void voxelFluidDefinitionsShutdown(void);
+
+/* Fluid ID 0 and invalid IDs return NULL. */
+const FluidDefinition *voxelFluidGetDefinition(uint8_t type);
 
 static inline bool voxelFluidIsEmpty(FluidCell cell)
 {

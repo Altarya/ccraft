@@ -63,18 +63,22 @@ typedef struct {
 typedef struct {
     const char *texturePath;
     float opacity;
+    float textureScale;
+
+    uint8_t tint[3];
+
     VoxelAtlasRect texture;
 
-    /* Evaporation properties */
-    float evaporationTime;
-    FluidType evaporationResult;
+    uint8_t faceTextureSlot[VOXEL_FACE_COUNT];
+    uint8_t textureRotation[VOXEL_FACE_COUNT];
+    uint8_t randomTextureRotationMask;
 } VoxelFluidMaterial;
 
 bool voxelMaterialsInit(const DefinitionRegistry *registry);
 void voxelMaterialsShutdown(void);
 
-const VoxelFluidMaterial *voxelGetFluidMaterial(FluidType type);
-bool voxelSetFluidMaterialTexture(FluidType type, VoxelAtlasRect rect);
+const VoxelFluidMaterial *voxelGetFluidMaterial(uint8_t type);
+bool voxelSetFluidMaterialTexture(uint8_t type, VoxelAtlasRect rect);
 const VoxelMaterial *voxelGetMaterial(uint8_t type);
 bool voxelSetMaterialOpacity(uint8_t type, float opacity);
 bool voxelSetMaterialFaceTexture(uint8_t type, VoxelFace face, VoxelAtlasRect rect);

@@ -7,6 +7,8 @@
 
 static VoxelMaterial *materials;
 static size_t materialCount;
+static VoxelFluidMaterial *fluidMaterials;
+static size_t fluidMaterialCount;
 
 static toml_datum_t getValue(toml_datum_t table, const char *key)
 {
@@ -133,41 +135,150 @@ static bool initializeBlockMaterial(
     return true;
 }
 
-bool voxelMaterialsInit(const DefinitionRegistry *registry)
-{
-    if (!registry || !registry->initialized || registry->blockCount == 0)
+static bool initializeFluidMaterial(
+    const ContentDefinition *definition,
+    VoxelFluidMaterial *material
+) {
+    if (!definition || !material)
         return false;
 
-    VoxelMaterial *newMaterials = calloc(
+    memset(material, 0, sizeof(*material));
+
+    material->opacity = 1.0f;
+    material->textureScale = 1.0f;
+
+    material->tint[0] = 255;
+    material->tint[1] = 255;
+    material->tint[2] = 255;
+
+    for (int i = 0; i < VOXEL_FACE_COUNT; ++i)
+        material->faceTextureSlot[i] = 0;
+
+    toml_datum_t properties = definition->properties;
+    toml_datum_t root = definition->document.toptab;
+    toml_datum_t faces = toml_get(root, "faces");
+
+    material->opacity = (float)getNumber(
+        properties, "opacity", 1.0
+    );
+
+    if (material->opacity < 0.0f)
+        material->opacity = 0.0f;
+
+    if (material->opacity > 1.0f)
+        material->opacity = 1.0f;
+
+    readTint(properties, material->tint);
+
+    material->texturePath = getString(faces, "texture");
+    material->textureScale = (float)getNumber(
+        faces, "texture_scale", 1.0
+    );
+
+    static const char *faceNames[VOXEL_FACE_COUNT] = {
+        "west", "east", "down", "up", "north", "south"
+    };
+
+    for (int i = 0; i < VOXEL_FACE_COUNT; ++i) {
+        toml_datum_t face = getValue(faces, faceNames[i]);
+
+        if (face.type != TOML_ARRAY || face.u.arr.size < 4)
+            continue;
+
+        toml_datum_t slot = face.u.arr.elem[0];
+        toml_datum_t random = face.u.arr.elem[3];
+
+        if (slot.type == TOML_INT64 && slot.u.int64 >= 0)
+            material->faceTextureSlot[i] = (uint8_t)slot.u.int64;
+
+        if (random.type == TOML_BOOLEAN && random.u.boolean)
+            material->randomTextureRotationMask |=
+                (uint8_t)(1u << i);
+    }
+
+    return true;
+}
+
+bool voxelMaterialsInit(const DefinitionRegistry *registry)
+{
+    if (
+        !registry ||
+        !registry->initialized ||
+        registry->blockCount == 0
+    ) {
+        return false;
+    }
+
+    VoxelMaterial *newMaterials = SDL_calloc(
         registry->blockCount,
         sizeof(VoxelMaterial)
     );
 
-    if (!newMaterials)
+    VoxelFluidMaterial *newFluidMaterials = SDL_calloc(
+        registry->fluidCount + 1,
+        sizeof(VoxelFluidMaterial)
+    );
+
+    if (!newMaterials || !newFluidMaterials) {
+        SDL_free(newMaterials);
+        SDL_free(newFluidMaterials);
         return false;
+    }
 
     for (size_t i = 0; i < registry->blockCount; ++i) {
         if (!initializeBlockMaterial(
             &registry->blocks[i],
             &newMaterials[i]
         )) {
-            free(newMaterials);
+            SDL_free(newMaterials);
+            SDL_free(newFluidMaterials);
             return false;
         }
     }
 
-    free(materials);
+    for (size_t i = 0; i < registry->fluidCount; ++i) {
+        const ContentDefinition *definition =
+            &registry->fluids[i];
+
+        if (!initializeFluidMaterial(
+            definition,
+            &newFluidMaterials[definition->id]
+        )) {
+            SDL_free(newMaterials);
+            SDL_free(newFluidMaterials);
+            return false;
+        }
+    }
+
+    if (!voxelFluidDefinitionsInit(registry)) {
+        SDL_free(newMaterials);
+        SDL_free(newFluidMaterials);
+        return false;
+    }
+
+    SDL_free(materials);
+    SDL_free(fluidMaterials);
+
     materials = newMaterials;
     materialCount = registry->blockCount;
+
+    fluidMaterials = newFluidMaterials;
+    fluidMaterialCount = registry->fluidCount + 1;
 
     return true;
 }
 
 void voxelMaterialsShutdown(void)
 {
-    free(materials);
+    SDL_free(materials);
     materials = NULL;
     materialCount = 0;
+
+    SDL_free(fluidMaterials);
+    fluidMaterials = NULL;
+    fluidMaterialCount = 0;
+
+    voxelFluidDefinitionsShutdown();
 }
 
 const VoxelMaterial *voxelGetMaterial(uint8_t type)
@@ -258,40 +369,31 @@ bool voxelSetMaterialFaceRandomRotation(
     return true;
 }
 
-static VoxelFluidMaterial fluidMaterials[FLUID_TYPE_COUNT] = {
-    [FLUID_NONE] = {
-        .texturePath = NULL,
-        .opacity = 0.0f
-    },
 
-    [FLUID_WATER] = {
-        .texturePath = "resources/textures/fluids/water.png",
-        .opacity = 0.72f
-    },
-
-    [FLUID_STEAM] = {
-        .texturePath = "resources/textures/fluids/steam.png",
-        .opacity = 0.42f
-    },
-
-    [FLUID_LAVA] = {
-        .texturePath = "resources/textures/fluids/lava.png",
-        .opacity = 1.0f
-    },
-};
-
-const VoxelFluidMaterial *voxelGetFluidMaterial(FluidType type)
+const VoxelFluidMaterial *voxelGetFluidMaterial(uint8_t type)
 {
-    if (type <= FLUID_NONE || type >= FLUID_TYPE_COUNT)
-        return &fluidMaterials[FLUID_NONE];
+    if (
+        !fluidMaterials ||
+        type == 0 ||
+        type >= fluidMaterialCount
+    ) {
+        return NULL;
+    }
 
     return &fluidMaterials[type];
 }
 
-bool voxelSetFluidMaterialTexture(FluidType type, VoxelAtlasRect rect)
-{
-    if (type <= FLUID_NONE || type >= FLUID_TYPE_COUNT)
+bool voxelSetFluidMaterialTexture(
+    uint8_t type,
+    VoxelAtlasRect rect
+) {
+    if (
+        !fluidMaterials ||
+        type == 0 ||
+        type >= fluidMaterialCount
+    ) {
         return false;
+    }
 
     if (
         !(rect.u >= 0.0f && rect.u <= 1.0f) ||

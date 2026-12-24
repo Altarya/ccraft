@@ -220,9 +220,9 @@ static VoxelAtlasRect getTileRect(
 }
 
 static void setAllMaterialFaces(
-    BlockType type,
+    uint8_t type,
     VoxelAtlasRect rect
-) {
+){
     for (int face = 0; face < VOXEL_FACE_COUNT; ++face) {
         voxelSetMaterialFaceTexture(
             type,
@@ -244,9 +244,6 @@ static void destroySources(
         sources[i].pixels = NULL;
     }
 }
-
-#define VOXEL_ATLAS_MAX_SOURCES \
-        (BLOCK_TYPE_COUNT + FLUID_TYPE_COUNT)
 
 static bool makeFallbackFluidTexture(
     AtlasSource *source,
@@ -315,17 +312,38 @@ bool voxelAtlasInit(void)
     if (atlasInitialized)
         return true;
 
-    SDL_Log("Building voxel texture atlas...");
+    const size_t blockCount = voxelContentDefinitions.blockCount;
+    const size_t fluidCount = voxelContentDefinitions.fluidCount;
 
-    AtlasSource sources[VOXEL_ATLAS_MAX_SOURCES] = {0};
+    if (!blockCount || !voxelContentDefinitions.initialized)
+        return false;
 
-    int typeSource[BLOCK_TYPE_COUNT];
-    int fluidSource[FLUID_TYPE_COUNT];
+    const size_t maxSources = blockCount + fluidCount;
 
-    for (int i = 0; i < BLOCK_TYPE_COUNT; ++i)
+    AtlasSource *sources = SDL_calloc(
+        maxSources,
+        sizeof(AtlasSource)
+    );
+
+    int *typeSource = SDL_malloc(
+        blockCount * sizeof(int)
+    );
+
+    int *fluidSource = SDL_malloc(
+        (fluidCount + 1) * sizeof(int)
+    );
+
+    if (!sources || !typeSource || !fluidSource) {
+        SDL_free(sources);
+        SDL_free(typeSource);
+        SDL_free(fluidSource);
+        return false;
+    }
+
+    for (size_t i = 0; i < blockCount; ++i)
         typeSource[i] = -1;
 
-    for (int i = 0; i < FLUID_TYPE_COUNT; ++i)
+    for (size_t i = 0; i <= fluidCount; ++i)
         fluidSource[i] = -1;
 
     uint32_t sourceCount = 0;
@@ -333,7 +351,7 @@ bool voxelAtlasInit(void)
     /*
      * Collect unique material texture paths.
      */
-    for (int type = BLOCK_GRASS; type < BLOCK_TYPE_COUNT; ++type) {
+    for (int type = 1; type < blockCount; ++type) {
         const VoxelMaterial *material =
             voxelGetMaterial((BlockType)type);
 
@@ -364,7 +382,7 @@ bool voxelAtlasInit(void)
         typeSource[type] = sourceIndex;
     }
 
-    for (int type = FLUID_WATER; type < FLUID_TYPE_COUNT; ++type) {
+    for (int type = 1; type <= fluidCount; ++type) {
         const VoxelFluidMaterial *material =
             voxelGetFluidMaterial((FluidType)type);
 
@@ -384,7 +402,7 @@ bool voxelAtlasInit(void)
         }
 
         if (sourceIndex < 0) {
-            if (sourceCount >= VOXEL_ATLAS_MAX_SOURCES)
+            if (sourceCount >= maxSources)
                 return false;
 
             sourceIndex = (int)sourceCount;
@@ -542,7 +560,7 @@ bool voxelAtlasInit(void)
     /*
      * Assign the requested source tile to each material face.
      */
-    for (int type = BLOCK_GRASS; type < BLOCK_TYPE_COUNT; ++type) {
+    for (int type = 1; type < blockCount; ++type) {
         const int sourceIndex = typeSource[type];
 
         if (sourceIndex < 0)
@@ -590,7 +608,7 @@ bool voxelAtlasInit(void)
         }
     }
 
-    for (int type = FLUID_WATER; type < FLUID_TYPE_COUNT; ++type) {
+    for (int type = 1; type <= fluidCount; ++type) {
         const int sourceIndex = fluidSource[type];
 
         if (sourceIndex < 0)
@@ -641,6 +659,10 @@ bool voxelAtlasInit(void)
         tileCount,
         sourceCount
     );
+
+    SDL_free(typeSource);
+    SDL_free(fluidSource);
+    SDL_free(sources);
 
     return true;
 }

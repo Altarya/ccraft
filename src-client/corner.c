@@ -284,10 +284,7 @@ bool voxelCornerSetFluid(
     if (fluid.amount == 0 || fluid.type == FLUID_NONE) {
         fluid = (FluidCell){0};
     }
-    else if (
-        fluid.type >= FLUID_TYPE_COUNT ||
-        !voxelFluidGetDefinition((FluidType)fluid.type)
-    ) {
+    else if (!voxelFluidGetDefinition(fluid.type)) {
         return false;
     }
 
