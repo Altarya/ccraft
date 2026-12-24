@@ -168,8 +168,8 @@ function M.compose(
                 local index = (z * height + y) * width + x
 
                 local cloudIndex = z * width + x
-                local top = cloudTop[cloudIndex]
-                local bottom = cloudBottom[cloudIndex]
+                local top = tonumber(cloudTop[cloudIndex])
+                local bottom = tonumber(cloudBottom[cloudIndex])
 
                 local cloudCoreDensity = math.min(
                     worldY - bottom + 0.5,
