@@ -3115,7 +3115,11 @@ static bool generateTerrainBlocks(
         }
 
         /*
-        * Compose overworld terrain, cloud cover, and skylands in Lua.
+        * Compose cloud cover and skylands when applicable.
+        *
+        * This stage also checks whether the actual corner contains
+        * blocks. It must run even when skylands are inactive,
+        * otherwise ordinary overworld corners are reported empty.
         */
         bool hasGeneratedBlocks = false;
 
@@ -3139,7 +3143,7 @@ static bool generateTerrainBlocks(
     }
 
 
-        /*
+    /*
      * Convert Lua's registry IDs into engine block storage.
      * No terrain material IDs or names are known to C.
      */
