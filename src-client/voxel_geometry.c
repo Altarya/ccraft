@@ -1845,6 +1845,10 @@ static void buildGreedyCubeFaces(
 
                         const VoxelMaterial *material =
                             voxelGetMaterial((BlockType)block.type);
+                        if (!material) {
+                            SDL_Log("Got invalid material! At building chunk greedy mesh");
+                            continue;
+                        }
 
                         if (material->translucent != translucentBatch)
                             continue;
