@@ -28,3 +28,7 @@ end
 function terrainGenerateCaveMasks(...)
     return caves.generateMasks(...)
 end
+
+function terrainGenerateOverworldBlocks(...)
+    return overworld.generateBlocks(...)
+end

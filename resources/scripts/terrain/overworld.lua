@@ -105,4 +105,100 @@ function M.generateHeightmap(
     end
 end
 
+function M.generateBlocks(
+    heightsPtr,
+    tunnelMaskPtr,
+    cavernMaskPtr,
+    outputPtr,
+    width,
+    height,
+    originY,
+    seaLevel,
+    dirtDepth,
+    beachDepth,
+    caveMinY,
+    caveHeight,
+    hasCaveMasks
+)
+    local ffi = require("ffi")
+
+    local heights = ffi.cast("const int64_t*", heightsPtr)
+    local output = ffi.cast("unsigned char*", outputPtr)
+
+    local tunnelMask = nil
+    local cavernMask = nil
+
+    if hasCaveMasks then
+        tunnelMask = ffi.cast("const unsigned char*", tunnelMaskPtr)
+        cavernMask = ffi.cast("const unsigned char*", cavernMaskPtr)
+    end
+
+    local blocks = terrainRegistry.blocks
+
+    local AIR = assert(blocks["ccraft:air"])
+    local GRASS = assert(blocks["ccraft:grass"])
+    local DIRT = assert(blocks["ccraft:dirt"])
+    local STONE = assert(blocks["ccraft:stone"])
+    local SAND = assert(blocks["ccraft:sand"])
+
+    local plane = width * width
+    local volume = plane * height
+
+    for z = 0, width - 1 do
+        for y = 0, height - 1 do
+            local worldY = originY + y
+
+            for x = 0, width - 1 do
+                local column = z * width + x
+                local index = (z * height + y) * width + x
+
+                local terrainHeight = heights[column]
+                local blockType = AIR
+
+                if worldY <= terrainHeight then
+                    local beach =
+                        terrainHeight <= seaLevel + beachDepth
+
+                    if worldY == terrainHeight then
+                        blockType = beach and SAND or GRASS
+                    elseif beach and
+                           worldY >= terrainHeight - beachDepth then
+                        blockType = SAND
+                    elseif worldY >= terrainHeight - dirtDepth then
+                        blockType = DIRT
+                    else
+                        blockType = STONE
+                    end
+
+                    local depth = terrainHeight - worldY
+
+                    local isTopSoil =
+                        blockType == DIRT or blockType == GRASS
+
+                    if hasCaveMasks and
+                       (blockType == STONE or isTopSoil) and
+                       depth >= -128 and
+                       worldY >= caveMinY and
+                       worldY < caveMinY + caveHeight then
+
+                        local caveIndex =
+                            (z * caveHeight + (worldY - caveMinY))
+                            * width + x
+
+                        if tunnelMask[caveIndex] ~= 0 or
+                           (not isTopSoil and
+                            cavernMask[caveIndex] ~= 0) then
+                            blockType = AIR
+                        end
+                    end
+                end
+
+                output[index] = blockType
+            end
+        end
+    end
+
+    return volume
+end
+
 return M
