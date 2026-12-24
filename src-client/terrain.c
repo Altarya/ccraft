@@ -7,11 +7,10 @@
 #include "assembly.h"
 #include "voxel_geometry.h"
 #include "terrain_mesh_jobs.h"
-#include "voxel_atlas.h"
 #include "fluid_sim.h"
 #include "cloudCover.h"
-#include "player.h"
 #include "renderer.h"
+#include "luaengine.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -266,6 +265,8 @@ typedef struct {
     void *perlinNode;
     int index;
 
+    lua_State *generatorLua;
+
     void *skylandsNoiseCache;
     TerrainHeightCache heightCache;
 } TerrainWorkerContext;
@@ -296,6 +297,61 @@ struct TerrainWorkers {
     bool running;
     bool initialized;
 };
+
+static bool terrainWorkerLuaInit(
+    TerrainWorkerContext *context
+) {
+    if (!context)
+        return false;
+
+    context->generatorLua = luaL_newstate();
+
+    if (!context->generatorLua) {
+        SDL_Log(
+            "Failed to create Lua state for terrain worker %d.",
+            context->index
+        );
+
+        return false;
+    }
+
+    luaL_openlibs(context->generatorLua);
+
+    if (
+        luaL_dofile(
+            context->generatorLua,
+            "./resources/scripts/terrain/generator.lua"
+        ) != LUA_OK
+    ) {
+        const char *error = lua_tostring(
+            context->generatorLua,
+            -1
+        );
+
+        SDL_Log(
+            "Failed to load terrain generator for worker %d: %s",
+            context->index,
+            error ? error : "unknown Lua error"
+        );
+
+        lua_close(context->generatorLua);
+        context->generatorLua = NULL;
+
+        return false;
+    }
+
+    return true;
+}
+
+static void terrainWorkerLuaShutdown(
+    TerrainWorkerContext *context
+) {
+    if (!context || !context->generatorLua)
+        return;
+
+    lua_close(context->generatorLua);
+    context->generatorLua = NULL;
+}
 
 static bool uploadVoxelMesh(
     const VoxelMesh *mesh,
@@ -940,6 +996,85 @@ static void terrainNoiseBatchDestroy(TerrainNoiseBatch *batch) {
 
     SDL_free(batch->storage);
     SDL_memset(batch, 0, sizeof(*batch));
+}
+
+static bool terrainLuaGenerateHeightmap(
+    TerrainWorkerContext *context,
+    const TerrainNoiseBatch *batch,
+    TerrainHeightCacheEntry *heightEntry,
+    int64_t baseWorldX,
+    int64_t baseWorldZ
+) {
+    if (
+        !context ||
+        !context->generatorLua ||
+        !batch ||
+        !heightEntry
+    ) {
+        return false;
+    }
+
+    lua_State *L = context->generatorLua;
+
+    lua_getglobal(L, "terrainGenerateHeightmap");
+
+    if (!lua_isfunction(L, -1)) {
+        SDL_Log(
+            "Terrain worker %d has no terrainGenerateHeightmap Lua function.",
+            context->index
+        );
+
+        lua_pop(L, 1);
+        return false;
+    }
+
+    /*
+     * Noise arrays: 0-7.
+     */
+    for (int i = 0; i < 8; ++i) {
+        lua_pushlightuserdata(L, batch->noise2D[i]);
+    }
+
+    /*
+     * Output arrays.
+     */
+    lua_pushlightuserdata(L, heightEntry->heights);
+    lua_pushlightuserdata(L, heightEntry->cloudTopHeights);
+    lua_pushlightuserdata(L, heightEntry->cloudBottomHeights);
+
+    /*
+     * Dimensions.
+     */
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+
+    /*
+     * Pass coordinate pointers to preserve full int64 precision.
+     */
+    const int64_t originX = baseWorldX - CORNER_PAD;
+    const int64_t originZ = baseWorldZ - CORNER_PAD;
+
+    lua_pushlightuserdata(L, (void *)&originX);
+    lua_pushlightuserdata(L, (void *)&originZ);
+
+    lua_pushnumber(
+        L,
+        (double)CLOUD_TERRAIN_BASE_HEIGHT
+    );
+
+    if (lua_pcall(L, 14, 0, 0) != LUA_OK) {
+        const char *error = lua_tostring(L, -1);
+
+        SDL_Log(
+            "Terrain heightmap Lua error in worker %d: %s",
+            context->index,
+            error ? error : "unknown Lua error"
+        );
+
+        lua_pop(L, 1);
+        return false;
+    }
+
+    return true;
 }
 
 static void terrainGenerateFractalGrid2D(
@@ -2144,111 +2279,6 @@ static int64_t getTerrainHeight(void *generator, int64_t worldX, int64_t worldZ)
     return (int64_t)floorf(height);
 }
 
-static void getCloudTerrainHeightsBatch(
-    const TerrainNoiseBatch *batch,
-    int64_t worldX,
-    int64_t worldZ,
-    int64_t *outTop,
-    int64_t *outBottom
-) {
-    float continental = terrainNoiseBatch2D(
-        batch,
-        CLOUD_TERRAIN_NOISE_CONTINENTAL,
-        worldX,
-        worldZ
-    );
-
-    float formations = terrainNoiseBatch2D(
-        batch,
-        CLOUD_TERRAIN_NOISE_FORMATIONS,
-        worldX,
-        worldZ
-    );
-
-    float detail = terrainNoiseBatch2D(
-        batch,
-        CLOUD_TERRAIN_NOISE_DETAIL,
-        worldX,
-        worldZ
-    );
-
-    /*
-     * Large formations establish the overall cloudscape.
-     * Medium noise creates hills, ridges and valleys.
-     * Detail adds smaller surface irregularities.
-     */
-    float topHeight =
-        CLOUD_TERRAIN_BASE_HEIGHT +
-        continental * 220.0f +
-        formations * 110.0f +
-        detail * 24.0f;
-
-    /*
-     * The thickness always remains above the minimum.
-     * Formation noise also influences the underside.
-     */
-    float thicknessFactor = terrainClamp01(
-        0.5f + formations * 0.25f
-    );
-
-    float thickness =
-        CLOUD_TERRAIN_MIN_THICKNESS +
-        thicknessFactor * CLOUD_TERRAIN_THICKNESS_VARIATION;
-
-    int64_t top = (int64_t)floorf(topHeight);
-
-    *outTop = top;
-    *outBottom = top - (int64_t)floorf(thickness);
-}
-
-static int64_t getTerrainHeightBatch(
-    const TerrainNoiseBatch *batch,
-    int64_t worldX,
-    int64_t worldZ
-) {
-    float continental = terrainNoiseBatch2D(
-        batch, TERRAIN_NOISE_CONTINENTAL, worldX, worldZ
-    );
-
-    float hills = terrainNoiseBatch2D(
-        batch, TERRAIN_NOISE_HILLS, worldX, worldZ
-    );
-
-    float mountainNoise = terrainNoiseBatch2D(
-        batch, TERRAIN_NOISE_MOUNTAINS, worldX, worldZ
-    );
-
-    float mountains = 1.0f - fabsf(mountainNoise);
-
-    float landMask = terrainSmoothstep(
-        -0.15f, 0.35f, continental
-    );
-
-    float detail = terrainNoiseBatch2D(
-        batch, TERRAIN_NOISE_DETAIL, worldX, worldZ
-    );
-
-    float lakeNoise = terrainNoiseBatch2D(
-        batch, TERRAIN_NOISE_LAKES, worldX, worldZ
-    );
-
-    float height =
-        -1.0f +
-        continental * 12.0f +
-        hills * 5.0f +
-        mountains * landMask * 24.0f +
-        detail * 2.0f;
-
-    if (landMask > 0.45f && lakeNoise > 0.35f) {
-        float lakeMask = terrainSmoothstep(
-            0.35f, 0.7f, lakeNoise
-        );
-        height -= lakeMask * 18.0f;
-    }
-
-    return (int64_t)floorf(height);
-}
-
 static TerrainHeightCacheEntry *terrainHeightCacheAcquire(
     TerrainWorkerContext *context,
     int64_t cornerX,
@@ -2742,42 +2772,17 @@ static bool generateTerrainBlocks(
             return false;
         }
 
-        for (int z = -CORNER_PAD;
-             z < CORNER_SIZE + CORNER_PAD;
-             ++z) {
-            for (int x = -CORNER_PAD;
-                 x < CORNER_SIZE + CORNER_PAD;
-                 ++x) {
-
-                const size_t index =
-                    (size_t)(z + CORNER_PAD) *
-                    TERRAIN_NOISE_GRID_SIZE +
-                    (size_t)(x + CORNER_PAD);
-
-                heightEntry->heights[index] =
-                    getTerrainHeightBatch(
-                        &noiseBatch,
-                        baseWorldX + x,
-                        baseWorldZ + z
-                    );
-
-                getCloudTerrainHeightsBatch(
-                    &noiseBatch,
-                    baseWorldX + x,
-                    baseWorldZ + z,
-                    &heightEntry->cloudTopHeights[index],
-                    &heightEntry->cloudBottomHeights[index]
-                );
-
-                
-            }
+        if (!terrainLuaGenerateHeightmap(
+            context,
+            &noiseBatch,
+            heightEntry,
+            baseWorldX,
+            baseWorldZ
+        )) {
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
         }
 
-        /*
-         * This flood fill depends only on the heightmap and sea
-         * level, not on the vertical corner being generated.
-         * Calculate it once and keep it with the cached heights.
-         */
         terrainClassifyWaterColumns(
             heightEntry->heights,
             heightEntry->dynamicWaterColumns
@@ -3895,6 +3900,10 @@ static bool terrainWorkersInit(void) {
 
         context->workers = &terrainWorkers;
         context->index = i;
+
+        if (!terrainWorkerLuaInit(context))
+            goto fail;
+
         context->perlinNode = terrainNoiseCreateWorkerNode();
 
         if (!context->perlinNode) {
@@ -3907,9 +3916,8 @@ static bool terrainWorkersInit(void) {
         }
 
         SDL_Log(
-            "Created Perlin generator for terrain worker %d (SIMD feature set %u).",
-            i,
-            fnGetActiveFeatureSet(context->perlinNode)
+            "Created Perlin generator and Lua state for terrain worker %d.",
+            i
         );
     }
 
@@ -3975,7 +3983,12 @@ fail:
             );
 
             terrainWorkers.contexts[i].perlinNode = NULL;
+            
         }
+
+        terrainWorkerLuaShutdown(
+            &terrainWorkers.contexts[i]
+        );
     }
 
     if (terrainWorkers.workCondition)

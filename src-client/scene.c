@@ -1,10 +1,8 @@
 #include "scene.h"
 
-#include "debug.h"
 #include "gui.h"
 #include "luaengine.h"
 #include "portal_interaction.h"
-#include "renderer.h"
 #include "sound.h"
 #include "voxelWorld.h"
 #include "player.h"
