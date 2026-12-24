@@ -82,6 +82,7 @@ end
 local overworld = loadModule("overworld")
 local caves = loadModule("caves")
 local cloudCover = loadModule("cloud_cover")
+local vegetation = loadModule("vegetation")
 
 -- --------------------------------------------------
 -- C-facing entry points
@@ -101,4 +102,8 @@ end
 
 function terrainGenerateCloudCover(...)
     return cloudCover.generate(...)
+end
+
+function terrainGenerateVegetation(...)
+    return vegetation.generate(...)
 end
