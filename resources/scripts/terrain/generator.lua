@@ -4,6 +4,12 @@ ffi.cdef[[
     typedef long int64_t;
 ]]
 
+local registry = terrainRegistry
+
+assert(registry, "Terrain definition registry was not initialized")
+assert(registry.blocks["ccraft:air"] == 0,
+    "The terrain registry must reserve block ID 0 for air")
+
 local overworld = dofile(
     "./resources/scripts/terrain/overworld.lua"
 )

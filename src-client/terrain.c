@@ -11,6 +11,7 @@
 #include "cloudCover.h"
 #include "renderer.h"
 #include "luaengine.h"
+#include "definition_loader.h"
 
 #include <FastNoise/FastNoise_C.h>
 
@@ -294,6 +295,78 @@ struct TerrainWorkers {
     bool initialized;
 };
 
+static bool terrainLuaRegisterDefinitions(
+    TerrainWorkerContext *context
+) {
+    if (!context || !context->generatorLua)
+        return false;
+
+    const DefinitionRegistry *registry =
+        &voxelContentDefinitions;
+
+    if (!registry->initialized)
+        return false;
+
+    lua_State *L = context->generatorLua;
+
+    lua_newtable(L);
+
+    /* Block definitions, indexed by namespaced resource ID. */
+    lua_newtable(L);
+
+    for (size_t i = 0; i < registry->blockCount; ++i) {
+        const ContentDefinition *definition =
+            &registry->blocks[i];
+
+        if (!definition->name)
+            goto fail;
+
+        lua_pushinteger(L, definition->id);
+        lua_setfield(L, -2, definition->name);
+    }
+
+    lua_setfield(L, -2, "blocks");
+
+    /* Fluid definitions, indexed by namespaced resource ID. */
+    lua_newtable(L);
+
+    for (size_t i = 0; i < registry->fluidCount; ++i) {
+        const ContentDefinition *definition =
+            &registry->fluids[i];
+
+        if (!definition->name)
+            goto fail;
+
+        lua_pushinteger(L, definition->id);
+        lua_setfield(L, -2, definition->name);
+    }
+
+    lua_setfield(L, -2, "fluids");
+
+    lua_setglobal(L, "terrainRegistry");
+
+    return true;
+
+fail:
+    lua_pop(L, 1);
+    SDL_Log(
+        "Failed to register voxel definitions for terrain worker %d.",
+        context->index
+    );
+
+    return false;
+}
+
+static void terrainWorkerLuaShutdown(
+    TerrainWorkerContext *context
+) {
+    if (!context || !context->generatorLua)
+        return;
+
+    lua_close(context->generatorLua);
+    context->generatorLua = NULL;
+}
+
 static bool terrainWorkerLuaInit(
     TerrainWorkerContext *context
 ) {
@@ -312,6 +385,11 @@ static bool terrainWorkerLuaInit(
     }
 
     luaL_openlibs(context->generatorLua);
+
+    if (!terrainLuaRegisterDefinitions(context)) {
+        terrainWorkerLuaShutdown(context);
+        return false;
+    }
 
     if (
         luaL_dofile(
@@ -337,16 +415,6 @@ static bool terrainWorkerLuaInit(
     }
 
     return true;
-}
-
-static void terrainWorkerLuaShutdown(
-    TerrainWorkerContext *context
-) {
-    if (!context || !context->generatorLua)
-        return;
-
-    lua_close(context->generatorLua);
-    context->generatorLua = NULL;
 }
 
 static bool uploadVoxelMesh(
