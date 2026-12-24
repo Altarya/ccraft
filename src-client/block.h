@@ -1,3 +1,5 @@
+#include "commonHeaders.h"
+
 #define BLOCK_UNITS_PER_VOXEL 10
 #define BLOCK_MIN_DIMENSION   0
 #define BLOCK_MAX_DIMENSION   10
@@ -51,7 +53,7 @@ typedef enum {
 #define BLOCK_ROT_FLIP_Y_MASK 0x04u
 
 typedef struct {
-    unsigned int type     : 12;
+    uint8_t type;
     unsigned int shape    : 3;
 
     unsigned int width    : 4;
@@ -60,14 +62,28 @@ typedef struct {
 
     unsigned int rotation : 3;
 
-    unsigned int reserved : 2;
+    unsigned int reserved : 6;
 } Block;
 
 _Static_assert(sizeof(Block) == 4,
     "Block must occupy exactly 4 bytes");
 
-_Static_assert(BLOCK_TYPE_COUNT <= (1u << 4),
-    "Block type field is too small for BLOCK_TYPE_COUNT");
+_Static_assert((1u << 12) > UINT8_MAX,
+    "Block type field cannot represent registry IDs");
+
+static inline Block voxelBlockCreate(uint8_t type)
+{
+    return (Block) {
+        .type = type,
+        .shape = BLOCK_SHAPE_CUBE,
+
+        .width = BLOCK_UNITS_PER_VOXEL,
+        .height = BLOCK_UNITS_PER_VOXEL,
+        .depth = BLOCK_UNITS_PER_VOXEL,
+
+        .rotation = BLOCK_ROT_0
+    };
+}
 
 static inline BlockRotation blockYawRotation(Block block)
 {
@@ -77,18 +93,4 @@ static inline BlockRotation blockYawRotation(Block block)
 static inline bool blockIsFlipped(Block block)
 {
     return (block.rotation & BLOCK_ROT_FLIP_Y_MASK) != 0;
-}
-
-static inline Block voxelBlockCreate(BlockType type)
-{
-    return (Block) {
-        .type = (unsigned int)type,
-        .shape = BLOCK_SHAPE_CUBE,
-
-        .width = BLOCK_UNITS_PER_VOXEL,
-        .height = BLOCK_UNITS_PER_VOXEL,
-        .depth = BLOCK_UNITS_PER_VOXEL,
-
-        .rotation = BLOCK_ROT_0
-    };
 }

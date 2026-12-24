@@ -2,6 +2,7 @@
 #define VOXEL_GEOMETRY_H
 
 #include "corner.h"
+#include "definition_loader.h"
 #include "prims.h"
 
 typedef Mesh VoxelGeometry;
@@ -37,9 +38,21 @@ typedef struct {
     bool collidable;
     float textureScale;
 
+    float density;
+    float friction;
+
+    int32_t hardness;
+    int32_t toolLevel;
+
+    uint8_t tint[3];
+
+    bool cancelsGravity;
+    bool flammable;
+
     bool slabSideTextureFullHeight;
 
     const char *texturePath;
+
     uint8_t faceTextureSlot[VOXEL_FACE_COUNT];
     uint8_t textureRotation[VOXEL_FACE_COUNT];
     uint8_t randomTextureRotationMask;
@@ -57,8 +70,16 @@ typedef struct {
     FluidType evaporationResult;
 } VoxelFluidMaterial;
 
+bool voxelMaterialsInit(const DefinitionRegistry *registry);
+void voxelMaterialsShutdown(void);
+
 const VoxelFluidMaterial *voxelGetFluidMaterial(FluidType type);
 bool voxelSetFluidMaterialTexture(FluidType type, VoxelAtlasRect rect);
+const VoxelMaterial *voxelGetMaterial(uint8_t type);
+bool voxelSetMaterialOpacity(uint8_t type, float opacity);
+bool voxelSetMaterialFaceTexture(uint8_t type, VoxelFace face, VoxelAtlasRect rect);
+bool voxelSetMaterialFaceRotation(uint8_t type, VoxelFace face, uint8_t quarterTurns);
+bool voxelSetMaterialFaceRandomRotation(uint8_t type, VoxelFace face, bool enabled);
 
 #define VOXEL_FLUID_GRID_SIZE 10
 #define VOXEL_FLUID_MESH_GRID_SIZE 4
@@ -86,11 +107,6 @@ bool voxelFluidOccupancyIsFilled(const VoxelFluidOccupancy *occupancy, uint8_t x
 bool voxelBuildFluidCellOccupancy(Block block, FluidCell fluid, VoxelFluidSpace *space, VoxelFluidOccupancy *occupancy);
 bool voxelBuildFluidSpace(Block block, VoxelFluidSpace *out);
 bool voxelFluidSpaceIsSolid(const VoxelFluidSpace *space, uint8_t x, uint8_t y, uint8_t z);
-const VoxelMaterial *voxelGetMaterial(BlockType type);
-bool voxelSetMaterialOpacity(BlockType type, float opacity);
-bool voxelSetMaterialFaceTexture(BlockType type, VoxelFace face, VoxelAtlasRect rect);
-bool voxelSetMaterialFaceRotation(BlockType type, VoxelFace face, uint8_t quarterTurns);
-bool voxelSetMaterialFaceRandomRotation(BlockType type, VoxelFace face, bool enabled);
 uint16_t voxelBlockSolidVolume(Block block);
 uint16_t voxelBlockFluidCapacity(Block block);
 bool voxelBuildMeshFromBlocksAndFluids(const Block blocks[CORNER_PADDED_VOLUME], const FluidCell fluids[CORNER_PADDED_VOLUME], VoxelMesh *out, bool buildCollisionMesh);

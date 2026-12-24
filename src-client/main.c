@@ -1,5 +1,6 @@
 #include "scene.h"
 #include "voxelWorld.h"
+#include "voxel_geometry.h"
 #include "window.h"
 #include "debug.h"
 #include "gui.h"
@@ -74,6 +75,13 @@ int main(int32_t _argc, char** _argv) {
 
         if (!definitionRegistryLoadDefaults(&voxelContentDefinitions)) {
             SDL_Log("Failed to load voxel content definitions.");
+            definitionRegistryShutdown(&voxelContentDefinitions);
+            SDL_Quit();
+            return -1;
+        }
+
+        if (!voxelMaterialsInit(&voxelContentDefinitions)) {
+            SDL_Log("Failed to initialize voxel materials.");
             definitionRegistryShutdown(&voxelContentDefinitions);
             SDL_Quit();
             return -1;
@@ -247,6 +255,7 @@ int main(int32_t _argc, char** _argv) {
         rendererDestroyMesh(&planeGPU);
         rendererDestroyTexture(&testTexture);
         voxelAtlasShutdown();
+        voxelMaterialsShutdown();
         definitionRegistryShutdown(&voxelContentDefinitions);
 
         rendererShutdown();

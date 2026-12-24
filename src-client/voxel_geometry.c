@@ -1184,6 +1184,11 @@ bool voxelBlockHasCollision(Block block)
     if (block.shape == BLOCK_SHAPE_CROSS)
         return false;
 
+    if(!(BlockType)block.type) {
+        SDL_Log("Got invalid block type! On has collision check");
+        return false;
+    }
+
     return voxelGetMaterial((BlockType)block.type)->collidable;
 }
 
