@@ -1219,7 +1219,7 @@ bool voxelBlockHasCollision(Block block)
 static bool isFullCube(Block block)
 {
     return
-        !isRegisteredBlockType(block.type) &&
+        isRegisteredBlockType(block.type) &&
         block.shape == BLOCK_SHAPE_CUBE &&
         block.width == BLOCK_MAX_DIMENSION &&
         block.height == BLOCK_MAX_DIMENSION &&
@@ -2087,6 +2087,11 @@ static void buildGreedySlabTopFaces(
 
                     const VoxelMaterial *material =
                         voxelGetMaterial(block.type);
+
+                    if (!material) {
+                        SDL_Log("Received invalid voxel material! When trying to build top slabe face");
+                        continue;
+                    }
 
                     if (material->translucent != translucentBatch)
                         continue;
