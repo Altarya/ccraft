@@ -1629,6 +1629,11 @@ static void emitGreedySlabTopFace(
     const VoxelMaterial *material =
         voxelGetMaterial(blockType);
     
+    if (!material) {
+        SDL_Log("Got invalid material! At emitting greedy slab top face!");
+        return;
+    }
+
     builder->alpha = material->opacity;
 
     VoxelAtlasRect atlasRect = getFaceAtlasRect(
