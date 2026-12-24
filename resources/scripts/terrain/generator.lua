@@ -15,7 +15,8 @@ local function buildRegistry(input)
 
     local registry = {
         blocks = {},
-        fluids = {}
+        fluids = {},
+        canBeSlab = {}
     }
 
     for _, definition in ipairs(input.blocks) do
@@ -35,6 +36,9 @@ local function buildRegistry(input)
         )
 
         registry.blocks[definition.name] = definition.id
+
+        registry.canBeSlab[definition.id] =
+            definition.can_be_slab == true
     end
 
     for _, definition in ipairs(input.fluids) do
@@ -84,6 +88,7 @@ local caves = loadModule("caves")
 local cloudCover = loadModule("cloud_cover")
 local vegetation = loadModule("vegetation")
 local fluids = loadModule("fluids")
+local slabs = loadModule("slabs")
 
 -- --------------------------------------------------
 -- C-facing entry points
@@ -115,4 +120,8 @@ end
 
 function terrainGenerateFluids(...)
     return fluids.generate(...)
+end
+
+function terrainGenerateSlabs(...)
+    return slabs.generate(...)
 end

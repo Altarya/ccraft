@@ -333,6 +333,24 @@ static bool terrainLuaRegisterDefinitions(
         lua_pushinteger(L, definition->id);
         lua_setfield(L, -2, "id");
 
+        toml_datum_t model = toml_get(
+            definition->document.toptab,
+            "model"
+        );
+
+        toml_datum_t canBeSlab = toml_get(
+            model,
+            "can_be_slab"
+        );
+
+        lua_pushboolean(
+            L,
+            canBeSlab.type == TOML_BOOLEAN &&
+            canBeSlab.u.boolean
+        );
+
+        lua_setfield(L, -2, "can_be_slab");
+
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
 
@@ -1150,6 +1168,66 @@ static bool terrainLuaGenerateHeightmap(
 
     lua_settop(L, stackBase);
 
+    return true;
+}
+
+static bool terrainLuaGenerateSlabs(
+    TerrainWorkerContext *context,
+    const uint8_t *blockTypes,
+    const uint8_t *collision,
+    uint8_t *slabOutput,
+    uint8_t *flipOutput
+) {
+    if (
+        !context ||
+        !context->generatorLua ||
+        !blockTypes ||
+        !collision ||
+        !slabOutput ||
+        !flipOutput
+    ) {
+        return false;
+    }
+
+    lua_State *L = context->generatorLua;
+    const int stackBase = lua_gettop(L);
+
+    lua_getglobal(L, "terrainGenerateSlabs");
+
+    if (!lua_isfunction(L, -1)) {
+        SDL_Log(
+            "Terrain worker %d has no terrainGenerateSlabs function.",
+            context->index
+        );
+
+        lua_settop(L, stackBase);
+        return false;
+    }
+
+    lua_pushlightuserdata(L, (void *)blockTypes);
+    lua_pushlightuserdata(L, (void *)collision);
+    lua_pushlightuserdata(L, slabOutput);
+    lua_pushlightuserdata(L, flipOutput);
+
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
+    lua_pushinteger(L, CORNER_PAD);
+
+    if (lua_pcall(L, 8, 0, 0) != LUA_OK) {
+        const char *error = lua_tostring(L, -1);
+
+        SDL_Log(
+            "Slab generation Lua error in worker %d: %s",
+            context->index,
+            error ? error : "unknown Lua error"
+        );
+
+        lua_settop(L, stackBase);
+        return false;
+    }
+
+    lua_settop(L, stackBase);
     return true;
 }
 
@@ -2559,148 +2637,6 @@ static TerrainHeightCacheEntry *terrainHeightCacheAcquire(
     return selected;
 }
 
-/*
- * Counts the six cardinal neighbours that provide actual
- * collision geometry.
- *
- * Water does not count as a covered face. Crossed geometry
- * likewise does not count as a solid neighbour.
- */
-static int terrainCountCoveredFaces(
-    const Block *blocks,
-    int x,
-    int y,
-    int z
-) {
-    const Block neighbours[6] = {
-        blocks[CORNER_BLOCK_INDEX(x - 1, y, z)],
-        blocks[CORNER_BLOCK_INDEX(x + 1, y, z)],
-
-        blocks[CORNER_BLOCK_INDEX(x, y - 1, z)],
-        blocks[CORNER_BLOCK_INDEX(x, y + 1, z)],
-
-        blocks[CORNER_BLOCK_INDEX(x, y, z - 1)],
-        blocks[CORNER_BLOCK_INDEX(x, y, z + 1)]
-    };
-
-    int covered = 0;
-
-    for (int i = 0; i < 6; ++i) {
-        if (voxelBlockHasCollision(neighbours[i]))
-            ++covered;
-    }
-
-    return covered;
-}
-
-
-/*
- * Returns true when at least four of the six cardinal faces
- * are covered by collidable blocks.
- */
-static inline bool terrainHasFourCoveredFaces(
-    const Block *blocks,
-    int x,
-    int y,
-    int z,
-    bool aboveSolid,
-    bool belowSolid
-) {
-    int covered = (int)aboveSolid + (int)belowSolid;
-
-    if (covered >= 4)
-        return true;
-
-    if (voxelBlockHasCollision(
-        blocks[CORNER_BLOCK_INDEX(x - 1, y, z)]
-    ) && ++covered >= 4)
-        return true;
-
-    if (voxelBlockHasCollision(
-        blocks[CORNER_BLOCK_INDEX(x + 1, y, z)]
-    ) && ++covered >= 4)
-        return true;
-
-    if (voxelBlockHasCollision(
-        blocks[CORNER_BLOCK_INDEX(x, y, z - 1)]
-    ) && ++covered >= 4)
-        return true;
-
-    if (voxelBlockHasCollision(
-        blocks[CORNER_BLOCK_INDEX(x, y, z + 1)]
-    ) && ++covered >= 4)
-        return true;
-
-    return false;
-}
-
-/*
- * Converts exposed terrain blocks into half-height slabs.
- */
-static void terrainShapeExposedBlock(
-    Block *blocks,
-    int x,
-    int y,
-    int z
-) {
-    Block *block = &blocks[
-        CORNER_BLOCK_INDEX(x, y, z)
-    ];
-
-    if (
-        block->type == BLOCK_AIR ||
-        block->type == BLOCK_CLOUD ||
-        block->type == BLOCK_THICK_CLOUD ||
-        block->type == BLOCK_WOOD
-    ) {
-        return;
-    }
-
-    if (!voxelBlockHasCollision(*block))
-        return;
-
-    const bool aboveSolid = voxelBlockHasCollision(
-        blocks[CORNER_BLOCK_INDEX(x, y + 1, z)]
-    );
-
-    const bool belowSolid = voxelBlockHasCollision(
-        blocks[CORNER_BLOCK_INDEX(x, y - 1, z)]
-    );
-
-    /*
-     * A block enclosed vertically must remain a full cube.
-     *
-     * This is also the most important performance shortcut:
-     * most blocks inside solid terrain can be rejected after
-     * checking just two neighbors.
-     */
-    if (aboveSolid && belowSolid)
-        return;
-
-    if (terrainHasFourCoveredFaces(
-        blocks,
-        x,
-        y,
-        z,
-        aboveSolid,
-        belowSolid
-    )) {
-        return;
-    }
-
-    block->shape = BLOCK_SHAPE_SLAB;
-    block->height = BLOCK_MAX_DIMENSION / 2;
-
-    block->rotation = (
-        block->rotation & BLOCK_ROT_YAW_MASK
-    ) | (
-        aboveSolid
-            ? BLOCK_ROT_FLIP_Y_MASK
-            : 0
-    );
-}
-
-
 #define TERRAIN_MAX_DYNAMIC_POND_COLUMNS 24
 #define TERRAIN_FLUID_CAPACITY_CACHE_SIZE 64
 
@@ -3104,20 +3040,109 @@ static bool generateTerrainBlocks(
         }
     }
 
-    SDL_free(overworldTypes);
-    overworldTypes = NULL;
+    /*
+    * Second pass: generate slab decisions in Lua.
+    *
+    * C supplies only generic collision information and
+    * applies the resulting geometry transformation.
+    */
+    uint8_t *collisionMask = SDL_calloc(
+        CORNER_PADDED_VOLUME,
+        sizeof(uint8_t)
+    );
+
+    uint8_t *slabMask = SDL_calloc(
+        CORNER_PADDED_VOLUME,
+        sizeof(uint8_t)
+    );
+
+    uint8_t *flipMask = SDL_calloc(
+        CORNER_PADDED_VOLUME,
+        sizeof(uint8_t)
+    );
+
+    if (!collisionMask || !slabMask || !flipMask) {
+        SDL_free(collisionMask);
+        SDL_free(slabMask);
+        SDL_free(flipMask);
+        SDL_free(overworldTypes);
+
+        terrainNoiseBatchDestroy(&noiseBatch);
+        return false;
+    }
 
     /*
-     * Second pass: shape exposed interior blocks.
-     */
+    * Build collision data for the complete padded volume.
+    * This allows Lua to inspect neighboring voxels across
+    * corner boundaries without accessing engine structures.
+    */
+    for (int z = -CORNER_PAD;
+        z < CORNER_SIZE + CORNER_PAD;
+        ++z) {
+        for (int y = -CORNER_PAD;
+            y < CORNER_SIZE + CORNER_PAD;
+            ++y) {
+            for (int x = -CORNER_PAD;
+                x < CORNER_SIZE + CORNER_PAD;
+                ++x) {
+
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                collisionMask[index] =
+                    voxelBlockHasCollision(blocks[index]);
+            }
+        }
+    }
+
+    if (!terrainLuaGenerateSlabs(
+        context,
+        overworldTypes,
+        collisionMask,
+        slabMask,
+        flipMask
+    )) {
+        SDL_free(collisionMask);
+        SDL_free(slabMask);
+        SDL_free(flipMask);
+        SDL_free(overworldTypes);
+
+        terrainNoiseBatchDestroy(&noiseBatch);
+        return false;
+    }
+
+    /*
+    * Apply Lua's slab decisions to engine block geometry.
+    *
+    * This is the only place where the engine's slab shape
+    * and rotation representation are used.
+    */
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
-                terrainShapeExposedBlock(
-                    blocks,
-                    x,
-                    y,
-                    z
+                const size_t index = CORNER_INDEX(
+                    x + CORNER_PAD,
+                    y + CORNER_PAD,
+                    z + CORNER_PAD
+                );
+
+                if (!slabMask[index])
+                    continue;
+
+                Block *block = &blocks[index];
+
+                block->shape = BLOCK_SHAPE_SLAB;
+                block->height = BLOCK_MAX_DIMENSION / 2;
+
+                block->rotation = (
+                    block->rotation & BLOCK_ROT_YAW_MASK
+                ) | (
+                    flipMask[index]
+                        ? BLOCK_ROT_FLIP_Y_MASK
+                        : 0
                 );
             }
         }
@@ -3130,11 +3155,6 @@ static bool generateTerrainBlocks(
     uint16_t *fluidCapacities = SDL_calloc(
         CORNER_PADDED_VOLUME,
         sizeof(uint16_t)
-    );
-
-    uint8_t *slabMask = SDL_calloc(
-        CORNER_PADDED_VOLUME,
-        sizeof(uint8_t)
     );
 
     if (!fluidCapacities || !slabMask) {
@@ -3192,7 +3212,12 @@ static bool generateTerrainBlocks(
     }
 
     SDL_free(fluidCapacities);
+    SDL_free(collisionMask);
     SDL_free(slabMask);
+    SDL_free(flipMask);
+
+    SDL_free(overworldTypes);
+    overworldTypes = NULL;
 
     terrainNoiseBatchDestroy(&noiseBatch);
 
@@ -4992,7 +5017,7 @@ static void generateFloatingIsland(
     /*
      * Second pass: shape exposed island blocks.
      */
-    for (int z = 0; z < CORNER_SIZE; ++z) {
+    /*for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
                 terrainShapeExposedBlock(
@@ -5003,7 +5028,7 @@ static void generateFloatingIsland(
                 );
             }
         }
-    }
+    }*/
 
     /*
      * Third pass: transfer the finished blocks into the assembly.
