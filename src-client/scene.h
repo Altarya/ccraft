@@ -18,7 +18,7 @@ typedef struct {
     void (*unload)(void);
 } gameScene;
 
-void scenePortalRegisterRenderable(
+void portalRendererRegisterRenderable(
     b3BodyId body,
     const GPUMesh *opaqueMesh,
     const GPUMesh *translucentMesh,
@@ -33,6 +33,6 @@ void setupScenes();
 void scenePortalUnregisterRenderable(b3BodyId body);
 const char *sceneGetSelectedMaterialName(bool *isFluid);
 
-bool scenePortalGetEnteringObjectClipPlane(b3BodyId body, float radius, float plane[4]);
+void sceneRenderWorldPass(bgfx_view_id_t view, const struct Camera *renderCamera);
 
 #endif

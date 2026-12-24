@@ -1,5 +1,6 @@
 
 #include "physics.h"
+#include "portal_renderer.h"
 #include "prims.h"
 #include "portal.h"
 #include "renderer.h"
@@ -582,7 +583,7 @@ static void renderPhysicsTestBody(
     transform[3][1] = (float)bodyTransform.p.y;
     transform[3][2] = (float)bodyTransform.p.z;
 
-    scenePortalRegisterRenderable(
+    portalRendererRegisterRenderable(
         bodyId,
         mesh,
         NULL,
@@ -594,7 +595,7 @@ static void renderPhysicsTestBody(
 
     bool clippedEnteringObject =
         view == GAME_VIEW &&
-        scenePortalGetEnteringObjectClipPlane(
+        portalRendererGetEnteringObjectClipPlane(
             bodyId,
             1.0f,
             clipPlane

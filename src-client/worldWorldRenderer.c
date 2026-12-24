@@ -1,5 +1,6 @@
 #include "worldWorldRenderer.h"
 
+#include "portal_renderer.h"
 #include "scene.h"
 #include "voxelWorld.h"
 #include "district.h"
@@ -176,7 +177,7 @@ static void renderVoxelAssembly(
     transform[3][1] = (float)bodyTransform.p.y;
     transform[3][2] = (float)bodyTransform.p.z;
 
-    scenePortalRegisterRenderable(
+    portalRendererRegisterRenderable(
         assembly->physicsBody,
         &assembly->opaqueGpuMesh,
         &assembly->translucentGpuMesh,
@@ -190,7 +191,7 @@ static void renderVoxelAssembly(
 
     bool clippedEnteringObject =
         view == GAME_VIEW &&
-        scenePortalGetEnteringObjectClipPlane(
+        portalRendererGetEnteringObjectClipPlane(
             assembly->physicsBody,
             voxelAssemblyBoundingRadius(assembly),
             clipPlane
