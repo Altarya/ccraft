@@ -816,9 +816,7 @@ HUD.setCrosshairCombat(false)
 HUD.setCrosshairPulse(0)
 
 HUD.hideAllNotifications()
-HUD.showNotification("SYSTEM", "Game Loaded 1", 5.0)
-HUD.showNotification("SYSTEM", "Game Loaded 2", 10.0)
-HUD.showNotification("SYSTEM", "Game Loaded 3", 15.0)
+HUD.showNotification("SYSTEM", "Game Loaded", 15.0)
 
 HUD.setChatMessages({})
 
