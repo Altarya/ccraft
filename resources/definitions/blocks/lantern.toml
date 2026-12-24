@@ -1,0 +1,74 @@
+
+[properties]
+    name = "ccraft:lantern"
+    display_name = "Lantern"
+    hardness = 90
+    tool = "ccraft:pickaxe"
+    tool_level = 0
+    opacity = 1.0
+    tint = [255, 255, 255]
+    translucent = false
+    occludes_opaque = true
+    collidable = true
+    density = 1.0
+    cancels_gravity = false
+    flammability = 0
+    blast_resistance = 2
+    friction = 0.8
+[lighting]
+    is_emissive = true
+    light_source = [255, 190, 105, 12, 1.5]
+    dir_north = [false, 0, 0, 0, 0, 0]
+    dir_south = [false, 0, 0, 0, 0, 0]
+    dir_east = [false, 0, 0, 0, 0, 0]
+    dir_west = [false, 0, 0, 0, 0, 0]
+    dir_up = [false, 0, 0, 0, 0, 0]
+    dir_down = [false, 0, 0, 0, 0, 0]
+[model]
+    path = ""
+    scale = [1.0, 1.0, 1.0]
+    can_be_cube = true
+    can_be_slab = false
+    can_be_ramp = false
+    can_be_cross = false
+    can_be_corner_slope = false
+    can_be_pyramid_slope = false
+[faces]
+    texture = "resources/textures/blocks/lantern.png"
+    texture_scale = 1.0
+    slab_uses_full_height = true
+    cross_has_random_coords = false
+    flutters_on_wind = false
+    north = [0, 0, 0, false]
+    south = [0, 0, 0, false]
+    east = [0, 0, 0, false]
+    west = [0, 0, 0, false]
+    up = [0, 0, 0, false]
+    down = [0, 0, 0, false]
+[sounds]
+    step = ""
+    break = ""
+    place = ""
+    interact = ""
+    ambient = ""
+    ambient_interval = 0.0
+    ambient_loop = ""
+    reverb = 0.0
+[script]
+    script_path = ""
+    storage_definition = ""
+    particle_definition = ""
+    on_tick = ""
+    on_load = ""
+    on_unload = ""
+    on_place = ""
+    on_break = ""
+    on_collide = ""
+    on_interact = ""
+    on_neighbour_change = ""
+    on_hour = ""
+    on_day = ""
+    on_week = ""
+    on_month = ""
+    on_year = ""
+    on_ambient_sound_interval = ""

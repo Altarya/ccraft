@@ -1,0 +1,74 @@
+
+[properties]
+    name = "ccraft:testpile"
+    display_name = "Test Pile"
+    hardness = 180
+    tool = "ccraft:pickaxe"
+    tool_level = 1
+    opacity = 1.0
+    tint = [255, 255, 255]
+    translucent = false
+    occludes_opaque = true
+    collidable = true
+    density = 2.5
+    cancels_gravity = false
+    flammability = 0
+    blast_resistance = 6
+    friction = 0.8
+[lighting]
+    is_emissive = false
+    light_source = [0, 0, 0, 0, 0]
+    dir_north = [false, 0, 0, 0, 0, 0]
+    dir_south = [false, 0, 0, 0, 0, 0]
+    dir_east = [false, 0, 0, 0, 0, 0]
+    dir_west = [false, 0, 0, 0, 0, 0]
+    dir_up = [false, 0, 0, 0, 0, 0]
+    dir_down = [false, 0, 0, 0, 0, 0]
+[model]
+    path = "resources/models/blocks/blockpile.gltf"
+    scale = [1.0, 1.0, 1.0]
+    can_be_cube = false
+    can_be_slab = false
+    can_be_ramp = false
+    can_be_cross = false
+    can_be_corner_slope = false
+    can_be_pyramid_slope = false
+[faces]
+    texture = "resources/textures/blocks/stone.png"
+    texture_scale = 1.0
+    slab_uses_full_height = true
+    cross_has_random_coords = false
+    flutters_on_wind = false
+    north = [0, 0, 0, true]
+    south = [0, 0, 0, true]
+    east = [0, 0, 0, true]
+    west = [0, 0, 0, true]
+    up = [0, 0, 0, true]
+    down = [0, 0, 0, true]
+[sounds]
+    step = ""
+    break = ""
+    place = ""
+    interact = ""
+    ambient = ""
+    ambient_interval = 0.0
+    ambient_loop = ""
+    reverb = 50.0
+[script]
+    script_path = ""
+    storage_definition = ""
+    particle_definition = ""
+    on_tick = ""
+    on_load = ""
+    on_unload = ""
+    on_place = ""
+    on_break = ""
+    on_collide = ""
+    on_interact = ""
+    on_neighbour_change = ""
+    on_hour = ""
+    on_day = ""
+    on_week = ""
+    on_month = ""
+    on_year = ""
+    on_ambient_sound_interval = ""
