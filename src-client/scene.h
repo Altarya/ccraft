@@ -30,9 +30,7 @@ extern gameStateList gameState;
 extern gameScene gameSceneList[3];
 
 void setupScenes();
-void scenePortalUnregisterRenderable(b3BodyId body);
 const char *sceneGetSelectedMaterialName(bool *isFluid);
-
 void sceneRenderWorldPass(bgfx_view_id_t view, const struct Camera *renderCamera);
 
 #endif

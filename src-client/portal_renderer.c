@@ -557,6 +557,11 @@ void portalRendererShutdown(void)
         portalSurfaceMeshReady = false;
     }
 
+    free(portalRenderables);
+    portalRenderables = NULL;
+    portalRenderableCount = 0;
+    portalRenderableCapacity = 0;
+
     portalRendererInitialized = false;
 }
 
