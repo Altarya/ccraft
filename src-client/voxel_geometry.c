@@ -2098,7 +2098,7 @@ static void buildGreedySlabTopFaces(
                         voxelGetMaterial(block.type);
 
                     if (!material) {
-                        SDL_Log("Received invalid voxel material! When trying to build top slabe face");
+                        SDL_Log("Received invalid voxel material! When trying to build top slab face");
                         continue;
                     }
 
@@ -2398,6 +2398,10 @@ static bool voxelBuildMeshInternal(
                 const VoxelMaterial *material =
                     voxelGetMaterial(block.type);
 
+                if (!material) {
+                    SDL_Log("Received invalid voxel material! When trying to build corner mesh");
+                    return false;
+                }
                 if (!buildRenderMesh && !material->collidable)
                     continue;
 

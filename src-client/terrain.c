@@ -1061,7 +1061,7 @@ static bool terrainLuaGenerateHeightmap(
         (double)CLOUD_TERRAIN_BASE_HEIGHT
     );
 
-    if (lua_pcall(L, 14, 0, 0) != LUA_OK) {
+    if (lua_pcall(L, 15, 0, 0) != LUA_OK) {
         const char *error = lua_tostring(L, -1);
 
         SDL_Log(
