@@ -49,7 +49,14 @@ local function getSkylandsMaterial(
     ids,
     threshold
 )
-    if density < threshold then
+    local currentDensity = getSkylandsDensity(
+        density,
+        x, y, z,
+        width,
+        noiseHeight
+    )
+
+    if currentDensity < threshold then
         return ids.air
     end
 
