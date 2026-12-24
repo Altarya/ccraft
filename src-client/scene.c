@@ -18,6 +18,7 @@
 #include "terrain.h"
 #include "worldWorldRenderer.h"
 #include "portal_renderer.h"
+#include "player_controller.h"
 
 gameStateList gameState = 0;
 gameScene gameSceneList[3] = {0};
@@ -146,9 +147,13 @@ static void gameLoad(void) {
 
     if (!portalRendererInit())
         SDL_Log("Portal rendering initialization failed.");
+
+    playerControllerInit();
 }
 
 static void gameUnload(void) {
+    playerControllerReset();
+
     if (HUDDoc) {
         setRmlDocDisplay(HUDDoc, false);
         unloadRmlDoc(HUDDoc);
@@ -171,6 +176,7 @@ static void gameUnload(void) {
 
     physicsTestSceneDestroy();
     portalRendererShutdown();
+    portalInteractionReset();
     physicsDestroy();
 
     cloudCoverShutdown();
@@ -331,103 +337,18 @@ static void inputLoadingScreen(void *_event) {
     SDL_Event *event = (SDL_Event*)_event;
 }
 
-typedef struct PlayerInput {
-    float forward;
-    float right;
+static void inputGame(void *_event)
+{
+    if (!_event)
+        return;
 
-    bool jumpHeld;
-    bool jumpPressed;
+    SDL_Event *event = (SDL_Event *)_event;
 
-    bool crouching;
-    bool proneToggle;
-    bool walking;
-    bool sprinting;
-} PlayerInput;
-
-static PlayerInput playerInput;
-
-static b3Vec3 glmToB3(vec3 v) {
-    return (b3Vec3) {
-        .x = v[0],
-        .y = v[1],
-        .z = v[2]
-    };
-}
-
-static bool affineTrans = true;
-static bool pixelationMode = true;
-static bool vertexJitter = false;
-
-static void inputGame(void *_event) {
-    if (!_event) return;
-    SDL_Event *event = (SDL_Event*)_event;
-
-    playerInput.jumpPressed = false;
-
-    const bool *keys = SDL_GetKeyboardState(NULL);
-    if (keys[SDL_SCANCODE_F1]) camera.isAttached = !camera.isAttached; //Noclip
-    if (keys[SDL_SCANCODE_F2]) terrainGenEnabled = !terrainGenEnabled; //Toggle terrain gen
-    if (keys[SDL_SCANCODE_F3]) player.config.auto_bhop = !player.config.auto_bhop; //Toggle autobhop
-    if (keys[SDL_SCANCODE_F4]) debugWireframe(); //Toggle wireframe rendering
-    if (keys[SDL_SCANCODE_F5]) debugTextToggle(); //Toggle debug text overlay
-    if (keys[SDL_SCANCODE_F6]) affineTrans = !affineTrans; rendererSetAffineTextureMapping(affineTrans); //Toggle PSX Mode
-    if (keys[SDL_SCANCODE_F7]) pixelationMode = !pixelationMode; rendererSetUVPixelation(pixelationMode); //Toggle texture pixelation
-    if (keys[SDL_SCANCODE_F8]) vertexJitter = !vertexJitter; rendererSetPolygonJitter(vertexJitter); //Toggle texture pixelation
-
-    if (!camera.isAttached) {
-        vec3 camPos = { 0 };
-
-        if (keys[SDL_SCANCODE_W])
-            glm_vec3_add(camPos, camera.direction, camPos);
-
-        if (keys[SDL_SCANCODE_S])
-            glm_vec3_sub(camPos, camera.direction, camPos);
-
-        if (keys[SDL_SCANCODE_D])
-            glm_vec3_sub(camPos, camera.right, camPos);
-
-        if (keys[SDL_SCANCODE_A])
-            glm_vec3_add(camPos, camera.right, camPos);
-
-        if (keys[SDL_SCANCODE_SPACE])
-            camPos[1] += 1.0f;
-
-        if (
-            keys[SDL_SCANCODE_LCTRL] ||
-            keys[SDL_SCANCODE_RCTRL]
-        ) {
-            camPos[1] -= 1.0f;
-        }
-        if (glm_vec3_norm(camPos) > 0.0f)
-            glm_vec3_normalize(camPos);
-
-        tickCamera(camPos, 0.0f);
-    } else {
-        playerInput.forward =
-            (float)keys[SDL_SCANCODE_W] -
-            (float)keys[SDL_SCANCODE_S];
-
-        playerInput.right =
-            (float)keys[SDL_SCANCODE_D] -
-            (float)keys[SDL_SCANCODE_A];
-
-        playerInput.jumpHeld =
-            keys[SDL_SCANCODE_SPACE];
-
-        playerInput.crouching =
-            keys[SDL_SCANCODE_LCTRL];
-
-        playerInput.walking =
-            keys[SDL_SCANCODE_LALT];
-
-        playerInput.sprinting =
-            keys[SDL_SCANCODE_LSHIFT];
-
-        playerInput.proneToggle = (keys[SDL_SCANCODE_Z] && !event->key.repeat);
-    }
+    playerControllerHandleInput(event);
 
     switch (event->type) {
         case SDL_EVENT_QUIT:
+            terrainGenEnabled = false;
             gameIsRunning = false;
             break;
 
@@ -611,94 +532,13 @@ static void tickLoad(void) {
 }
 
 static void gameTick(void) {
-    float impactSpeed = fmaxf(0.0f, -player.velocity.y);
-    playerMovementUpdate(
-        &player,
-        (float)frameDelta/1000000000.0f,
-
-        playerInput.forward,
-        -playerInput.right,
-
-        glmToB3(camera.direction),
-        glmToB3(camera.right),
-
-        playerInput.jumpHeld,
-        playerInput.jumpPressed,
-
-        playerInput.crouching,
-        playerInput.walking,
-        playerInput.sprinting,
-        playerInput.proneToggle
-    );
-
-    bool groundedNow = player.grounded;
-
-    static bool wasGrounded = false;
-
-    if (groundedNow && !wasGrounded)
-        cameraOnLand(impactSpeed);
-
-    wasGrounded = groundedNow;
-
-    // Consume the one-frame jump press.
-    playerInput.jumpPressed = false;
-    playerInput.proneToggle = false;
-
     float dt = (float)frameDelta / 1000000000.0f;
+    playerControllerUpdate(dt);
 
     fluidSimulationUpdate(&theWorld, dt);
     terrainProcessFluidMeshUpdates();
 
-    if (camera.isAttached) {
-        float targetEyeHeight = player.prone
-            ? 0.05f
-            : player.crouching
-                ? 0.1f
-                : 0.7f;
-        float eyeAlpha = 1.0f - expf(-camera.eyeHeightResponse * dt);
-
-        camera.eyeHeight +=
-            (targetEyeHeight - camera.eyeHeight) * eyeAlpha;
-
-        glm_vec3_copy(
-            (vec3) {
-                player.position.x,
-                player.position.y + camera.eyeHeight,
-                player.position.z
-            },
-            camera.position
-        );
-
-        camera.movement[0] = player.velocity.x;
-        camera.movement[1] = player.velocity.y;
-        camera.movement[2] = player.velocity.z;
-
-        float horizontalSpeed = sqrtf(
-            player.velocity.x * player.velocity.x +
-            player.velocity.z * player.velocity.z
-        );
-
-        cameraUpdateEffects(
-            dt,
-            horizontalSpeed,
-            groundedNow,
-            playerInput.walking,
-            playerInput.sprinting,
-            player.crouching
-        );
-    } else {
-        player.position = glmToB3(camera.position);
-
-        camera.movement[0] = 0.0f;
-        camera.movement[1] = 0.0f;
-        camera.movement[2] = 0.0f;
-
-        cameraUpdateEffects(dt, 0.0f, false, false, false, false);
-    }
-
-    cloudCoverUpdate(
-        (float)frameDelta / 1000000000.0f
-    );
+    cloudCoverUpdate(dt);
 
     doFileLua("./resources/scripts/tickUpdate.lua");
 }
