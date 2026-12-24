@@ -51,7 +51,7 @@ typedef enum {
 #define BLOCK_ROT_FLIP_Y_MASK 0x04u
 
 typedef struct {
-    unsigned int type     : 4;
+    unsigned int type     : 12;
     unsigned int shape    : 3;
 
     unsigned int width    : 4;
@@ -60,7 +60,7 @@ typedef struct {
 
     unsigned int rotation : 3;
 
-    unsigned int reserved : 10;
+    unsigned int reserved : 2;
 } Block;
 
 _Static_assert(sizeof(Block) == 4,
