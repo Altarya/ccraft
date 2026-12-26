@@ -2638,7 +2638,7 @@ static TerrainHeightCacheEntry *terrainHeightCacheAcquire(
 }
 
 #define TERRAIN_MAX_DYNAMIC_POND_COLUMNS 24
-#define TERRAIN_FLUID_CAPACITY_CACHE_SIZE 64
+#define TERRAIN_FLUID_CAPACITY_CACHE_SIZE (256u * 2u * 8u)
 
 typedef struct {
     uint32_t key;
@@ -2735,22 +2735,36 @@ static uint16_t terrainGetFluidCapacity(
     uint32_t key;
     SDL_memcpy(&key, &block, sizeof(key));
 
-    size_t index =
-        (key * UINT32_C(2654435761)) %
-        TERRAIN_FLUID_CAPACITY_CACHE_SIZE;
+    if (
+        block.shape == BLOCK_SHAPE_CUBE ||
+        block.shape == BLOCK_SHAPE_SLAB
+    ) {
+        const size_t shapeIndex =
+            block.shape == BLOCK_SHAPE_SLAB ? 1u : 0u;
 
-    TerrainFluidCapacityCacheEntry *entry = &cache[index];
+        const size_t index =
+            (((size_t)block.type * 2u + shapeIndex) * 8u) +
+            (size_t)block.rotation;
 
-    if (entry->valid && entry->key == key)
-        return entry->capacity;
+        TerrainFluidCapacityCacheEntry *entry = &cache[index];
 
-    uint16_t capacity = voxelBlockFluidCapacity(block);
+        if (entry->valid && entry->key == key)
+            return entry->capacity;
 
-    entry->key = key;
-    entry->capacity = capacity;
-    entry->valid = true;
+        const uint16_t capacity = voxelBlockFluidCapacity(block);
 
-    return capacity;
+        entry->key = key;
+        entry->capacity = capacity;
+        entry->valid = true;
+
+        return capacity;
+    }
+
+    /*
+     * Keep support for other shapes if terrain generation
+     * starts producing them in the future.
+     */
+    return voxelBlockFluidCapacity(block);
 }
 
 // --------------------------------------------------
@@ -3171,6 +3185,8 @@ static bool generateTerrainBlocks(
         TerrainFluidCapacityCacheEntry fluidCapacityCache[
             TERRAIN_FLUID_CAPACITY_CACHE_SIZE
         ] = {0};
+        
+        const int64_t *columnHeights = heightEntry->heights;
 
         const int maxFluidY =
             (int)((TERRAIN_SEA_LEVEL - baseWorldY) < (CORNER_SIZE - 1)
@@ -3178,8 +3194,24 @@ static bool generateTerrainBlocks(
                 : (CORNER_SIZE - 1));
 
         for (int z = 0; z < CORNER_SIZE; ++z) {
-            for (int y = 0; y <= maxFluidY; ++y) {
-                for (int x = 0; x < CORNER_SIZE; ++x) {
+            const int heightRow =
+                (z + CORNER_PAD) * TERRAIN_HEIGHT_CACHE_GRID_SIZE;
+
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                const int64_t surfaceWorldY =
+                    columnHeights[
+                        heightRow + x + CORNER_PAD
+                    ];
+
+                int firstY = (int)(surfaceWorldY - baseWorldY);
+
+                if (firstY < 0)
+                    firstY = 0;
+
+                if (firstY > maxFluidY)
+                    continue;
+
+                for (int y = firstY; y <= maxFluidY; ++y) {
                     const size_t index = CORNER_INDEX(
                         x + CORNER_PAD,
                         y + CORNER_PAD,
@@ -3196,6 +3228,7 @@ static bool generateTerrainBlocks(
                 }
             }
         }
+
 
         if (!terrainLuaGenerateFluids(
             context,
