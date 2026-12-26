@@ -104,14 +104,14 @@ bool voxelRebuildCorner(Corner *corner)
     bool uploaded = true;
 
     if (generated.opaque.indexCount > 0) {
-        uploaded = rendererUploadMesh(
+        uploaded = rendererUploadTerrainMesh(
             &generatedOpaqueGPU,
             &generated.opaque
         );
     }
 
     if (uploaded && generated.translucent.indexCount > 0) {
-        uploaded = rendererUploadMesh(
+        uploaded = rendererUploadTerrainMesh(
             &generatedTranslucentGPU,
             &generated.translucent
         );

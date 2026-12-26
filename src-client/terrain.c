@@ -634,14 +634,14 @@ static bool uploadVoxelMesh(
 
     if (
         mesh->opaque.indexCount > 0 &&
-        !rendererUploadMesh(opaqueGPU, &mesh->opaque)
+        !rendererUploadTerrainMesh(opaqueGPU, &mesh->opaque)
     ) {
         goto fail;
     }
 
     if (
         mesh->translucent.indexCount > 0 &&
-        !rendererUploadMesh(translucentGPU, &mesh->translucent)
+        !rendererUploadTerrainMesh(translucentGPU, &mesh->translucent)
     ) {
         goto fail;
     }
@@ -4358,7 +4358,7 @@ static void processTerrainMeshResults(double budgetMilliseconds)
             */
             if (
                 result.mesh.translucent.indexCount > 0 &&
-                !rendererUploadMesh(
+                !rendererUploadTerrainMesh(
                     &generatedFluidGPU,
                     &result.mesh.translucent
                 )
@@ -4711,7 +4711,7 @@ static void applyTerrainResult(TerrainResult *result)
             uploaded &&
             result->fluidMesh.translucent.indexCount > 0
         ) {
-            uploaded = rendererUploadMesh(
+            uploaded = rendererUploadTerrainMesh(
                 &generatedFluidGPU,
                 &result->fluidMesh.translucent
             );

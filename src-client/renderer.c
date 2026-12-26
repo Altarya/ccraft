@@ -168,6 +168,527 @@ static bool create_default_texture()
     return true;
 }
 
+static bool rendererMeshIsValid(const GPUMesh *mesh)
+{
+    if (!mesh || mesh->indexCount == 0 || mesh->vertexCount == 0)
+        return false;
+
+    if (mesh->terrainPooled) {
+        return
+            mesh->dynamicVertexBuffer.idx != UINT16_MAX &&
+            mesh->dynamicIndexBuffer.idx != UINT16_MAX;
+    }
+
+    return
+        mesh->vertexBuffer.idx != UINT16_MAX &&
+        mesh->indexBuffer.idx != UINT16_MAX;
+}
+
+static void rendererBindMeshBuffers(const GPUMesh *mesh)
+{
+    if (mesh->terrainPooled) {
+        bgfx_set_dynamic_vertex_buffer(
+            0,
+            mesh->dynamicVertexBuffer,
+            mesh->vertexStart,
+            mesh->vertexCount
+        );
+
+        bgfx_set_dynamic_index_buffer(
+            mesh->dynamicIndexBuffer,
+            mesh->indexStart,
+            mesh->indexCount
+        );
+    }
+    else {
+        bgfx_set_vertex_buffer(
+            0,
+            mesh->vertexBuffer,
+            mesh->vertexStart,
+            mesh->vertexCount
+        );
+
+        bgfx_set_index_buffer(
+            mesh->indexBuffer,
+            mesh->indexStart,
+            mesh->indexCount
+        );
+    }
+}
+
+#define TERRAIN_GPU_CHUNK_VERTEX_CAPACITY 65536u
+#define TERRAIN_GPU_CHUNK_INDEX_CAPACITY 196608u
+#define TERRAIN_GPU_MAX_CHUNKS 512u
+
+typedef struct
+{
+    uint32_t start;
+    uint32_t count;
+} TerrainGpuRange;
+
+typedef struct
+{
+    bgfx_dynamic_vertex_buffer_handle_t vertexBuffer;
+    bgfx_dynamic_index_buffer_handle_t indexBuffer;
+
+    uint32_t vertexCapacity;
+    uint32_t indexCapacity;
+
+    TerrainGpuRange *freeVertices;
+    TerrainGpuRange *freeIndices;
+
+    size_t freeVertexCount;
+    size_t freeIndexCount;
+
+    size_t freeVertexCapacity;
+    size_t freeIndexCapacity;
+} TerrainGpuChunk;
+
+static TerrainGpuChunk terrainGpuChunks[TERRAIN_GPU_MAX_CHUNKS];
+static uint16_t terrainGpuChunkCount = 0;
+
+static uint32_t terrainGpuNextPowerOfTwo(uint32_t value)
+{
+    if (value <= 1)
+        return 1;
+
+    --value;
+
+    value |= value >> 1;
+    value |= value >> 2;
+    value |= value >> 4;
+    value |= value >> 8;
+    value |= value >> 16;
+
+    if (value == UINT32_MAX)
+        return 0;
+
+    return value + 1;
+}
+
+static bool terrainGpuRangeAllocate(
+    TerrainGpuRange *ranges,
+    size_t *rangeCount,
+    uint32_t requested,
+    uint32_t *outStart
+) {
+    if (!ranges || !rangeCount || !outStart || requested == 0)
+        return false;
+
+    for (size_t i = 0; i < *rangeCount; ++i) {
+        TerrainGpuRange *range = &ranges[i];
+
+        if (range->count < requested)
+            continue;
+
+        *outStart = range->start;
+
+        range->start += requested;
+        range->count -= requested;
+
+        if (range->count == 0) {
+            SDL_memmove(
+                &ranges[i],
+                &ranges[i + 1],
+                (*rangeCount - i - 1) * sizeof(*ranges)
+            );
+
+            --(*rangeCount);
+        }
+
+        return true;
+    }
+
+    return false;
+}
+
+static bool terrainGpuRangeReserve(
+    TerrainGpuRange **ranges,
+    size_t *capacity,
+    size_t required
+) {
+    if (*capacity >= required)
+        return true;
+
+    size_t newCapacity = *capacity ? *capacity * 2 : 8;
+
+    while (newCapacity < required) {
+        if (newCapacity > SIZE_MAX / 2)
+            return false;
+
+        newCapacity *= 2;
+    }
+
+    if (newCapacity > SIZE_MAX / sizeof(TerrainGpuRange))
+        return false;
+
+    TerrainGpuRange *newRanges = SDL_realloc(
+        *ranges,
+        newCapacity * sizeof(TerrainGpuRange)
+    );
+
+    if (!newRanges)
+        return false;
+
+    *ranges = newRanges;
+    *capacity = newCapacity;
+
+    return true;
+}
+
+static void terrainGpuRangeFree(
+    TerrainGpuRange **ranges,
+    size_t *rangeCount,
+    size_t *rangeCapacity,
+    uint32_t start,
+    uint32_t count
+) {
+    if (!ranges || !rangeCount || !rangeCapacity || count == 0)
+        return;
+
+    if (!terrainGpuRangeReserve(
+        ranges,
+        rangeCapacity,
+        *rangeCount + 1
+    )) {
+        SDL_Log("Terrain GPU allocator: failed to grow free-range list.");
+        return;
+    }
+
+    size_t insertAt = 0;
+
+    while (
+        insertAt < *rangeCount &&
+        (*ranges)[insertAt].start < start
+    ) {
+        ++insertAt;
+    }
+
+    SDL_memmove(
+        &(*ranges)[insertAt + 1],
+        &(*ranges)[insertAt],
+        (*rangeCount - insertAt) * sizeof(TerrainGpuRange)
+    );
+
+    (*ranges)[insertAt] = (TerrainGpuRange) {
+        .start = start,
+        .count = count
+    };
+
+    ++(*rangeCount);
+
+    /*
+     * Coalesce adjacent ranges. The list remains sorted by start.
+     */
+    size_t write = 0;
+
+    for (size_t read = 0; read < *rangeCount; ++read) {
+        TerrainGpuRange current = (*ranges)[read];
+
+        if (write > 0) {
+            TerrainGpuRange *previous = &(*ranges)[write - 1];
+
+            if (
+                previous->start + previous->count ==
+                current.start
+            ) {
+                previous->count += current.count;
+                continue;
+            }
+        }
+
+        (*ranges)[write++] = current;
+    }
+
+    *rangeCount = write;
+}
+
+static bool terrainGpuCreateChunk(
+    uint32_t minimumVertices,
+    uint32_t minimumIndices,
+    uint16_t *outChunk
+) {
+    if (
+        terrainGpuChunkCount >= TERRAIN_GPU_MAX_CHUNKS ||
+        !outChunk
+    ) {
+        SDL_Log(
+            "Terrain GPU allocator: maximum chunk count reached (%u).",
+            TERRAIN_GPU_MAX_CHUNKS
+        );
+
+        return false;
+    }
+
+    uint32_t vertexCapacity =
+        TERRAIN_GPU_CHUNK_VERTEX_CAPACITY;
+
+    uint32_t indexCapacity =
+        TERRAIN_GPU_CHUNK_INDEX_CAPACITY;
+
+    if (minimumVertices > vertexCapacity) {
+        vertexCapacity = terrainGpuNextPowerOfTwo(minimumVertices);
+
+        if (!vertexCapacity)
+            return false;
+    }
+
+    if (minimumIndices > indexCapacity) {
+        indexCapacity = terrainGpuNextPowerOfTwo(minimumIndices);
+
+        if (!indexCapacity)
+            return false;
+    }
+
+    TerrainGpuChunk chunk = {0};
+
+    chunk.vertexBuffer.idx = UINT16_MAX;
+    chunk.indexBuffer.idx = UINT16_MAX;
+
+    chunk.vertexCapacity = vertexCapacity;
+    chunk.indexCapacity = indexCapacity;
+
+    chunk.freeVertexCapacity = 8;
+    chunk.freeIndexCapacity = 8;
+
+    chunk.freeVertices = SDL_calloc(
+        chunk.freeVertexCapacity,
+        sizeof(TerrainGpuRange)
+    );
+
+    chunk.freeIndices = SDL_calloc(
+        chunk.freeIndexCapacity,
+        sizeof(TerrainGpuRange)
+    );
+
+    if (!chunk.freeVertices || !chunk.freeIndices)
+        goto fail;
+
+    chunk.vertexBuffer = bgfx_create_dynamic_vertex_buffer(
+        vertexCapacity,
+        &vertexLayout,
+        BGFX_BUFFER_NONE
+    );
+
+    if (chunk.vertexBuffer.idx == UINT16_MAX)
+        goto fail;
+
+    chunk.indexBuffer = bgfx_create_dynamic_index_buffer(
+        indexCapacity,
+        BGFX_BUFFER_INDEX32
+    );
+
+    if (chunk.indexBuffer.idx == UINT16_MAX)
+        goto fail;
+
+    chunk.freeVertices[0] = (TerrainGpuRange) {
+        .start = 0,
+        .count = vertexCapacity
+    };
+
+    chunk.freeIndices[0] = (TerrainGpuRange) {
+        .start = 0,
+        .count = indexCapacity
+    };
+
+    chunk.freeVertexCount = 1;
+    chunk.freeIndexCount = 1;
+
+    const uint16_t index = terrainGpuChunkCount++;
+
+    terrainGpuChunks[index] = chunk;
+    *outChunk = index;
+
+    SDL_Log(
+        "Terrain GPU allocator: created chunk %u "
+        "(%u vertices, %u indices).",
+        index,
+        vertexCapacity,
+        indexCapacity
+    );
+
+    return true;
+
+fail:
+    if (chunk.vertexBuffer.idx != UINT16_MAX)
+        bgfx_destroy_dynamic_vertex_buffer(chunk.vertexBuffer);
+
+    if (chunk.indexBuffer.idx != UINT16_MAX)
+        bgfx_destroy_dynamic_index_buffer(chunk.indexBuffer);
+
+    SDL_free(chunk.freeVertices);
+    SDL_free(chunk.freeIndices);
+
+    SDL_Log("Terrain GPU allocator: failed to create chunk.");
+
+    return false;
+}
+
+static bool terrainGpuAllocate(
+    uint32_t vertexCount,
+    uint32_t indexCount,
+    uint16_t *outChunk,
+    uint32_t *outVertexStart,
+    uint32_t *outIndexStart
+) {
+    if (
+        vertexCount == 0 ||
+        indexCount == 0 ||
+        !outChunk ||
+        !outVertexStart ||
+        !outIndexStart
+    ) {
+        return false;
+    }
+
+    for (uint16_t i = 0; i < terrainGpuChunkCount; ++i) {
+        TerrainGpuChunk *chunk = &terrainGpuChunks[i];
+
+        if (
+            chunk->vertexCapacity < vertexCount ||
+            chunk->indexCapacity < indexCount
+        ) {
+            continue;
+        }
+
+        uint32_t vertexStart;
+        uint32_t indexStart;
+
+        if (!terrainGpuRangeAllocate(
+            chunk->freeVertices,
+            &chunk->freeVertexCount,
+            vertexCount,
+            &vertexStart
+        )) {
+            continue;
+        }
+
+        if (!terrainGpuRangeAllocate(
+            chunk->freeIndices,
+            &chunk->freeIndexCount,
+            indexCount,
+            &indexStart
+        )) {
+            terrainGpuRangeFree(
+                &chunk->freeVertices,
+                &chunk->freeVertexCount,
+                &chunk->freeVertexCapacity,
+                vertexStart,
+                vertexCount
+            );
+
+            continue;
+        }
+
+        *outChunk = i;
+        *outVertexStart = vertexStart;
+        *outIndexStart = indexStart;
+
+        return true;
+    }
+
+    /*
+     * No existing chunk has enough contiguous space.
+     * Create another chunk sized for this mesh.
+     */
+    uint16_t newChunkIndex;
+
+    if (!terrainGpuCreateChunk(
+        vertexCount,
+        indexCount,
+        &newChunkIndex
+    )) {
+        return false;
+    }
+
+    TerrainGpuChunk *chunk = &terrainGpuChunks[newChunkIndex];
+
+    uint32_t vertexStart;
+    uint32_t indexStart;
+
+    if (!terrainGpuRangeAllocate(
+        chunk->freeVertices,
+        &chunk->freeVertexCount,
+        vertexCount,
+        &vertexStart
+    )) {
+        return false;
+    }
+
+    if (!terrainGpuRangeAllocate(
+        chunk->freeIndices,
+        &chunk->freeIndexCount,
+        indexCount,
+        &indexStart
+    )) {
+        terrainGpuRangeFree(
+            &chunk->freeVertices,
+            &chunk->freeVertexCount,
+            &chunk->freeVertexCapacity,
+            vertexStart,
+            vertexCount
+        );
+
+        return false;
+    }
+
+    *outChunk = newChunkIndex;
+    *outVertexStart = vertexStart;
+    *outIndexStart = indexStart;
+
+    return true;
+}
+
+static void terrainGpuReleaseAllocation(GPUMesh *gpu)
+{
+    if (!gpu || !gpu->terrainPooled)
+        return;
+
+    if (gpu->poolChunk < terrainGpuChunkCount) {
+        TerrainGpuChunk *chunk =
+            &terrainGpuChunks[gpu->poolChunk];
+
+        terrainGpuRangeFree(
+            &chunk->freeVertices,
+            &chunk->freeVertexCount,
+            &chunk->freeVertexCapacity,
+            gpu->vertexStart,
+            gpu->vertexCapacity
+        );
+
+        terrainGpuRangeFree(
+            &chunk->freeIndices,
+            &chunk->freeIndexCount,
+            &chunk->freeIndexCapacity,
+            gpu->indexStart,
+            gpu->indexCapacity
+        );
+    }
+
+    gpu->terrainPooled = false;
+    gpu->poolChunk = UINT16_MAX;
+}
+
+static void terrainGpuPoolShutdown(void)
+{
+    for (uint16_t i = 0; i < terrainGpuChunkCount; ++i) {
+        TerrainGpuChunk *chunk = &terrainGpuChunks[i];
+
+        if (chunk->vertexBuffer.idx != UINT16_MAX)
+            bgfx_destroy_dynamic_vertex_buffer(chunk->vertexBuffer);
+
+        if (chunk->indexBuffer.idx != UINT16_MAX)
+            bgfx_destroy_dynamic_index_buffer(chunk->indexBuffer);
+
+        SDL_free(chunk->freeVertices);
+        SDL_free(chunk->freeIndices);
+
+        SDL_memset(chunk, 0, sizeof(*chunk));
+    }
+
+    terrainGpuChunkCount = 0;
+}
+
 bgfx_shader_handle_t loadShader(const char *path) {
     FILE *file = fopen(path, "rb");
 
@@ -404,47 +925,53 @@ bool rendererUploadMesh(GPUMesh* gpu, const Mesh* mesh) {
 
     gpu->indexCount = mesh->indexCount;
 
+    gpu->vertexCount = mesh->vertexCount;
+    gpu->vertexCapacity = mesh->vertexCount;
+    gpu->indexCapacity = mesh->indexCount;
+    gpu->vertexStart = 0;
+    gpu->indexStart = 0;
+    gpu->poolChunk = UINT16_MAX;
+    gpu->terrainPooled = false;
+
     return true;
 }
 
-void rendererDestroyMesh(GPUMesh* gpu) {
+void rendererDestroyMesh(GPUMesh *gpu) {
     if (!gpu)
         return;
 
-    if (gpu->vertexBuffer.idx != UINT16_MAX)
-        bgfx_destroy_vertex_buffer(gpu->vertexBuffer);
+    if (gpu->terrainPooled) {
+        terrainGpuReleaseAllocation(gpu);
+    }
+    else {
+        if (gpu->vertexBuffer.idx != UINT16_MAX)
+            bgfx_destroy_vertex_buffer(gpu->vertexBuffer);
 
-    if (gpu->indexBuffer.idx != UINT16_MAX)
-        bgfx_destroy_index_buffer(gpu->indexBuffer);
+        if (gpu->indexBuffer.idx != UINT16_MAX)
+            bgfx_destroy_index_buffer(gpu->indexBuffer);
+    }
 
-    memset(gpu, 0, sizeof(*gpu));
+    SDL_memset(gpu, 0, sizeof(*gpu));
 
     gpu->vertexBuffer.idx = UINT16_MAX;
     gpu->indexBuffer.idx = UINT16_MAX;
+
+    gpu->dynamicVertexBuffer.idx = UINT16_MAX;
+    gpu->dynamicIndexBuffer.idx = UINT16_MAX;
+
+    gpu->poolChunk = UINT16_MAX;
 }
 
 void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture) {
     if (!mesh || !transform)
         return;
 
-    if (mesh->vertexBuffer.idx == UINT16_MAX ||
-        mesh->indexBuffer.idx == UINT16_MAX)
+    if (!rendererMeshIsValid(mesh))
         return;
 
     bgfx_set_transform(transform, 1);
 
-    bgfx_set_vertex_buffer(
-        0,
-        mesh->vertexBuffer,
-        0,
-        UINT32_MAX
-    );
-
-    bgfx_set_index_buffer(
-        mesh->indexBuffer,
-        0,
-        mesh->indexCount
-    );
+    rendererBindMeshBuffers(mesh);
 
     bgfx_set_state(
         BGFX_STATE_WRITE_RGB |
@@ -497,24 +1024,12 @@ void rendererDrawMeshNoEffects(const GPUMesh* mesh, bgfx_program_handle_t progra
     if (!mesh || !transform)
         return;
 
-    if (mesh->vertexBuffer.idx == UINT16_MAX ||
-        mesh->indexBuffer.idx == UINT16_MAX)
+    if (!rendererMeshIsValid(mesh))
         return;
 
     bgfx_set_transform(transform, 1);
 
-    bgfx_set_vertex_buffer(
-        0,
-        mesh->vertexBuffer,
-        0,
-        UINT32_MAX
-    );
-
-    bgfx_set_index_buffer(
-        mesh->indexBuffer,
-        0,
-        mesh->indexCount
-    );
+    rendererBindMeshBuffers(mesh);
 
     bgfx_set_state(
         BGFX_STATE_WRITE_RGB |
@@ -591,29 +1106,14 @@ void rendererDrawMeshTranslucentAlpha(
     if (!mesh || !transform)
         return;
 
-    if (
-        mesh->vertexBuffer.idx == UINT16_MAX ||
-        mesh->indexBuffer.idx == UINT16_MAX ||
-        mesh->indexCount == 0
-    )
+    if (!rendererMeshIsValid(mesh))
         return;
 
     alpha = fmaxf(0.0f, fminf(1.0f, alpha));
 
     bgfx_set_transform(transform, 1);
 
-    bgfx_set_vertex_buffer(
-        0,
-        mesh->vertexBuffer,
-        0,
-        UINT32_MAX
-    );
-
-    bgfx_set_index_buffer(
-        mesh->indexBuffer,
-        0,
-        mesh->indexCount
-    );
+    rendererBindMeshBuffers(mesh);
 
     bgfx_set_state(
         BGFX_STATE_WRITE_RGB |
@@ -823,6 +1323,8 @@ void rendererShutdown() {
         default_white_texture.height = 0;
     }
 
+    terrainGpuPoolShutdown();
+
     SDL_Log("3D renderer shut down.");
 }
 
@@ -1018,4 +1520,188 @@ void rendererSetPortalClipPlane(
     }
 
     memcpy(portalClipPlane, plane, sizeof(portalClipPlane));
+}
+
+bool rendererUploadTerrainMesh(
+    GPUMesh *gpu,
+    const Mesh *mesh
+) {
+    if (!gpu || !mesh)
+        return false;
+
+    if (
+        mesh->vertexCount == 0 ||
+        mesh->indexCount == 0
+    ) {
+        rendererDestroyMesh(gpu);
+        return true;
+    }
+
+    if (
+        !mesh->vertices ||
+        !mesh->indices ||
+        mesh->vertexCount > UINT32_MAX / sizeof(Vertex3D) ||
+        mesh->indexCount > UINT32_MAX / sizeof(uint32_t)
+    ) {
+        return false;
+    }
+
+    /*
+     * If the existing allocation is large enough, reuse it.
+     * No new allocation or buffer handles are needed.
+     */
+    if (
+        gpu->terrainPooled &&
+        gpu->poolChunk < terrainGpuChunkCount &&
+        mesh->vertexCount <= gpu->vertexCapacity &&
+        mesh->indexCount <= gpu->indexCapacity
+    ) {
+        TerrainGpuChunk *chunk =
+            &terrainGpuChunks[gpu->poolChunk];
+
+        const bgfx_memory_t *vertexMemory = bgfx_copy(
+            mesh->vertices,
+            mesh->vertexCount * sizeof(Vertex3D)
+        );
+
+        if (!vertexMemory)
+            return false;
+
+        const bgfx_memory_t *indexMemory = bgfx_copy(
+            mesh->indices,
+            mesh->indexCount * sizeof(uint32_t)
+        );
+
+        if (!indexMemory)
+            return false;
+
+        bgfx_update_dynamic_vertex_buffer(
+            chunk->vertexBuffer,
+            gpu->vertexStart,
+            vertexMemory
+        );
+
+        bgfx_update_dynamic_index_buffer(
+            chunk->indexBuffer,
+            gpu->indexStart,
+            indexMemory
+        );
+
+        gpu->vertexCount = mesh->vertexCount;
+        gpu->indexCount = mesh->indexCount;
+
+        gpu->dynamicVertexBuffer = chunk->vertexBuffer;
+        gpu->dynamicIndexBuffer = chunk->indexBuffer;
+
+        return true;
+    }
+
+    /*
+     * Allocate replacement space before releasing the old
+     * allocation. This keeps the old mesh drawable if allocation
+     * or upload fails.
+     */
+    uint16_t chunkIndex;
+    uint32_t vertexStart;
+    uint32_t indexStart;
+
+    if (!terrainGpuAllocate(
+        mesh->vertexCount,
+        mesh->indexCount,
+        &chunkIndex,
+        &vertexStart,
+        &indexStart
+    )) {
+        return false;
+    }
+
+    TerrainGpuChunk *chunk = &terrainGpuChunks[chunkIndex];
+
+    const bgfx_memory_t *vertexMemory = bgfx_copy(
+        mesh->vertices,
+        mesh->vertexCount * sizeof(Vertex3D)
+    );
+
+    if (!vertexMemory) {
+        terrainGpuRangeFree(
+            &chunk->freeVertices,
+            &chunk->freeVertexCount,
+            &chunk->freeVertexCapacity,
+            vertexStart,
+            mesh->vertexCount
+        );
+
+        terrainGpuRangeFree(
+            &chunk->freeIndices,
+            &chunk->freeIndexCount,
+            &chunk->freeIndexCapacity,
+            indexStart,
+            mesh->indexCount
+        );
+
+        return false;
+    }
+
+    const bgfx_memory_t *indexMemory = bgfx_copy(
+        mesh->indices,
+        mesh->indexCount * sizeof(uint32_t)
+    );
+
+    if (!indexMemory) {
+        terrainGpuRangeFree(
+            &chunk->freeVertices,
+            &chunk->freeVertexCount,
+            &chunk->freeVertexCapacity,
+            vertexStart,
+            mesh->vertexCount
+        );
+
+        terrainGpuRangeFree(
+            &chunk->freeIndices,
+            &chunk->freeIndexCount,
+            &chunk->freeIndexCapacity,
+            indexStart,
+            mesh->indexCount
+        );
+
+        return false;
+    }
+
+    bgfx_update_dynamic_vertex_buffer(
+        chunk->vertexBuffer,
+        vertexStart,
+        vertexMemory
+    );
+
+    bgfx_update_dynamic_index_buffer(
+        chunk->indexBuffer,
+        indexStart,
+        indexMemory
+    );
+
+    GPUMesh replacement = {0};
+
+    replacement.vertexBuffer.idx = UINT16_MAX;
+    replacement.indexBuffer.idx = UINT16_MAX;
+
+    replacement.dynamicVertexBuffer = chunk->vertexBuffer;
+    replacement.dynamicIndexBuffer = chunk->indexBuffer;
+
+    replacement.vertexStart = vertexStart;
+    replacement.indexStart = indexStart;
+
+    replacement.vertexCount = mesh->vertexCount;
+    replacement.indexCount = mesh->indexCount;
+
+    replacement.vertexCapacity = mesh->vertexCount;
+    replacement.indexCapacity = mesh->indexCount;
+
+    replacement.poolChunk = chunkIndex;
+    replacement.terrainPooled = true;
+
+    rendererDestroyMesh(gpu);
+
+    *gpu = replacement;
+
+    return true;
 }
