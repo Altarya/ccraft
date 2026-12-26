@@ -16,6 +16,40 @@ local M = {}
 local SOURCE_FLAG = 1
 local STATIC_FLAG = 2
 
+-- These buffers belong to this worker's Lua state.
+-- They are resized only if the grid dimensions change.
+local classifyGrid = 0
+local visited = nil
+local queue = nil
+
+local columnCount = 0
+local firstY = nil
+local dynamicColumns = nil
+local surfaceAtSea = nil
+
+local function ensureClassifyBuffers(grid)
+    local count = grid * grid
+
+    if classifyGrid == grid then
+        return
+    end
+
+    classifyGrid = grid
+    visited = ffi.new("uint8_t[?]", count)
+    queue = ffi.new("int32_t[?]", count)
+end
+
+local function ensureColumnBuffers(count)
+    if columnCount >= count then
+        return
+    end
+
+    columnCount = count
+    firstY = ffi.new("uint8_t[?]", count)
+    dynamicColumns = ffi.new("uint8_t[?]", count)
+    surfaceAtSea = ffi.new("uint8_t[?]", count)
+end
+
 -- --------------------------------------------------
 -- Water-column classification
 -- --------------------------------------------------
@@ -30,34 +64,31 @@ function M.classifyWaterColumns(
     local heights = ffi.cast("const int64_t*", heightsPtr)
     local dynamic = ffi.cast("uint8_t*", dynamicPtr)
 
+    ensureClassifyBuffers(grid)
+
     local plane = grid * grid
 
-    local visited = {}
-    local queue = {}
-
-    for i = 0, plane - 1 do
-        dynamic[i] = 0
-        visited[i + 1] = false
-    end
+    ffi.fill(visited, plane, 0)
+    ffi.fill(dynamic, plane, 0)
 
     for start = 0, plane - 1 do
-        if not visited[start + 1] then
-            if tonumber(heights[start]) > seaLevel then
-                visited[start + 1] = true
+        if visited[start] == 0 then
+            if heights[start] > seaLevel then
+                visited[start] = 1
             else
-                local head = 1
+                local head = 0
                 local tail = 1
                 local touchesBoundary = false
 
-                queue[1] = start
-                visited[start + 1] = true
+                queue[0] = start
+                visited[start] = 1
 
-                while head <= tail do
+                while head < tail do
                     local index = queue[head]
                     head = head + 1
 
-                    local x = index % grid
                     local z = math.floor(index / grid)
+                    local x = index - z * grid
 
                     if x == 0 or x == grid - 1 or
                        z == 0 or z == grid - 1 then
@@ -67,14 +98,13 @@ function M.classifyWaterColumns(
                     -- Left
                     if x > 0 then
                         local neighbor = index - 1
-                        local vi = neighbor + 1
 
-                        if not visited[vi] then
-                            visited[vi] = true
+                        if visited[neighbor] == 0 then
+                            visited[neighbor] = 1
 
                             if heights[neighbor] <= seaLevel then
-                                tail = tail + 1
                                 queue[tail] = neighbor
+                                tail = tail + 1
                             end
                         end
                     end
@@ -82,14 +112,13 @@ function M.classifyWaterColumns(
                     -- Right
                     if x < grid - 1 then
                         local neighbor = index + 1
-                        local vi = neighbor + 1
 
-                        if not visited[vi] then
-                            visited[vi] = true
+                        if visited[neighbor] == 0 then
+                            visited[neighbor] = 1
 
                             if heights[neighbor] <= seaLevel then
-                                tail = tail + 1
                                 queue[tail] = neighbor
+                                tail = tail + 1
                             end
                         end
                     end
@@ -97,14 +126,13 @@ function M.classifyWaterColumns(
                     -- Back
                     if z > 0 then
                         local neighbor = index - grid
-                        local vi = neighbor + 1
 
-                        if not visited[vi] then
-                            visited[vi] = true
+                        if visited[neighbor] == 0 then
+                            visited[neighbor] = 1
 
                             if heights[neighbor] <= seaLevel then
-                                tail = tail + 1
                                 queue[tail] = neighbor
+                                tail = tail + 1
                             end
                         end
                     end
@@ -112,21 +140,21 @@ function M.classifyWaterColumns(
                     -- Front
                     if z < grid - 1 then
                         local neighbor = index + grid
-                        local vi = neighbor + 1
 
-                        if not visited[vi] then
-                            visited[vi] = true
+                        if visited[neighbor] == 0 then
+                            visited[neighbor] = 1
 
                             if heights[neighbor] <= seaLevel then
-                                tail = tail + 1
                                 queue[tail] = neighbor
+                                tail = tail + 1
                             end
                         end
                     end
                 end
 
-                if not touchesBoundary and tail <= maxDynamicColumns then
-                    for i = 1, tail do
+                if not touchesBoundary and
+                   tail <= maxDynamicColumns then
+                    for i = 0, tail - 1 do
                         dynamic[queue[i]] = 1
                     end
                 end
@@ -162,72 +190,86 @@ function M.generate(
         "Missing fluid definition: ccraft:water"
     )
 
-    local maxY = math.min(height - 1, seaLevel - baseWorldY)
+    local interiorWidth = width - pad * 2
+    local interiorHeight = height - pad * 2
 
-    -- Entire corner is above sea level.
+    local maxY = math.min(
+        interiorHeight - 1,
+        seaLevel - baseWorldY
+    )
+
     if maxY < 0 then
         return false
     end
 
     local plane = width * height
+    local columns = interiorWidth * interiorWidth
 
-    -- Cache the first potentially fillable vertical position
-    -- for each horizontal column.
-    local firstY = ffi.new("uint8_t[?]", width * width)
-    local dynamicColumns = ffi.new("uint8_t[?]", width * width)
-    local surfaceAtSea = ffi.new("uint8_t[?]", width * width)
+    ensureColumnBuffers(columns)
 
-    for z = 0, height - 1 do
+    -- Cache the fill start and column flags.
+    -- Only interior columns are processed.
+    for z = 0, interiorWidth - 1 do
         local heightRow = (z + pad) * width
-        local columnRow = z * width
+        local columnRow = z * interiorWidth
 
-        for x = 0, width - 1 do
+        for x = 0, interiorWidth - 1 do
             local column = columnRow + x
             local heightIndex = heightRow + x + pad
 
-            local surfaceHeight = tonumber(heights[heightIndex])
+            local surfaceHeight = heights[heightIndex]
             local localSurfaceY = surfaceHeight - baseWorldY
 
             if localSurfaceY <= 0 then
                 firstY[column] = 0
             elseif localSurfaceY > maxY then
-                firstY[column] = maxY + 1
+                firstY[column] = 255
             else
                 firstY[column] = localSurfaceY
             end
 
             dynamicColumns[column] = dynamic[heightIndex]
-            surfaceAtSea[column] = surfaceHeight == seaLevel and 1 or 0
+
+            surfaceAtSea[column] =
+                surfaceHeight == seaLevel and 1 or 0
         end
     end
 
     local hasFluids = false
 
-    -- Keep X as the innermost loop for contiguous output writes.
-    for z = 0, height - 1 do
-        local columnRow = z * width
+    -- Iterate columns first. Dry columns cost only one check;
+    -- wet columns visit only their potentially fillable layers.
+    for z = 0, interiorWidth - 1 do
+        local columnRow = z * interiorWidth
         local outputSlice = (z + pad) * plane
 
-        for y = 0, maxY do
-            local worldY = baseWorldY + y
-            local outputRow = outputSlice + (y + pad) * width + pad
-            local source = worldY == seaLevel
+        for x = 0, interiorWidth - 1 do
+            local column = columnRow + x
+            local startY = firstY[column]
 
-            for x = 0, width - 1 do
-                local column = columnRow + x
+            if startY <= maxY then
+                local outputColumn = outputSlice + x + pad
+                local isDynamic = dynamicColumns[column] ~= 0
+                local isSeaSurface = surfaceAtSea[column] ~= 0
 
-                if y >= firstY[column] then
-                    local index = outputRow + x
+                for y = startY, maxY do
+                    local index =
+                        outputColumn +
+                        (y + pad) * width
+
                     local capacity = capacities[index]
 
                     if capacity > 0 then
-                        -- Preserve the original sea-level slab exception.
-                        if not (
+                        local source =
+                            baseWorldY + y == seaLevel
+
+                        local excludedSlab =
                             source and
-                            surfaceAtSea[column] ~= 0 and
-                            y == firstY[column] and
+                            isSeaSurface and
+                            y == startY and
                             slabMask[index] ~= 0
-                        ) then
+
+                        if not excludedSlab then
                             local amount = capacity
 
                             if source then
@@ -241,7 +283,7 @@ function M.generate(
                                     flags = flags + SOURCE_FLAG
                                 end
 
-                                if dynamicColumns[column] == 0 then
+                                if not isDynamic then
                                     flags = flags + STATIC_FLAG
                                 end
 
