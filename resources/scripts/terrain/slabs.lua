@@ -3,19 +3,41 @@ local ffi = require("ffi")
 
 local M = {}
 
--- Block IDs are uint8_t, so a 256-entry lookup is sufficient.
--- Build this once instead of looking up a Lua table for every voxel.
-local canBeSlab = ffi.new("unsigned char[256]")
+-- Explicit terrain-generation policy.
+-- This list is intentionally independent of block TOML properties.
+local slabBlockNames = {
+    "ccraft:grass",
+    "ccraft:dirt",
+    "ccraft:stone",
+    "ccraft:sand",
+    "ccraft:glass",
+    "ccraft:marble",
+    "ccraft:planks",
+    "ccraft:crystal",
+    "ccraft:bedrock"
+}
 
-for id, enabled in pairs(terrainRegistry.canBeSlab) do
-    if enabled then
-        canBeSlab[id] = 1
+-- Runtime-ID lookup tables, built once per worker.
+local canBecomeSlab = ffi.new("uint8_t[256]")
+local isCollidable = ffi.new("uint8_t[256]")
+
+for id, collidable in pairs(terrainRegistry.collidable) do
+    if collidable then
+        isCollidable[id] = 1
     end
+end
+
+for _, name in ipairs(slabBlockNames) do
+    local id = assert(
+        terrainRegistry.blocks[name],
+        "Slab list references an undefined block: " .. name
+    )
+
+    canBecomeSlab[id] = 1
 end
 
 function M.generate(
     blockTypesPtr,
-    collisionPtr,
     slabOutputPtr,
     flipOutputPtr,
     width,
@@ -23,11 +45,14 @@ function M.generate(
     depth,
     pad
 )
-    local blockTypes = ffi.cast("const unsigned char*", blockTypesPtr)
-    local collision = ffi.cast("const unsigned char*", collisionPtr)
+    local blockTypes =
+        ffi.cast("const uint8_t*", blockTypesPtr)
 
-    local slabOutput = ffi.cast("unsigned char*", slabOutputPtr)
-    local flipOutput = ffi.cast("unsigned char*", flipOutputPtr)
+    local slabOutput =
+        ffi.cast("uint8_t*", slabOutputPtr)
+
+    local flipOutput =
+        ffi.cast("uint8_t*", flipOutputPtr)
 
     local plane = width * height
     local volume = plane * depth
@@ -49,47 +74,50 @@ function M.generate(
             local rowBase = sliceBase + y * width
 
             for x = firstX, lastX do
-                local current = rowBase + x
+                local index = rowBase + x
+                local blockId = blockTypes[index]
 
-                -- Reject non-candidates before checking neighbours.
-                if canBeSlab[blockTypes[current]] ~= 0 then
-                    if collision[current] ~= 0 then
-                        local above = collision[current + width] ~= 0
-                        local below = collision[current - width] ~= 0
+                if canBecomeSlab[blockId] ~= 0 and
+                   isCollidable[blockId] ~= 0 then
 
-                        if not (above and below) then
-                            local covered = 0
+                    local above =
+                        isCollidable[blockTypes[index + width]] ~= 0
 
-                            if above then covered = covered + 1 end
-                            if below then covered = covered + 1 end
+                    local below =
+                        isCollidable[blockTypes[index - width]] ~= 0
 
-                            if covered < 4 then
-                                if collision[current - 1] ~= 0 then
-                                    covered = covered + 1
-                                end
+                    if not (above and below) then
+                        local covered = 0
 
-                                if covered < 4 and
-                                   collision[current + 1] ~= 0 then
-                                    covered = covered + 1
-                                end
+                        if above then covered = covered + 1 end
+                        if below then covered = covered + 1 end
 
-                                if covered < 4 and
-                                   collision[current - plane] ~= 0 then
-                                    covered = covered + 1
-                                end
-
-                                if covered < 4 and
-                                   collision[current + plane] ~= 0 then
-                                    covered = covered + 1
-                                end
+                        if covered < 4 then
+                            if isCollidable[blockTypes[index - 1]] ~= 0 then
+                                covered = covered + 1
                             end
 
-                            if covered < 4 then
-                                slabOutput[current] = 1
+                            if covered < 4 and
+                               isCollidable[blockTypes[index + 1]] ~= 0 then
+                                covered = covered + 1
+                            end
 
-                                if above then
-                                    flipOutput[current] = 1
-                                end
+                            if covered < 4 and
+                               isCollidable[blockTypes[index - plane]] ~= 0 then
+                                covered = covered + 1
+                            end
+
+                            if covered < 4 and
+                               isCollidable[blockTypes[index + plane]] ~= 0 then
+                                covered = covered + 1
+                            end
+                        end
+
+                        if covered < 4 then
+                            slabOutput[index] = 1
+
+                            if above then
+                                flipOutput[index] = 1
                             end
                         end
                     end

@@ -1171,66 +1171,6 @@ static bool terrainLuaGenerateHeightmap(
     return true;
 }
 
-static bool terrainLuaGenerateSlabs(
-    TerrainWorkerContext *context,
-    const uint8_t *blockTypes,
-    const uint8_t *collision,
-    uint8_t *slabOutput,
-    uint8_t *flipOutput
-) {
-    if (
-        !context ||
-        !context->generatorLua ||
-        !blockTypes ||
-        !collision ||
-        !slabOutput ||
-        !flipOutput
-    ) {
-        return false;
-    }
-
-    lua_State *L = context->generatorLua;
-    const int stackBase = lua_gettop(L);
-
-    lua_getglobal(L, "terrainGenerateSlabs");
-
-    if (!lua_isfunction(L, -1)) {
-        SDL_Log(
-            "Terrain worker %d has no terrainGenerateSlabs function.",
-            context->index
-        );
-
-        lua_settop(L, stackBase);
-        return false;
-    }
-
-    lua_pushlightuserdata(L, (void *)blockTypes);
-    lua_pushlightuserdata(L, (void *)collision);
-    lua_pushlightuserdata(L, slabOutput);
-    lua_pushlightuserdata(L, flipOutput);
-
-    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
-    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
-    lua_pushinteger(L, TERRAIN_NOISE_GRID_SIZE);
-    lua_pushinteger(L, CORNER_PAD);
-
-    if (lua_pcall(L, 8, 0, 0) != LUA_OK) {
-        const char *error = lua_tostring(L, -1);
-
-        SDL_Log(
-            "Slab generation Lua error in worker %d: %s",
-            context->index,
-            error ? error : "unknown Lua error"
-        );
-
-        lua_settop(L, stackBase);
-        return false;
-    }
-
-    lua_settop(L, stackBase);
-    return true;
-}
-
 static void terrainGenerateFractalGrid2D(
     void *generator,
     float *output,
@@ -2297,11 +2237,14 @@ static bool terrainLuaGenerateCloudCover(
     return true;
 }
 
+
 static bool terrainLuaGenerateVegetation(
     TerrainWorkerContext *context,
     const TerrainHeightCacheEntry *heightEntry,
     const SkylandsNoiseBatch *skylandsBatch,
     uint8_t *output,
+    uint8_t *slabOutput,
+    uint8_t *flipOutput,
     int64_t baseWorldX,
     int64_t baseWorldY,
     int64_t baseWorldZ,
@@ -2312,6 +2255,8 @@ static bool terrainLuaGenerateVegetation(
         !context->generatorLua ||
         !heightEntry ||
         !output ||
+        !slabOutput ||
+        !flipOutput ||
         (skylandsActive && !skylandsBatch)
     ) {
         return false;
@@ -2366,11 +2311,14 @@ static bool terrainLuaGenerateVegetation(
 
     lua_pushboolean(L, skylandsActive);
 
-    if (lua_pcall(L, 19, 0, 0) != LUA_OK) {
+    lua_pushlightuserdata(L, slabOutput);
+    lua_pushlightuserdata(L, flipOutput);
+
+    if (lua_pcall(L, 21, 0, 0) != LUA_OK) {
         const char *error = lua_tostring(L, -1);
 
         SDL_Log(
-            "Vegetation Lua error in worker %d: %s",
+            "Vegetation/slab Lua error in worker %d: %s",
             context->index,
             error ? error : "unknown Lua error"
         );
@@ -2771,6 +2719,7 @@ static uint16_t terrainGetFluidCapacity(
 // Terrain block generation
 // --------------------------------------------------
 
+
 static bool generateTerrainBlocks(
     TerrainWorkerContext *context,
     Block *blocks,
@@ -2857,7 +2806,6 @@ static bool generateTerrainBlocks(
     }
 
     const int64_t *heights = heightEntry->heights;
-    const bool *dynamicWaterColumns = heightEntry->dynamicWaterColumns;
 
     /*
      * Find the highest surface in the padded heightmap.
@@ -2936,9 +2884,9 @@ static bool generateTerrainBlocks(
     }
 
     /*
-    * Skylands have their own 3D density batch.
-    * Only allocate it for corners intersecting the skylands layer.
-    */
+     * Skylands have their own 3D density batch.
+     * Only allocate it for corners intersecting the skylands layer.
+     */
     SkylandsNoiseBatch *skylandsBatch = NULL;
 
     const int64_t cornerMinY =
@@ -2983,12 +2931,9 @@ static bool generateTerrainBlocks(
     }
 
     /*
-    * Always compose cloud cover and determine whether the
-    * actual corner contains blocks.
-    *
-    * Skylands noise is optional; ordinary overworld corners
-    * still need the cloud-cover stage's occupancy check.
-    */
+     * Compose cloud cover and determine whether the
+     * actual corner contains blocks.
+     */
     bool hasGeneratedBlocks = false;
 
     if (!terrainLuaGenerateCloudCover(
@@ -3007,27 +2952,62 @@ static bool generateTerrainBlocks(
         return false;
     }
 
+    /*
+     * Allocate slab result masks.
+     *
+     * Lua clears and fills these buffers during the combined
+     * vegetation/slab pass.
+     */
+    uint8_t *slabMask = SDL_malloc(
+        CORNER_PADDED_VOLUME * sizeof(uint8_t)
+    );
+
+    uint8_t *flipMask = SDL_malloc(
+        CORNER_PADDED_VOLUME * sizeof(uint8_t)
+    );
+
+    if (!slabMask || !flipMask) {
+        SDL_free(slabMask);
+        SDL_free(flipMask);
+        SDL_free(overworldTypes);
+
+        terrainNoiseBatchDestroy(&noiseBatch);
+        return false;
+    }
+
+    /*
+     * Vegetation and slab selection share one Lua call.
+     *
+     * Slab selection runs after vegetation, so it sees the
+     * final block IDs, including any vegetation modifications.
+     */
     if (!terrainLuaGenerateVegetation(
         context,
         heightEntry,
         skylandsBatch,
         overworldTypes,
+        slabMask,
+        flipMask,
         baseWorldX,
         baseWorldY,
         baseWorldZ,
         skylandsActive
     )) {
+        SDL_free(slabMask);
+        SDL_free(flipMask);
         SDL_free(overworldTypes);
+
         terrainNoiseBatchDestroy(&noiseBatch);
         return false;
     }
 
     hasBlocks = hasGeneratedBlocks;
 
-
     /*
-     * Convert Lua's registry IDs into engine block storage.
-     * No terrain material IDs or names are known to C.
+     * Convert Lua registry IDs into engine block storage.
+     *
+     * Apply slab geometry during the same conversion pass.
+     * C does not know any terrain material IDs or names.
      */
     for (int z = -CORNER_PAD;
          z < CORNER_SIZE + CORNER_PAD;
@@ -3045,135 +3025,43 @@ static bool generateTerrainBlocks(
                     z + CORNER_PAD
                 );
 
-                blocks[index] = voxelBlockCreate(
+                Block block = voxelBlockCreate(
                     overworldTypes[index]
                 );
 
+                if (slabMask[index]) {
+                    block.shape = BLOCK_SHAPE_SLAB;
+                    block.height = BLOCK_MAX_DIMENSION / 2;
+
+                    block.rotation = (
+                        block.rotation & BLOCK_ROT_YAW_MASK
+                    ) | (
+                        flipMask[index]
+                            ? BLOCK_ROT_FLIP_Y_MASK
+                            : 0
+                    );
+                }
+
+                blocks[index] = block;
                 fluids[index] = (FluidCell){0};
             }
         }
     }
 
     /*
-    * Second pass: generate slab decisions in Lua.
-    *
-    * C supplies only generic collision information and
-    * applies the resulting geometry transformation.
-    */
-    uint8_t *collisionMask = SDL_malloc(
-        CORNER_PADDED_VOLUME * sizeof(uint8_t)
-    );
-
-    uint8_t *slabMask = SDL_malloc(
-        CORNER_PADDED_VOLUME * sizeof(uint8_t)
-    );
-
-    uint8_t *flipMask = SDL_malloc(
-        CORNER_PADDED_VOLUME * sizeof(uint8_t)
-    );
-
-    if (!collisionMask || !slabMask || !flipMask) {
-        SDL_free(collisionMask);
-        SDL_free(slabMask);
-        SDL_free(flipMask);
-        SDL_free(overworldTypes);
-
-        terrainNoiseBatchDestroy(&noiseBatch);
-        return false;
-    }
-
-    /*
-    * Build collision data for the complete padded volume.
-    * This allows Lua to inspect neighboring voxels across
-    * corner boundaries without accessing engine structures.
-    */
-    for (int z = -CORNER_PAD;
-        z < CORNER_SIZE + CORNER_PAD;
-        ++z) {
-        for (int y = -CORNER_PAD;
-            y < CORNER_SIZE + CORNER_PAD;
-            ++y) {
-            for (int x = -CORNER_PAD;
-                x < CORNER_SIZE + CORNER_PAD;
-                ++x) {
-
-                const size_t index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    y + CORNER_PAD,
-                    z + CORNER_PAD
-                );
-
-                collisionMask[index] =
-                    voxelBlockHasCollision(blocks[index]);
-            }
-        }
-    }
-
-    if (!terrainLuaGenerateSlabs(
-        context,
-        overworldTypes,
-        collisionMask,
-        slabMask,
-        flipMask
-    )) {
-        SDL_free(collisionMask);
-        SDL_free(slabMask);
-        SDL_free(flipMask);
-        SDL_free(overworldTypes);
-
-        terrainNoiseBatchDestroy(&noiseBatch);
-        return false;
-    }
-
-    /*
-    * Apply Lua's slab decisions to engine block geometry.
-    *
-    * This is the only place where the engine's slab shape
-    * and rotation representation are used.
-    */
-    for (int z = 0; z < CORNER_SIZE; ++z) {
-        for (int y = 0; y < CORNER_SIZE; ++y) {
-            for (int x = 0; x < CORNER_SIZE; ++x) {
-                const size_t index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    y + CORNER_PAD,
-                    z + CORNER_PAD
-                );
-
-                if (!slabMask[index])
-                    continue;
-
-                Block *block = &blocks[index];
-
-                block->shape = BLOCK_SHAPE_SLAB;
-                block->height = BLOCK_MAX_DIMENSION / 2;
-
-                block->rotation = (
-                    block->rotation & BLOCK_ROT_YAW_MASK
-                ) | (
-                    flipMask[index]
-                        ? BLOCK_ROT_FLIP_Y_MASK
-                        : 0
-                );
-            }
-        }
-    }
-
-    
-    /*
-    * Third pass: calculate engine geometry information needed
-    * by Lua's fluid-generation pass.
-    *
-    * A corner entirely above sea level cannot contain generated
-    * fluids, so skip the capacity pass altogether.
-    */
+     * Calculate only the geometry information needed by the
+     * fluid pass.
+     *
+     * A corner entirely above sea level cannot contain generated
+     * fluids, so skip the capacity pass altogether.
+     */
     if (baseWorldY <= TERRAIN_SEA_LEVEL) {
-        uint16_t *fluidCapacities = SDL_malloc(
-            CORNER_PADDED_VOLUME * sizeof(uint16_t)
+        uint16_t *fluidCapacities = SDL_calloc(
+            CORNER_PADDED_VOLUME,
+            sizeof(uint16_t)
         );
 
         if (!fluidCapacities) {
-            SDL_free(collisionMask);
             SDL_free(slabMask);
             SDL_free(flipMask);
             SDL_free(overworldTypes);
@@ -3185,7 +3073,7 @@ static bool generateTerrainBlocks(
         TerrainFluidCapacityCacheEntry fluidCapacityCache[
             TERRAIN_FLUID_CAPACITY_CACHE_SIZE
         ] = {0};
-        
+
         const int64_t *columnHeights = heightEntry->heights;
 
         const int maxFluidY =
@@ -3193,6 +3081,10 @@ static bool generateTerrainBlocks(
                 ? (TERRAIN_SEA_LEVEL - baseWorldY)
                 : (CORNER_SIZE - 1));
 
+        /*
+         * Only calculate capacities from the terrain surface
+         * upward. Buried blocks cannot receive generated water.
+         */
         for (int z = 0; z < CORNER_SIZE; ++z) {
             const int heightRow =
                 (z + CORNER_PAD) * TERRAIN_HEIGHT_CACHE_GRID_SIZE;
@@ -3222,14 +3114,14 @@ static bool generateTerrainBlocks(
                         blocks[index],
                         fluidCapacityCache
                     );
-
-                    slabMask[index] =
-                        blocks[index].shape == BLOCK_SHAPE_SLAB;
                 }
             }
         }
 
-
+        /*
+         * Reuse the slab mask generated by Lua.
+         * No second slab classification pass is necessary.
+         */
         if (!terrainLuaGenerateFluids(
             context,
             heightEntry,
@@ -3240,7 +3132,6 @@ static bool generateTerrainBlocks(
             &hasFluids
         )) {
             SDL_free(fluidCapacities);
-            SDL_free(collisionMask);
             SDL_free(slabMask);
             SDL_free(flipMask);
             SDL_free(overworldTypes);
@@ -3252,12 +3143,9 @@ static bool generateTerrainBlocks(
         SDL_free(fluidCapacities);
     }
 
-    SDL_free(collisionMask);
     SDL_free(slabMask);
     SDL_free(flipMask);
-
     SDL_free(overworldTypes);
-    overworldTypes = NULL;
 
     terrainNoiseBatchDestroy(&noiseBatch);
 

@@ -1,3 +1,4 @@
+
 local ffi = require("ffi")
 
 ffi.cdef[[
@@ -16,54 +17,35 @@ local function buildRegistry(input)
     local registry = {
         blocks = {},
         fluids = {},
-        canBeSlab = {}
+        collidable = {}
     }
 
     for _, definition in ipairs(input.blocks) do
-        assert(
-            type(definition.name) == "string",
-            "Block definition has no valid name"
-        )
-
-        assert(
-            type(definition.id) == "number",
-            "Block definition has no valid ID"
-        )
-
-        assert(
-            registry.blocks[definition.name] == nil,
-            "Duplicate block definition: " .. definition.name
-        )
+        assert(type(definition.name) == "string",
+            "Block definition has no valid name")
+        assert(type(definition.id) == "number",
+            "Block definition has no valid ID")
+        assert(registry.blocks[definition.name] == nil,
+            "Duplicate block definition: " .. definition.name)
 
         registry.blocks[definition.name] = definition.id
-
-        registry.canBeSlab[definition.id] =
-            definition.can_be_slab == true
+        registry.collidable[definition.id] =
+            definition.collidable == true
     end
 
     for _, definition in ipairs(input.fluids) do
-        assert(
-            type(definition.name) == "string",
-            "Fluid definition has no valid name"
-        )
-
-        assert(
-            type(definition.id) == "number",
-            "Fluid definition has no valid ID"
-        )
-
-        assert(
-            registry.fluids[definition.name] == nil,
-            "Duplicate fluid definition: " .. definition.name
-        )
+        assert(type(definition.name) == "string",
+            "Fluid definition has no valid name")
+        assert(type(definition.id) == "number",
+            "Fluid definition has no valid ID")
+        assert(registry.fluids[definition.name] == nil,
+            "Duplicate fluid definition: " .. definition.name)
 
         registry.fluids[definition.name] = definition.id
     end
 
-    assert(
-        registry.blocks["ccraft:air"] == 0,
-        "The block registry must reserve ID 0 for air"
-    )
+    assert(registry.blocks["ccraft:air"] == 0,
+        "The block registry must reserve ID 0 for air")
 
     return registry
 end
@@ -78,9 +60,7 @@ terrainRegistry = registry
 -- --------------------------------------------------
 
 local function loadModule(name)
-    return dofile(
-        "./resources/scripts/terrain/" .. name .. ".lua"
-    )
+    return dofile("./resources/scripts/terrain/" .. name .. ".lua")
 end
 
 local overworld = loadModule("overworld")
@@ -110,8 +90,62 @@ function terrainGenerateCloudCover(...)
     return cloudCover.generate(...)
 end
 
-function terrainGenerateVegetation(...)
-    return vegetation.generate(...)
+-- Vegetation and slab selection share one C/Lua boundary.
+-- Slabs run after vegetation so they see the final block IDs.
+function terrainGenerateVegetation(
+    outputPtr,
+    heightsPtr,
+    skylandsScratch,
+    skylandsLakes,
+    width,
+    height,
+    pad,
+    baseWorldX,
+    baseWorldY,
+    baseWorldZ,
+    worldBaseY,
+    skylandsMinY,
+    skylandsMaxY,
+    skylandsDensityThreshold,
+    seaLevel,
+    beachDepth,
+    seedHigh,
+    seedLow,
+    skylandsActive,
+    slabOutputPtr,
+    flipOutputPtr
+)
+    vegetation.generate(
+        outputPtr,
+        heightsPtr,
+        skylandsScratch,
+        skylandsLakes,
+        width,
+        height,
+        pad,
+        baseWorldX,
+        baseWorldY,
+        baseWorldZ,
+        worldBaseY,
+        skylandsMinY,
+        skylandsMaxY,
+        skylandsDensityThreshold,
+        seaLevel,
+        beachDepth,
+        seedHigh,
+        seedLow,
+        skylandsActive
+    )
+
+    slabs.generate(
+        outputPtr,
+        slabOutputPtr,
+        flipOutputPtr,
+        width,
+        height,
+        width,
+        pad
+    )
 end
 
 function terrainClassifyWaterColumns(...)
@@ -120,8 +154,4 @@ end
 
 function terrainGenerateFluids(...)
     return fluids.generate(...)
-end
-
-function terrainGenerateSlabs(...)
-    return slabs.generate(...)
 end
