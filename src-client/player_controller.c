@@ -23,7 +23,7 @@ static PlayerInput playerInput = {0};
 
 static bool affineTrans = true;
 static bool pixelationMode = true;
-static bool vertexJitter = false;
+static bool vertexJitter = true;
 
 static b3Vec3 glmToB3(vec3 v)
 {
