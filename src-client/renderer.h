@@ -69,5 +69,6 @@ void rendererShutdown();
 bool rendererCreateRenderTarget(GPURenderTarget *target, uint16_t width, uint16_t height);
 void rendererDestroyRenderTarget(GPURenderTarget *target);
 void rendererSetPortalClipPlane(bool enabled, const float plane[4]);
+bool rendererDrawOcclusionProxy(bgfx_view_id_t view, bgfx_occlusion_query_handle_t query, const mat4 transform);
 
 #endif

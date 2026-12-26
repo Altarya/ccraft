@@ -52,6 +52,11 @@ typedef struct {
     bool visibilityCacheValid;
 
     bool occlusionVisible;
+
+    bgfx_occlusion_query_handle_t occlusionQuery;
+
+    bool occlusionQuerySubmitted;
+    bool occlusionQueryVisible;
 } Corner;
 
 Corner *voxelCornerInit(void);

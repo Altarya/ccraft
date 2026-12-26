@@ -261,6 +261,10 @@ Corner *voxelCornerInit(void)
     corner->fluidGpuMesh.vertexBuffer.idx = UINT16_MAX;
     corner->fluidGpuMesh.indexBuffer.idx = UINT16_MAX;
 
+    corner->occlusionQuery.idx = UINT16_MAX;
+    corner->occlusionQuerySubmitted = false;
+    corner->occlusionQueryVisible = true;
+
     CUC++;
 
     return corner;
@@ -285,6 +289,11 @@ void voxelCornerDestroy(Corner *corner)
 
     corner->blocks = NULL;
     corner->fluids = NULL;
+
+    if (corner->occlusionQuery.idx != UINT16_MAX) {
+        bgfx_destroy_occlusion_query(corner->occlusionQuery);
+        corner->occlusionQuery.idx = UINT16_MAX;
+    }
 
     SDL_free(corner);
 }
@@ -361,6 +370,14 @@ bool voxelRebuildCorner(Corner *corner)
     corner->opaqueGpuMesh = generatedOpaqueGPU;
     corner->translucentGpuMesh = generatedTranslucentGPU;
     corner->mesh = generated;
+
+    if (corner->occlusionQuery.idx != UINT16_MAX) {
+        bgfx_destroy_occlusion_query(corner->occlusionQuery);
+        corner->occlusionQuery.idx = UINT16_MAX;
+    }
+
+    corner->occlusionQuerySubmitted = false;
+    corner->occlusionQueryVisible = true;
 
     corner->dirty = false;
     corner->collisionDirty = true;

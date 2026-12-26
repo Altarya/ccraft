@@ -19,6 +19,7 @@ static bool uvPixelationEnabled = false;
 static bool polygonJitterEnabled = false;
 
 GPUTexture testTexture = {0};
+static GPUMesh occlusionProxyMesh = {0};
 
 /* Screen-space crack filling for vertex jitter */
 static bgfx_program_handle_t fillProgram = BGFX_INVALID_HANDLE;
@@ -853,6 +854,23 @@ void rendererInit() {
 
     bgfx_vertex_layout_end(&vertexLayout);
 
+    vec4 proxyColor = {1.0f, 1.0f, 1.0f, 1.0f};
+
+    Mesh proxy = primitiveCube(1.0f, proxyColor);
+
+    if (
+        proxy.vertices &&
+        proxy.indices &&
+        rendererUploadMesh(&occlusionProxyMesh, &proxy)
+    ) {
+        SDL_Log("Occlusion proxy mesh initialized.");
+    }
+    else {
+        SDL_Log("Failed to initialize occlusion proxy mesh.");
+    }
+
+    primitiveDestroy(&proxy);
+
     geometryPatchInit();
 
     create_default_texture();
@@ -1018,6 +1036,64 @@ void rendererDrawMesh(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_v
     bgfx_set_uniform(portalClipPlaneUniform, portalClipPlane, 1);
 
     bgfx_submit(view, program, 0, BGFX_DISCARD_ALL);
+}
+
+bool rendererDrawOcclusionProxy(bgfx_view_id_t view, bgfx_occlusion_query_handle_t query, const mat4 transform) {    if (
+        query.idx == UINT16_MAX ||
+        !transform ||
+        !rendererMeshIsValid(&occlusionProxyMesh)
+    ) {
+        return false;
+    }
+
+    bgfx_set_transform(transform, 1);
+
+    rendererBindMeshBuffers(&occlusionProxyMesh);
+
+    /*
+     * Depth test only:
+     * - No color writes.
+     * - No depth writes.
+     * - No face culling, to keep the proxy conservative.
+     */
+    bgfx_set_state(
+        BGFX_STATE_DEPTH_TEST_LESS |
+        BGFX_STATE_MSAA,
+        0
+    );
+
+    bgfx_set_texture(
+        0,
+        textureSampler,
+        default_white_texture.handle,
+        UINT32_MAX
+    );
+
+    const float meshParams[4] = {
+        1.0f, 0.0f, 0.0f, 0.0f
+    };
+
+    const float graphicsParams[4] = {
+        0.0f, 0.0f, 0.0f, 0.0f
+    };
+
+    const float noClipPlane[4] = {
+        0.0f, 0.0f, 0.0f, 0.0f
+    };
+
+    bgfx_set_uniform(meshParamsUniform, meshParams, 1);
+    bgfx_set_uniform(graphicsParamsUniform, graphicsParams, 1);
+    bgfx_set_uniform(portalClipPlaneUniform, noClipPlane, 1);
+
+    bgfx_submit_occlusion_query(
+        view,
+        basicProgram,
+        query,
+        0,
+        BGFX_DISCARD_ALL
+    );
+
+    return true;
 }
 
 void rendererDrawMeshNoEffects(const GPUMesh* mesh, bgfx_program_handle_t program, bgfx_view_id_t view, const mat4 transform, const GPUTexture *texture) {
@@ -1276,6 +1352,8 @@ void rendererDestroyTexture(GPUTexture *texture) {
 
 void rendererShutdown() {
     SDL_Log("Shutting down 3D renderer...");
+
+    rendererDestroyMesh(&occlusionProxyMesh);
 
     if (fillProgram.idx != UINT16_MAX) {
         bgfx_destroy_program(fillProgram);
