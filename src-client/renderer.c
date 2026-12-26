@@ -518,6 +518,7 @@ void rendererDrawMeshTranslucentAlpha(
         BGFX_STATE_BLEND_ALPHA |
         BGFX_STATE_CULL_CCW |
         BGFX_STATE_MSAA |
+        (polygonJitterEnabled ? BGFX_STATE_WRITE_Z : 0) |
         BGFX_STATE_LINEAA,
         0x000000ff
     );
