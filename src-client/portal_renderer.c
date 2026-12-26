@@ -795,8 +795,8 @@ void portalRendererRender(void)
         portalCount = PORTAL_RENDER_MAX;
 
     /*
-     * Reserve views 0, 1, and 2 for the main world,
-     * effects, and GUI. Portal views occupy 3 onward.
+     * Views 0 to 3 are the main world, crack fill,
+     * effects, and GUI. Portal views occupy 4 onward.
      */
     bgfx_view_id_t viewOrder[256];
 
@@ -811,12 +811,13 @@ void portalRendererRender(void)
      * the main view samples their textures.
      */
     viewOrder[portalCount + 0] = GAME_VIEW;
-    viewOrder[portalCount + 1] = GAME_EFFECTS_VIEW;
-    viewOrder[portalCount + 2] = GUI_VIEW;
+    viewOrder[portalCount + 1] = SCENE_FILL_VIEW;
+    viewOrder[portalCount + 2] = GAME_EFFECTS_VIEW;
+    viewOrder[portalCount + 3] = GUI_VIEW;
 
     bgfx_set_view_order(
         0,
-        (uint16_t)(portalCount + 3),
+        (uint16_t)(portalCount + 4),
         viewOrder
     );
 

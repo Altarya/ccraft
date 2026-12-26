@@ -1542,18 +1542,6 @@ static void addIndexedQuad(
     };
 
     for (int i = 0; i < 4; ++i) {
-        uint8_t mode = textureMode;
-
-        bool firstMax = fabsf(normal.x) > 0.5f
-            ? points[i].y > (a.y + c.y) * 0.5f
-            : points[i].x > (a.x + c.x) * 0.5f;
-
-        bool secondMax = fabsf(normal.z) > 0.5f
-            ? points[i].y > (a.y + c.y) * 0.5f
-            : points[i].z > (a.z + c.z) * 0.5f;
-
-        mode |= 64u | (firstMax ? 16u : 0u) | (secondMax ? 32u : 0u);
-        
         Vertex3D *v = &builder->mesh.vertices[base + i];
 
         float u, texV;
@@ -1582,7 +1570,7 @@ static void addIndexedQuad(
             .atlasWidth = atlasRect.width,
             .atlasHeight = atlasRect.height,
 
-            .textureMode = (float)mode,
+            .textureMode = (float)textureMode
         };
     }
 
@@ -3799,13 +3787,12 @@ static void emitGreedyFluidRectangle(
         source->texture
     );
 
-    for (uint32_t i = firstVertex; i < builder->mesh.vertexCount; ++i) {
-        Vertex3D *v = &builder->mesh.vertices[i];
-        bool firstMax = source->axis == 0 ? v->y > center.y : v->x > center.x;
-        bool secondMax = source->axis == 2 ? v->y > center.y : v->z > center.z;
-
-        v->textureMode = (float)(8u | 64u |
-            (firstMax ? 16u : 0u) | (secondMax ? 32u : 0u));
+    for (
+        uint32_t i = firstVertex;
+        i < builder->mesh.vertexCount;
+        ++i
+    ) {
+        builder->mesh.vertices[i].textureMode = 8.0f;
     }
 }
 

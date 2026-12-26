@@ -47,6 +47,7 @@ void rendererDrawMeshNoEffects(const GPUMesh* mesh, bgfx_program_handle_t progra
 bool rendererLoadTexture(GPUTexture *texture, const char *path);
 void rendererDestroyTexture(GPUTexture *texture);
 bool rendererCreateTextureRGBA(GPUTexture *texture, const uint8_t *pixels, uint16_t width, uint16_t height);
+void rendererCrackFill(uint16_t width, uint16_t height);
 void rendererShutdown();
 bool rendererCreateRenderTarget(GPURenderTarget *target, uint16_t width, uint16_t height);
 void rendererDestroyRenderTarget(GPURenderTarget *target);

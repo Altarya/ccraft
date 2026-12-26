@@ -5,8 +5,8 @@
 #include "portal.h"
 #include "camera.h"
 
-#define PORTAL_RENDER_VIEW_BASE 3
-#define PORTAL_RENDER_MAX 253
+#define PORTAL_RENDER_VIEW_BASE 4
+#define PORTAL_RENDER_MAX 252
 #define PORTAL_RENDER_WIDTH 512
 #define PORTAL_RENDER_MIN_HEIGHT 128
 #define PORTAL_RENDER_MAX_HEIGHT 1024

@@ -168,6 +168,22 @@ add_custom_command(TARGET ccraft POST_BUILD
 	WORKING_DIRECTORY ${SHADER_DIR}
 	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
 )
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_crackfill.glsl -o ./gl/vs_crackfill.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	WORKING_DIRECTORY ${SHADER_DIR}
+)
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_crackfill.glsl -o ./vulkan/vs_crackfill.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	WORKING_DIRECTORY ${SHADER_DIR}
+)
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_crackfill.glsl -o ./gl/fs_crackfill.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	WORKING_DIRECTORY ${SHADER_DIR}
+)
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_crackfill.glsl -o ./vulkan/fs_crackfill.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	WORKING_DIRECTORY ${SHADER_DIR}
+)
 
 #Copy extra resources, ie: lua scripts, textures, sounds, etc... to the out folder
 add_custom_command(TARGET ccraft POST_BUILD

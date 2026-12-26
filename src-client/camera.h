@@ -5,6 +5,7 @@
 
 typedef enum {
     GAME_VIEW = 0,
+    SCENE_FILL_VIEW,
     GAME_EFFECTS_VIEW,
     GUI_VIEW,
 } renderView;

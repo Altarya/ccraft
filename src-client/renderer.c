@@ -1,5 +1,6 @@
 #include "renderer.h"
 #include "window.h"
+#include "camera.h"
 
 bgfx_vertex_layout_t vertexLayout = BGFX_INVALID_HANDLE;
 bgfx_program_handle_t basicProgram = BGFX_INVALID_HANDLE;
@@ -17,6 +18,99 @@ static bool uvPixelationEnabled = false;
 static bool polygonJitterEnabled = false;
 
 GPUTexture testTexture = {0};
+
+/* Screen-space crack filling for vertex jitter */
+static bgfx_program_handle_t fillProgram = BGFX_INVALID_HANDLE;
+static bgfx_uniform_handle_t sceneColorSampler = BGFX_INVALID_HANDLE;
+static bgfx_uniform_handle_t sceneDepthSampler = BGFX_INVALID_HANDLE;
+static bgfx_uniform_handle_t fillParamsUniform = BGFX_INVALID_HANDLE;
+static bgfx_vertex_buffer_handle_t fillTriangle = BGFX_INVALID_HANDLE;
+static bgfx_frame_buffer_handle_t sceneBuffer = BGFX_INVALID_HANDLE;
+static uint16_t sceneWidth = 0;
+static uint16_t sceneHeight = 0;
+
+static void crackFillInit(void)
+{
+    const char *dir = isVulkan ? "vulkan" : "gl";
+    char vsPath[64], fsPath[64];
+    SDL_snprintf(vsPath, sizeof(vsPath), "resources/shaders/%s/vs_crackfill.bin", dir);
+    SDL_snprintf(fsPath, sizeof(fsPath), "resources/shaders/%s/fs_crackfill.bin", dir);
+
+    bgfx_shader_handle_t vs = loadShader(vsPath);
+    bgfx_shader_handle_t fs = loadShader(fsPath);
+
+    if (vs.idx == UINT16_MAX || fs.idx == UINT16_MAX) {
+        SDL_Log("Failed to load crack fill shaders.");
+        return;
+    }
+
+    fillProgram = bgfx_create_program(vs, fs, true);
+    sceneColorSampler = bgfx_create_uniform("s_sceneColor", BGFX_UNIFORM_TYPE_SAMPLER, 1);
+    sceneDepthSampler = bgfx_create_uniform("s_sceneDepth", BGFX_UNIFORM_TYPE_SAMPLER, 1);
+    fillParamsUniform = bgfx_create_uniform("u_fillParams", BGFX_UNIFORM_TYPE_VEC4, 1);
+
+    /* One triangle that covers the whole screen */
+    static const Vertex3D corners[3] = {
+        { .x = -1.0f, .y = -1.0f },
+        { .x =  3.0f, .y = -1.0f },
+        { .x = -1.0f, .y =  3.0f }
+    };
+
+    fillTriangle = bgfx_create_vertex_buffer(
+        bgfx_copy(corners, sizeof(corners)), &vertexLayout, BGFX_BUFFER_NONE);
+}
+
+static bool crackFillResize(uint16_t width, uint16_t height)
+{
+    if (sceneBuffer.idx != UINT16_MAX) {
+        if (width == sceneWidth && height == sceneHeight)
+            return true;
+        bgfx_destroy_frame_buffer(sceneBuffer);
+        sceneBuffer.idx = UINT16_MAX;
+    }
+
+    const uint64_t flags = BGFX_TEXTURE_RT |
+        BGFX_SAMPLER_POINT | BGFX_SAMPLER_U_CLAMP | BGFX_SAMPLER_V_CLAMP;
+
+    bgfx_texture_handle_t attachments[2];
+    attachments[0] = bgfx_create_texture_2d(width, height, false, 1,
+        BGFX_TEXTURE_FORMAT_RGBA8, flags, NULL, 0);
+    attachments[1] = bgfx_create_texture_2d(width, height, false, 1,
+        BGFX_TEXTURE_FORMAT_D24S8, flags, NULL, 0);
+
+    sceneBuffer = bgfx_create_frame_buffer_from_handles(2, attachments, true);
+    sceneWidth = width;
+    sceneHeight = height;
+
+    return sceneBuffer.idx != UINT16_MAX;
+}
+
+void rendererCrackFill(uint16_t width, uint16_t height)
+{
+    bgfx_frame_buffer_handle_t backbuffer = BGFX_INVALID_HANDLE;
+
+    if (fillProgram.idx == UINT16_MAX || width == 0 || height == 0 ||
+        !crackFillResize(width, height)) {
+        bgfx_set_view_frame_buffer(GAME_VIEW, backbuffer);
+        return;
+    }
+
+    bgfx_set_view_frame_buffer(GAME_VIEW, sceneBuffer);
+    bgfx_set_view_rect(SCENE_FILL_VIEW, 0, 0, width, height, 0.0f, 1.0f);
+
+    const float params[4] = { polygonJitterEnabled ? 1.0f : 0.0f };
+    bgfx_set_uniform(fillParamsUniform, params, 1);
+
+    bgfx_set_texture(0, sceneColorSampler, bgfx_get_texture(sceneBuffer, 0), UINT32_MAX);
+    bgfx_set_texture(1, sceneDepthSampler, bgfx_get_texture(sceneBuffer, 1), UINT32_MAX);
+    bgfx_set_vertex_buffer(0, fillTriangle, 0, 3);
+
+    /* Writes depth too, so clouds and selection still depth test */
+    bgfx_set_state(BGFX_STATE_WRITE_RGB | BGFX_STATE_WRITE_A |
+        BGFX_STATE_WRITE_Z | BGFX_STATE_DEPTH_TEST_ALWAYS, 0);
+
+    bgfx_submit(SCENE_FILL_VIEW, fillProgram, 0, BGFX_DISCARD_ALL);
+}
 
 static GPUTexture default_white_texture = {
     .handle = BGFX_INVALID_HANDLE,
@@ -229,6 +323,8 @@ void rendererInit() {
     );
 
     bgfx_vertex_layout_end(&vertexLayout);
+
+    crackFillInit();
 
     create_default_texture();
 }
@@ -518,7 +614,6 @@ void rendererDrawMeshTranslucentAlpha(
         BGFX_STATE_BLEND_ALPHA |
         BGFX_STATE_CULL_CCW |
         BGFX_STATE_MSAA |
-        (polygonJitterEnabled ? BGFX_STATE_WRITE_Z : 0) |
         BGFX_STATE_LINEAA,
         0x000000ff
     );
@@ -673,6 +768,17 @@ void rendererDestroyTexture(GPUTexture *texture) {
 
 void rendererShutdown() {
     SDL_Log("Shutting down 3D renderer...");
+
+    if (fillProgram.idx != UINT16_MAX) {
+        bgfx_destroy_program(fillProgram);
+        bgfx_destroy_uniform(sceneColorSampler);
+        bgfx_destroy_uniform(sceneDepthSampler);
+        bgfx_destroy_uniform(fillParamsUniform);
+        bgfx_destroy_vertex_buffer(fillTriangle);
+    }
+
+    if (sceneBuffer.idx != UINT16_MAX)
+        bgfx_destroy_frame_buffer(sceneBuffer);
 
     // Shader program (also destroys shaders created with destroyShaders=true)
     if (basicProgram.idx != (uint16_t)BGFX_INVALID_HANDLE) {
