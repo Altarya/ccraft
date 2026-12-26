@@ -125,9 +125,12 @@ void debugTextToggle() {
     debugText = !debugText;
     if (debugText) {
         debug = BGFX_DEBUG_TEXT | BGFX_DEBUG_PROFILER;
-        bgfx_set_debug(debug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
     } else {
         debug = BGFX_DEBUG_PROFILER;
-        bgfx_set_debug(debug, (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
     }
+    bgfx_set_debug(debug | (wireframe ? BGFX_DEBUG_WIREFRAME : 0), (bgfx_frame_buffer_handle_t)BGFX_INVALID_HANDLE, 0);
+}
+
+bool debugWireframeEnabled(void) {
+    return wireframe;
 }

@@ -8,4 +8,6 @@ void debugLoop();
 void debugWireframe();
 void debugTextToggle();
 
+bool debugWireframeEnabled();
+
 #endif

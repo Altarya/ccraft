@@ -1,6 +1,7 @@
 #include "renderer.h"
 #include "window.h"
 #include "camera.h"
+#include "debug.h"
 
 bgfx_vertex_layout_t vertexLayout = BGFX_INVALID_HANDLE;
 bgfx_program_handle_t basicProgram = BGFX_INVALID_HANDLE;
@@ -95,10 +96,10 @@ void rendererCrackFill(uint16_t width, uint16_t height)
 {
     bgfx_frame_buffer_handle_t backbuffer = BGFX_INVALID_HANDLE;
 
-    if (fillProgram.idx == UINT16_MAX || width == 0 || height == 0 ||
-        !crackFillResize(width, height)) {
+    if (debugWireframeEnabled() || fillProgram.idx == UINT16_MAX ||
+        width == 0 || height == 0 || !crackFillResize(width, height)) {
         bgfx_set_view_frame_buffer(GAME_VIEW, backbuffer);
-        SDL_Log("Crack fill skipped: program=%u buffer=%u", fillProgram.idx, sceneBuffer.idx);
+        if (!crackFillResize(width, height)) SDL_Log("Crack fill skipped: program=%u buffer=%u", fillProgram.idx, sceneBuffer.idx);
         return;
     }
 
