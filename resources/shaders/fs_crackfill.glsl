@@ -29,10 +29,9 @@ void main()
         {
             ivec2 stepDir = axis == 0 ? ivec2(1, 0) : ivec2(0, 1);
 
-            for (int i = 1; i <= 2; ++i)
+            for (int i = 1; i <= 4; ++i)
             {
-                for (int j = 1; j <= 3 - i; ++j)
-                {
+                for (int j = 1; j <= 5 - i; ++j) {
                     ivec2 a = pixel - stepDir * i;
                     ivec2 b = pixel + stepDir * j;
 
@@ -46,6 +45,7 @@ void main()
         }
     }
 
-    gl_FragColor = texelFetch(s_sceneColor, source, 0);
+    //gl_FragColor = texelFetch(s_sceneColor, source, 0);
+    gl_FragColor = found ? vec4(1.0, 0.0, 1.0, 1.0) : texelFetch(s_sceneColor, source, 0);
     gl_FragDepth = texelFetch(s_sceneDepth, source, 0).x;
 }
