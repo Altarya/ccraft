@@ -45,7 +45,7 @@ void main()
         }
     }
 
-    //gl_FragColor = texelFetch(s_sceneColor, source, 0);
-    gl_FragColor = found ? vec4(1.0, 0.0, 1.0, 1.0) : texelFetch(s_sceneColor, source, 0);
+    gl_FragColor = texelFetch(s_sceneColor, source, 0);
+    //gl_FragColor = found ? vec4(1.0, 0.0, 1.0, 1.0) : texelFetch(s_sceneColor, source, 0);
     gl_FragDepth = texelFetch(s_sceneDepth, source, 0).x;
 }

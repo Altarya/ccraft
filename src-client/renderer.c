@@ -75,8 +75,14 @@ static bool crackFillResize(uint16_t width, uint16_t height)
     bgfx_texture_handle_t attachments[2];
     attachments[0] = bgfx_create_texture_2d(width, height, false, 1,
         BGFX_TEXTURE_FORMAT_RGBA8, flags, NULL, 0);
+    bgfx_texture_format_t depthFormat =
+        (bgfx_get_caps()->formats[BGFX_TEXTURE_FORMAT_D24S8] &
+        BGFX_CAPS_FORMAT_TEXTURE_FRAMEBUFFER)
+        ? BGFX_TEXTURE_FORMAT_D24S8
+        : BGFX_TEXTURE_FORMAT_D32F;
+
     attachments[1] = bgfx_create_texture_2d(width, height, false, 1,
-        BGFX_TEXTURE_FORMAT_D24S8, flags, NULL, 0);
+        depthFormat, flags, NULL, 0);
 
     sceneBuffer = bgfx_create_frame_buffer_from_handles(2, attachments, true);
     sceneWidth = width;
@@ -92,6 +98,7 @@ void rendererCrackFill(uint16_t width, uint16_t height)
     if (fillProgram.idx == UINT16_MAX || width == 0 || height == 0 ||
         !crackFillResize(width, height)) {
         bgfx_set_view_frame_buffer(GAME_VIEW, backbuffer);
+        SDL_Log("Crack fill skipped: program=%u buffer=%u", fillProgram.idx, sceneBuffer.idx);
         return;
     }
 
