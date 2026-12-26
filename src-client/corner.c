@@ -2,6 +2,135 @@
 #include "voxel_geometry.h"
 #include "window.h"
 
+enum {
+    CORNER_FACE_NEG_X = 1u << 0,
+    CORNER_FACE_POS_X = 1u << 1,
+    CORNER_FACE_NEG_Y = 1u << 2,
+    CORNER_FACE_POS_Y = 1u << 3,
+    CORNER_FACE_NEG_Z = 1u << 4,
+    CORNER_FACE_POS_Z = 1u << 5,
+
+    CORNER_FACE_ALL = (1u << 6) - 1u
+};
+
+static bool cornerBlockPassable(Block block)
+{
+    if (block.type == BLOCK_AIR)
+        return true;
+
+    /*
+     * Only a full, opaque cube completely seals a visibility
+     * path. Slabs, ramps, glass, leaves, and other partial or
+     * non-occluding blocks are conservatively considered open.
+     */
+    if (block.shape != BLOCK_SHAPE_CUBE)
+        return true;
+
+    if (
+        block.width != BLOCK_UNITS_PER_VOXEL ||
+        block.height != BLOCK_UNITS_PER_VOXEL ||
+        block.depth != BLOCK_UNITS_PER_VOXEL
+    ) {
+        return true;
+    }
+
+    const VoxelMaterial *material = voxelGetMaterial(block.type);
+
+    return !material || !material->occludesOpaque;
+}
+
+void voxelCornerUpdateVisibilityCache(Corner *corner)
+{
+    if (!corner)
+        return;
+
+    Block *blocks = SDL_malloc(
+        CORNER_PADDED_VOLUME * sizeof(Block)
+    );
+
+    if (!blocks) {
+        /*
+         * Allocation failure must never cause visible terrain
+         * to disappear.
+         */
+        corner->visibilityOpenFaces = CORNER_FACE_ALL;
+        corner->visibilityCacheValid = true;
+        return;
+    }
+
+    blockStoreDecode(corner->blocks, blocks);
+
+    uint8_t openFaces = 0;
+
+    /*
+     * X boundaries.
+     */
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            if (cornerBlockPassable(
+                blocks[CORNER_BLOCK_INDEX(0, y, z)]
+            )) {
+                openFaces |= CORNER_FACE_NEG_X;
+            }
+
+            if (cornerBlockPassable(
+                blocks[CORNER_BLOCK_INDEX(
+                    CORNER_SIZE - 1, y, z
+                )]
+            )) {
+                openFaces |= CORNER_FACE_POS_X;
+            }
+        }
+    }
+
+    /*
+     * Y boundaries.
+     */
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int x = 0; x < CORNER_SIZE; ++x) {
+            if (cornerBlockPassable(
+                blocks[CORNER_BLOCK_INDEX(x, 0, z)]
+            )) {
+                openFaces |= CORNER_FACE_NEG_Y;
+            }
+
+            if (cornerBlockPassable(
+                blocks[CORNER_BLOCK_INDEX(
+                    x, CORNER_SIZE - 1, z
+                )]
+            )) {
+                openFaces |= CORNER_FACE_POS_Y;
+            }
+        }
+    }
+
+    /*
+     * Z boundaries.
+     */
+    for (int y = 0; y < CORNER_SIZE; ++y) {
+        for (int x = 0; x < CORNER_SIZE; ++x) {
+            if (cornerBlockPassable(
+                blocks[CORNER_BLOCK_INDEX(x, y, 0)]
+            )) {
+                openFaces |= CORNER_FACE_NEG_Z;
+            }
+
+            if (cornerBlockPassable(
+                blocks[CORNER_BLOCK_INDEX(
+                    x, y, CORNER_SIZE - 1
+                )]
+            )) {
+                openFaces |= CORNER_FACE_POS_Z;
+            }
+        }
+    }
+
+    SDL_free(blocks);
+
+    corner->visibilityOpenFaces = openFaces;
+    corner->visibilityCacheValid = true;
+}
+
 Corner *voxelCornerInit(void)
 {
     Corner *corner = SDL_calloc(1, sizeof(*corner));
@@ -137,6 +266,8 @@ bool voxelRebuildCorner(Corner *corner)
 
     corner->dirty = false;
     corner->collisionDirty = true;
+
+    voxelCornerUpdateVisibilityCache(corner);
 
     CUC++;
 

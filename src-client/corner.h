@@ -47,6 +47,11 @@ typedef struct {
 
     bool hasBlocks;
     bool hasFluids;
+
+    uint8_t visibilityOpenFaces;
+    bool visibilityCacheValid;
+
+    bool occlusionVisible;
 } Corner;
 
 Corner *voxelCornerInit(void);
@@ -58,5 +63,6 @@ FluidCell voxelCornerGetFluid(const Corner *corner, int x, int y, int z);
 bool voxelCornerSetFluid(Corner *corner, int x, int y, int z, FluidCell fluid);
 void voxelCornerReleaseFluidsIfEmpty(Corner *corner);
 bool voxelCornerSetFluidSimulationState(Corner *corner, size_t index, uint16_t evaporationTicks, uint8_t flowTicks);
+void voxelCornerUpdateVisibilityCache(Corner *corner);
 
 #endif

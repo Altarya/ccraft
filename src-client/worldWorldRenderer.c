@@ -71,6 +71,369 @@ static void getCornerWorldPosition(
     );
 }
 
+typedef struct {
+    Corner *corner;
+
+    int64_t x;
+    int64_t y;
+    int64_t z;
+} CornerVisibilityNode;
+
+static const int visibilityDirections[6][3] = {
+    { -1,  0,  0 },
+    {  1,  0,  0 },
+    {  0, -1,  0 },
+    {  0,  1,  0 },
+    {  0,  0, -1 },
+    {  0,  0,  1 }
+};
+
+static const uint8_t visibilityFaceBits[6] = {
+    1u << 0,
+    1u << 1,
+    1u << 2,
+    1u << 3,
+    1u << 4,
+    1u << 5
+};
+
+static const uint8_t visibilityOppositeFaceBits[6] = {
+    1u << 1,
+    1u << 0,
+    1u << 3,
+    1u << 2,
+    1u << 5,
+    1u << 4
+};
+
+static int64_t worldToCornerCoordinate(float position)
+{
+    return (int64_t)floor(
+        (double)position / (double)CORNER_SIZE
+    );
+}
+
+static size_t visibilityGridIndex(
+    int64_t x,
+    int64_t y,
+    int64_t z,
+    int64_t minX,
+    int64_t minY,
+    int64_t minZ,
+    size_t sizeX,
+    size_t sizeY
+) {
+    const size_t localX = (size_t)(x - minX);
+    const size_t localY = (size_t)(y - minY);
+    const size_t localZ = (size_t)(z - minZ);
+
+    return (localZ * sizeY + localY) * sizeX + localX;
+}
+
+static void worldRendererSetAllCornersVisible(void)
+{
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (corner)
+                corner->occlusionVisible = true;
+        }
+    }
+}
+
+static void worldRendererUpdateOcclusion(
+    const struct Camera *renderCamera
+) {
+    if (!renderCamera) {
+        worldRendererSetAllCornersVisible();
+        return;
+    }
+
+    size_t cornerCount = 0;
+
+    int64_t minX = worldToCornerCoordinate(
+        renderCamera->position[0]
+    );
+
+    int64_t minY = worldToCornerCoordinate(
+        renderCamera->position[1]
+    );
+
+    int64_t minZ = worldToCornerCoordinate(
+        renderCamera->position[2]
+    );
+
+    int64_t maxX = minX;
+    int64_t maxY = minY;
+    int64_t maxZ = minZ;
+
+    /*
+     * First pass: count corners and find the grid bounds.
+     */
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner)
+                continue;
+
+            const int64_t x =
+                district->x * DISTRICT_CORNER_COUNT + corner->x;
+
+            const int64_t y =
+                district->y * DISTRICT_CORNER_COUNT + corner->y;
+
+            const int64_t z =
+                district->z * DISTRICT_CORNER_COUNT + corner->z;
+
+            if (x < minX) minX = x;
+            if (y < minY) minY = y;
+            if (z < minZ) minZ = z;
+
+            if (x > maxX) maxX = x;
+            if (y > maxY) maxY = y;
+            if (z > maxZ) maxZ = z;
+
+            ++cornerCount;
+        }
+    }
+
+    if (cornerCount == 0)
+        return;
+
+    if (cornerCount > INT32_MAX) {
+        worldRendererSetAllCornersVisible();
+        return;
+    }
+
+    const size_t sizeX = (size_t)(maxX - minX + 1);
+    const size_t sizeY = (size_t)(maxY - minY + 1);
+    const size_t sizeZ = (size_t)(maxZ - minZ + 1);
+
+    if (
+        sizeX == 0 ||
+        sizeY == 0 ||
+        sizeZ == 0 ||
+        sizeX > SIZE_MAX / sizeY ||
+        sizeX * sizeY > SIZE_MAX / sizeZ
+    ) {
+        worldRendererSetAllCornersVisible();
+        return;
+    }
+
+    const size_t gridVolume = sizeX * sizeY * sizeZ;
+
+    if (gridVolume > 1024u * 1024u) {
+        worldRendererSetAllCornersVisible();
+        return;
+    }
+
+    CornerVisibilityNode *nodes = SDL_malloc(
+        cornerCount * sizeof(*nodes)
+    );
+
+    int32_t *nodeAt = SDL_malloc(
+        gridVolume * sizeof(*nodeAt)
+    );
+
+    uint8_t *visited = SDL_calloc(
+        gridVolume,
+        sizeof(*visited)
+    );
+
+    uint32_t *queue = SDL_malloc(
+        gridVolume * sizeof(*queue)
+    );
+
+    if (!nodes || !nodeAt || !visited || !queue) {
+        SDL_free(nodes);
+        SDL_free(nodeAt);
+        SDL_free(visited);
+        SDL_free(queue);
+
+        worldRendererSetAllCornersVisible();
+        return;
+    }
+
+    for (size_t i = 0; i < gridVolume; ++i)
+        nodeAt[i] = -1;
+
+    /*
+     * Second pass: create the corner lookup grid.
+     */
+    size_t nodeCount = 0;
+
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner)
+                continue;
+
+            if (!corner->visibilityCacheValid)
+                voxelCornerUpdateVisibilityCache(corner);
+
+            corner->occlusionVisible = false;
+
+            const int64_t x =
+                district->x * DISTRICT_CORNER_COUNT + corner->x;
+
+            const int64_t y =
+                district->y * DISTRICT_CORNER_COUNT + corner->y;
+
+            const int64_t z =
+                district->z * DISTRICT_CORNER_COUNT + corner->z;
+
+            const size_t index = visibilityGridIndex(
+                x, y, z,
+                minX, minY, minZ,
+                sizeX, sizeY
+            );
+
+            nodes[nodeCount] = (CornerVisibilityNode) {
+                .corner = corner,
+                .x = x,
+                .y = y,
+                .z = z
+            };
+
+            nodeAt[index] = (int32_t)nodeCount;
+            ++nodeCount;
+        }
+    }
+
+    /*
+     * Camera's containing corner is the flood-fill origin.
+     */
+    const int64_t cameraX = worldToCornerCoordinate(
+        renderCamera->position[0]
+    );
+
+    const int64_t cameraY = worldToCornerCoordinate(
+        renderCamera->position[1]
+    );
+
+    const int64_t cameraZ = worldToCornerCoordinate(
+        renderCamera->position[2]
+    );
+
+    const size_t startIndex = visibilityGridIndex(
+        cameraX, cameraY, cameraZ,
+        minX, minY, minZ,
+        sizeX, sizeY
+    );
+
+    size_t queueRead = 0;
+    size_t queueWrite = 0;
+
+    queue[queueWrite++] = (uint32_t)startIndex;
+    visited[startIndex] = 1;
+
+    /*
+     * Flood through open corners.
+     */
+    while (queueRead < queueWrite) {
+        const size_t currentIndex = queue[queueRead++];
+
+        const int32_t currentNode = nodeAt[currentIndex];
+
+        Corner *currentCorner = currentNode >= 0
+            ? nodes[currentNode].corner
+            : NULL;
+
+        if (currentCorner)
+            currentCorner->occlusionVisible = true;
+
+        const size_t localX = currentIndex % sizeX;
+        const size_t localY = (currentIndex / sizeX) % sizeY;
+        const size_t localZ = currentIndex / (sizeX * sizeY);
+
+        const int64_t x = minX + (int64_t)localX;
+        const int64_t y = minY + (int64_t)localY;
+        const int64_t z = minZ + (int64_t)localZ;
+
+        const bool isCameraCorner =
+            x == cameraX &&
+            y == cameraY &&
+            z == cameraZ;
+
+        for (int direction = 0; direction < 6; ++direction) {
+            /*
+             * A loaded corner can only be exited through an
+             * open face. The camera's own corner is special:
+             * the camera is already inside it.
+             */
+            if (
+                currentCorner &&
+                !isCameraCorner &&
+                !(currentCorner->visibilityOpenFaces &
+                    visibilityFaceBits[direction])
+            ) {
+                continue;
+            }
+
+            const int64_t nextX =
+                x + visibilityDirections[direction][0];
+
+            const int64_t nextY =
+                y + visibilityDirections[direction][1];
+
+            const int64_t nextZ =
+                z + visibilityDirections[direction][2];
+
+            if (
+                nextX < minX || nextX > maxX ||
+                nextY < minY || nextY > maxY ||
+                nextZ < minZ || nextZ > maxZ
+            ) {
+                continue;
+            }
+
+            const size_t nextIndex = visibilityGridIndex(
+                nextX, nextY, nextZ,
+                minX, minY, minZ,
+                sizeX, sizeY
+            );
+
+            if (visited[nextIndex])
+                continue;
+
+            const int32_t nextNode = nodeAt[nextIndex];
+
+            Corner *nextCorner = nextNode >= 0
+                ? nodes[nextNode].corner
+                : NULL;
+
+            /*
+             * Both sides of a loaded-to-loaded boundary must
+             * have an opening. An unloaded corner is open.
+             */
+            if (
+                nextCorner &&
+                !(nextCorner->visibilityOpenFaces &
+                    visibilityOppositeFaceBits[direction])
+            ) {
+                continue;
+            }
+
+            visited[nextIndex] = 1;
+            queue[queueWrite++] = (uint32_t)nextIndex;
+        }
+    }
+
+    SDL_free(nodes);
+    SDL_free(nodeAt);
+    SDL_free(visited);
+    SDL_free(queue);
+}
+
 /*
  * Returns a conservative bounding sphere radius for an assembly.
  * Each block is bounded by its complete 1x1x1 local cell.
@@ -227,6 +590,8 @@ void worldRendererRender(
     if (!theWorldInitialized || !renderCamera)
         return;
 
+    worldRendererUpdateOcclusion(renderCamera);
+
     /* Render moving voxel assemblies. */
     for (c_each(it, AssemblyMap, theWorld.assemblies)) {
         VoxelAssembly *assembly = it.ref->second;
@@ -250,8 +615,13 @@ void worldRendererRender(
         for (c_each(cit, CornerMap, district->corners)) {
             Corner *corner = cit.ref->second;
 
-            if (!corner || corner->opaqueGpuMesh.indexCount == 0)
+            if (
+                !corner ||
+                !corner->occlusionVisible ||
+                corner->opaqueGpuMesh.indexCount == 0
+            ) {
                 continue;
+            }
 
             vec3 position;
 
@@ -288,8 +658,13 @@ void worldRendererRender(
         for (c_each(cit, CornerMap, district->corners)) {
             Corner *corner = cit.ref->second;
 
-            if (!corner || corner->translucentGpuMesh.indexCount == 0)
+            if (
+                !corner ||
+                !corner->occlusionVisible ||
+                corner->translucentGpuMesh.indexCount == 0
+            ) {
                 continue;
+            }
 
             vec3 position;
 
@@ -326,8 +701,13 @@ void worldRendererRender(
         for (c_each(cit, CornerMap, district->corners)) {
             Corner *corner = cit.ref->second;
 
-            if (!corner || corner->fluidGpuMesh.indexCount == 0)
+            if (
+                !corner ||
+                !corner->occlusionVisible ||
+                corner->fluidGpuMesh.indexCount == 0
+            ) {
                 continue;
+            }
 
             vec3 position;
 
