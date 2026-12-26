@@ -3046,19 +3046,16 @@ static bool generateTerrainBlocks(
     * C supplies only generic collision information and
     * applies the resulting geometry transformation.
     */
-    uint8_t *collisionMask = SDL_calloc(
-        CORNER_PADDED_VOLUME,
-        sizeof(uint8_t)
+    uint8_t *collisionMask = SDL_malloc(
+        CORNER_PADDED_VOLUME * sizeof(uint8_t)
     );
 
-    uint8_t *slabMask = SDL_calloc(
-        CORNER_PADDED_VOLUME,
-        sizeof(uint8_t)
+    uint8_t *slabMask = SDL_malloc(
+        CORNER_PADDED_VOLUME * sizeof(uint8_t)
     );
 
-    uint8_t *flipMask = SDL_calloc(
-        CORNER_PADDED_VOLUME,
-        sizeof(uint8_t)
+    uint8_t *flipMask = SDL_malloc(
+        CORNER_PADDED_VOLUME * sizeof(uint8_t)
     );
 
     if (!collisionMask || !slabMask || !flipMask) {
@@ -3148,75 +3145,80 @@ static bool generateTerrainBlocks(
         }
     }
 
+    
     /*
     * Third pass: calculate engine geometry information needed
     * by Lua's fluid-generation pass.
+    *
+    * A corner entirely above sea level cannot contain generated
+    * fluids, so skip the capacity pass altogether.
     */
-    uint16_t *fluidCapacities = SDL_calloc(
-        CORNER_PADDED_VOLUME,
-        sizeof(uint16_t)
-    );
+    if (baseWorldY <= TERRAIN_SEA_LEVEL) {
+        uint16_t *fluidCapacities = SDL_malloc(
+            CORNER_PADDED_VOLUME * sizeof(uint16_t)
+        );
 
-    if (!fluidCapacities) {
-        SDL_free(collisionMask);
-        SDL_free(slabMask);
-        SDL_free(flipMask);
-        SDL_free(overworldTypes);
+        if (!fluidCapacities) {
+            SDL_free(collisionMask);
+            SDL_free(slabMask);
+            SDL_free(flipMask);
+            SDL_free(overworldTypes);
 
-        terrainNoiseBatchDestroy(&noiseBatch);
-        return false;
-    }
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
+        }
 
-    TerrainFluidCapacityCacheEntry fluidCapacityCache[
-        TERRAIN_FLUID_CAPACITY_CACHE_SIZE
-    ] = {0};
+        TerrainFluidCapacityCacheEntry fluidCapacityCache[
+            TERRAIN_FLUID_CAPACITY_CACHE_SIZE
+        ] = {0};
 
-    for (int z = 0; z < CORNER_SIZE; ++z) {
-        for (int y = 0; y < CORNER_SIZE; ++y) {
-            for (int x = 0; x < CORNER_SIZE; ++x) {
-                const size_t index = CORNER_INDEX(
-                    x + CORNER_PAD,
-                    y + CORNER_PAD,
-                    z + CORNER_PAD
-                );
+        const int maxFluidY =
+            (int)((TERRAIN_SEA_LEVEL - baseWorldY) < (CORNER_SIZE - 1)
+                ? (TERRAIN_SEA_LEVEL - baseWorldY)
+                : (CORNER_SIZE - 1));
 
-                const Block block = blocks[index];
+        for (int z = 0; z < CORNER_SIZE; ++z) {
+            for (int y = 0; y <= maxFluidY; ++y) {
+                for (int x = 0; x < CORNER_SIZE; ++x) {
+                    const size_t index = CORNER_INDEX(
+                        x + CORNER_PAD,
+                        y + CORNER_PAD,
+                        z + CORNER_PAD
+                    );
 
-                fluidCapacities[index] = terrainGetFluidCapacity(
-                    block,
-                    fluidCapacityCache
-                );
+                    fluidCapacities[index] = terrainGetFluidCapacity(
+                        blocks[index],
+                        fluidCapacityCache
+                    );
 
-                /*
-                * This is geometry metadata, not a block identity.
-                * Lua uses it to preserve the original slab-surface rule.
-                */
-                slabMask[index] =
-                    block.shape == BLOCK_SHAPE_SLAB;
+                    slabMask[index] =
+                        blocks[index].shape == BLOCK_SHAPE_SLAB;
+                }
             }
         }
-    }
 
-    if (!terrainLuaGenerateFluids(
-        context,
-        heightEntry,
-        fluidCapacities,
-        slabMask,
-        fluids,
-        baseWorldY,
-        &hasFluids
-    )) {
+        if (!terrainLuaGenerateFluids(
+            context,
+            heightEntry,
+            fluidCapacities,
+            slabMask,
+            fluids,
+            baseWorldY,
+            &hasFluids
+        )) {
+            SDL_free(fluidCapacities);
+            SDL_free(collisionMask);
+            SDL_free(slabMask);
+            SDL_free(flipMask);
+            SDL_free(overworldTypes);
+
+            terrainNoiseBatchDestroy(&noiseBatch);
+            return false;
+        }
+
         SDL_free(fluidCapacities);
-        SDL_free(collisionMask);
-        SDL_free(slabMask);
-        SDL_free(flipMask);
-        SDL_free(overworldTypes);
-
-        terrainNoiseBatchDestroy(&noiseBatch);
-        return false;
     }
 
-    SDL_free(fluidCapacities);
     SDL_free(collisionMask);
     SDL_free(slabMask);
     SDL_free(flipMask);

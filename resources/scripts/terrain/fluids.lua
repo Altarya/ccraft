@@ -40,75 +40,98 @@ function M.classifyWaterColumns(
         visited[i + 1] = false
     end
 
-    local directions = {
-        {-1,  0},
-        { 1,  0},
-        { 0, -1},
-        { 0,  1}
-    }
-
     for start = 0, plane - 1 do
-        if visited[start + 1] then
-            goto continue
-        end
+        if not visited[start + 1] then
+            if tonumber(heights[start]) > seaLevel then
+                visited[start + 1] = true
+            else
+                local head = 1
+                local tail = 1
+                local touchesBoundary = false
 
-        if tonumber(heights[start]) > seaLevel then
-            visited[start + 1] = true
-            goto continue
-        end
+                queue[1] = start
+                visited[start + 1] = true
 
-        local head = 1
-        local tail = 1
+                while head <= tail do
+                    local index = queue[head]
+                    head = head + 1
 
-        local touchesBoundary = false
+                    local x = index % grid
+                    local z = math.floor(index / grid)
 
-        queue[1] = start
-        visited[start + 1] = true
+                    if x == 0 or x == grid - 1 or
+                       z == 0 or z == grid - 1 then
+                        touchesBoundary = true
+                    end
 
-        while head <= tail do
-            local index = queue[head]
-            head = head + 1
+                    -- Left
+                    if x > 0 then
+                        local neighbor = index - 1
+                        local vi = neighbor + 1
 
-            local x = index % grid
-            local z = math.floor(index / grid)
+                        if not visited[vi] then
+                            visited[vi] = true
 
-            if
-                x == 0 or x == grid - 1 or
-                z == 0 or z == grid - 1
-            then
-                touchesBoundary = true
-            end
-
-            for d = 1, 4 do
-                local nx = x + directions[d][1]
-                local nz = z + directions[d][2]
-
-                if
-                    nx >= 0 and nx < grid and
-                    nz >= 0 and nz < grid
-                then
-                    local neighbor = nz * grid + nx
-                    local visitedIndex = neighbor + 1
-
-                    if not visited[visitedIndex] then
-                        visited[visitedIndex] = true
-
-                        if tonumber(heights[neighbor]) <= seaLevel then
-                            tail = tail + 1
-                            queue[tail] = neighbor
+                            if heights[neighbor] <= seaLevel then
+                                tail = tail + 1
+                                queue[tail] = neighbor
+                            end
                         end
+                    end
+
+                    -- Right
+                    if x < grid - 1 then
+                        local neighbor = index + 1
+                        local vi = neighbor + 1
+
+                        if not visited[vi] then
+                            visited[vi] = true
+
+                            if heights[neighbor] <= seaLevel then
+                                tail = tail + 1
+                                queue[tail] = neighbor
+                            end
+                        end
+                    end
+
+                    -- Back
+                    if z > 0 then
+                        local neighbor = index - grid
+                        local vi = neighbor + 1
+
+                        if not visited[vi] then
+                            visited[vi] = true
+
+                            if heights[neighbor] <= seaLevel then
+                                tail = tail + 1
+                                queue[tail] = neighbor
+                            end
+                        end
+                    end
+
+                    -- Front
+                    if z < grid - 1 then
+                        local neighbor = index + grid
+                        local vi = neighbor + 1
+
+                        if not visited[vi] then
+                            visited[vi] = true
+
+                            if heights[neighbor] <= seaLevel then
+                                tail = tail + 1
+                                queue[tail] = neighbor
+                            end
+                        end
+                    end
+                end
+
+                if not touchesBoundary and tail <= maxDynamicColumns then
+                    for i = 1, tail do
+                        dynamic[queue[i]] = 1
                     end
                 end
             end
         end
-
-        if not touchesBoundary and tail <= maxDynamicColumns then
-            for i = 1, tail do
-                dynamic[queue[i]] = 1
-            end
-        end
-
-        ::continue::
     end
 end
 
@@ -134,68 +157,101 @@ function M.generate(
     local capacities = ffi.cast("const uint16_t*", capacitiesPtr)
     local slabMask = ffi.cast("const uint8_t*", slabMaskPtr)
 
-    local fluids = terrainRegistry.fluids
-
     local waterId = assert(
-        fluids["ccraft:water"],
+        terrainRegistry.fluids["ccraft:water"],
         "Missing fluid definition: ccraft:water"
     )
 
-    local hasFluids = false
+    local maxY = math.min(height - 1, seaLevel - baseWorldY)
+
+    -- Entire corner is above sea level.
+    if maxY < 0 then
+        return false
+    end
+
+    local plane = width * height
+
+    -- Cache the first potentially fillable vertical position
+    -- for each horizontal column.
+    local firstY = ffi.new("uint8_t[?]", width * width)
+    local dynamicColumns = ffi.new("uint8_t[?]", width * width)
+    local surfaceAtSea = ffi.new("uint8_t[?]", width * width)
 
     for z = 0, height - 1 do
-        for y = 0, height - 1 do
+        local heightRow = (z + pad) * width
+        local columnRow = z * width
+
+        for x = 0, width - 1 do
+            local column = columnRow + x
+            local heightIndex = heightRow + x + pad
+
+            local surfaceHeight = tonumber(heights[heightIndex])
+            local localSurfaceY = surfaceHeight - baseWorldY
+
+            if localSurfaceY <= 0 then
+                firstY[column] = 0
+            elseif localSurfaceY > maxY then
+                firstY[column] = maxY + 1
+            else
+                firstY[column] = localSurfaceY
+            end
+
+            dynamicColumns[column] = dynamic[heightIndex]
+            surfaceAtSea[column] = surfaceHeight == seaLevel and 1 or 0
+        end
+    end
+
+    local hasFluids = false
+
+    -- Keep X as the innermost loop for contiguous output writes.
+    for z = 0, height - 1 do
+        local columnRow = z * width
+        local outputSlice = (z + pad) * plane
+
+        for y = 0, maxY do
             local worldY = baseWorldY + y
+            local outputRow = outputSlice + (y + pad) * width + pad
+            local source = worldY == seaLevel
 
-            if worldY <= seaLevel then
-                for x = 0, width - 1 do
-                    local heightIndex =
-                        (z + pad) * width + (x + pad)
+            for x = 0, width - 1 do
+                local column = columnRow + x
 
-                    local heightValue = tonumber(heights[heightIndex])
+                if y >= firstY[column] then
+                    local index = outputRow + x
+                    local capacity = capacities[index]
 
-                    -- Do not fill terrain below its surface.
-                    if worldY >= heightValue then
-                        local index =
-                            ((z + pad) * height + (y + pad)) * width +
-                            (x + pad)
-
+                    if capacity > 0 then
                         -- Preserve the original sea-level slab exception.
                         if not (
-                            slabMask[index] ~= 0 and
-                            worldY == heightValue and
-                            heightValue == seaLevel
+                            source and
+                            surfaceAtSea[column] ~= 0 and
+                            y == firstY[column] and
+                            slabMask[index] ~= 0
                         ) then
-                            local capacity = capacities[index]
+                            local amount = capacity
 
-                            if capacity > 0 then
-                                local source = worldY == seaLevel
-                                local amount = source
-                                    and math.floor(capacity / 2)
-                                    or capacity
+                            if source then
+                                amount = math.floor(capacity / 2)
+                            end
 
-                                if amount > 0 then
-                                    local isDynamic =
-                                        dynamic[heightIndex] ~= 0
+                            if amount > 0 then
+                                local flags = 0
 
-                                    local flags = 0
-
-                                    if source then
-                                        flags = flags + SOURCE_FLAG
-                                    end
-
-                                    if not isDynamic then
-                                        flags = flags + STATIC_FLAG
-                                    end
-
-                                    output[index].amount = amount
-                                    output[index].evaporationTicks = 0
-                                    output[index].type = waterId
-                                    output[index].flags = flags
-                                    output[index].flowTicks = 0
-
-                                    hasFluids = true
+                                if source then
+                                    flags = flags + SOURCE_FLAG
                                 end
+
+                                if dynamicColumns[column] == 0 then
+                                    flags = flags + STATIC_FLAG
+                                end
+
+                                output[index].amount = amount
+                                output[index].evaporationTicks = 0
+                                output[index].type = waterId
+                                output[index].flags = flags
+                                output[index].flowTicks = 0
+
+                                hasFluids = true
                             end
                         end
                     end
