@@ -28,7 +28,7 @@
     path = ""
     scale = [1.0, 1.0, 1.0]
     can_be_cube = true
-    can_be_slab = false
+    can_be_slab = true
     can_be_ramp = false
     can_be_cross = false
     can_be_corner_slope = false
