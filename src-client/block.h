@@ -1,3 +1,5 @@
+#pragma once
+
 #include "commonHeaders.h"
 
 #define BLOCK_UNITS_PER_VOXEL 10
@@ -65,6 +67,7 @@ typedef struct {
     unsigned int reserved : 6;
 } Block;
 
+/* Decoded form. Corners store 2-byte ids, see block_storage.h. */
 _Static_assert(sizeof(Block) == 4,
     "Block must occupy exactly 4 bytes");
 

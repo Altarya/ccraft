@@ -21,7 +21,7 @@ typedef struct {
     uint64_t fluidRevision;
     uint64_t worldEpoch;
 
-    Block *blocks;
+    BlockStore *blocks; /* NULL = all air */
     FluidCell *fluids;
 
     bool fluidOnly;
@@ -76,8 +76,8 @@ typedef struct {
 } TerrainMeshJobs;
 
 bool terrainMeshJobsInit(TerrainMeshJobs *jobs, int workerCount);
-bool terrainMeshJobsSubmitFluid(TerrainMeshJobs *jobs, TerrainMeshCoord coord, uint64_t revision, uint64_t fluidRevision, uint64_t worldEpoch, const Block *blocks, const FluidCell *fluids);
-bool terrainMeshJobsSubmit(TerrainMeshJobs *jobs, TerrainMeshCoord coord, uint64_t revision, uint64_t fluidRevision, uint64_t worldEpoch, const Block *blocks, const FluidCell *fluids, bool highPriority);
+bool terrainMeshJobsSubmitFluid(TerrainMeshJobs *jobs, TerrainMeshCoord coord, uint64_t revision, uint64_t fluidRevision, uint64_t worldEpoch, const BlockStore *blocks, const FluidCell *fluids);
+bool terrainMeshJobsSubmit(TerrainMeshJobs *jobs, TerrainMeshCoord coord, uint64_t revision, uint64_t fluidRevision, uint64_t worldEpoch, const BlockStore *blocks, const FluidCell *fluids, bool highPriority);
 bool terrainMeshJobsPoll(TerrainMeshJobs *jobs, TerrainMeshResult *result);
 void terrainMeshResultDestroy(TerrainMeshResult *result);
 void terrainMeshJobsShutdown(TerrainMeshJobs *jobs);

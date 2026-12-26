@@ -252,9 +252,7 @@ static bool fluidFindCell(
         .y = y,
         .z = z,
         .index = index,
-        .block = corner->blocks
-            ? corner->blocks[index]
-            : voxelBlockCreate(BLOCK_AIR),
+        .block = blockStoreGet(corner->blocks, index),
         .fluid = corner->fluids
             ? corner->fluids[index]
             : (FluidCell){0}
@@ -838,22 +836,13 @@ static bool fluidSetBlock(
     if (!corner || index >= CORNER_PADDED_VOLUME)
         return false;
 
-    if (block.type != BLOCK_AIR &&
-        !voxelCornerEnsureBlockStorage(corner)) {
-        return false;
-    }
-
-    if (!corner->blocks && block.type == BLOCK_AIR)
-        return true;
-
-    Block previous = corner->blocks
-        ? corner->blocks[index]
-        : voxelBlockCreate(BLOCK_AIR);
+    Block previous = blockStoreGet(corner->blocks, index);
 
     if (SDL_memcmp(&previous, &block, sizeof(Block)) == 0)
         return true;
 
-    corner->blocks[index] = block;
+    if (!blockStoreSet(&corner->blocks, index, block))
+        return false;
 
     corner->dirty = true;
     corner->collisionDirty = true;
@@ -861,7 +850,8 @@ static bool fluidSetBlock(
 
     ++corner->blockRevision;
 
-    voxelCornerReleaseIfEmpty(corner);
+    if (!corner->blocks)
+        corner->hasBlocks = false;
 
     return true;
 }

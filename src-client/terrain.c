@@ -220,7 +220,7 @@ typedef struct {
 typedef struct {
     TerrainCoord coord;
 
-    Block *blocks;
+    BlockStore *blocks;
     FluidCell *fluids;
     VoxelMesh mesh;
     VoxelMesh fluidMesh;
@@ -702,7 +702,7 @@ static void terrainFreeResult(TerrainResult *result)
     if (!result)
         return;
 
-    SDL_free(result->blocks);
+    blockStoreDestroy(result->blocks);
     SDL_free(result->fluids);
 
     voxelMeshDestroy(&result->mesh);
@@ -3358,7 +3358,8 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
 
         result.coord = job.coord;
 
-        result.blocks = SDL_calloc(
+        /* Dense scratch copy; only the compact form is kept. */
+        Block *blocks = SDL_calloc(
             CORNER_PADDED_VOLUME,
             sizeof(Block)
         );
@@ -3368,10 +3369,10 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
             sizeof(FluidCell)
         );
 
-        if (result.blocks && result.fluids) {
+        if (blocks && result.fluids) {
             result.hasBlocks = generateTerrainBlocks(
                 context,
-                result.blocks,
+                blocks,
                 result.fluids,
                 job.coord.x,
                 job.coord.y,
@@ -3381,24 +3382,32 @@ static int SDLCALL terrainWorkerThread(void *userdata) {
 
             if (result.hasBlocks) {
                 bool blockMeshReady = voxelBuildMeshFromBlocks(
-                    result.blocks,
+                    blocks,
                     &result.mesh,
                     true
                 );
 
                 bool fluidMeshReady = blockMeshReady &&
                     voxelBuildFluidMeshFromBlocksAndFluids(
-                        result.blocks,
+                        blocks,
                         result.fluids,
                         &result.fluidMesh
                     );
 
                 result.meshReady = blockMeshReady && fluidMeshReady;
+
+                if (!blockStoreEncode(blocks, &result.blocks)) {
+                    /* Keep the coord so it stops being pending. */
+                    SDL_free(result.fluids);
+                    result.fluids = NULL;
+                }
             }
         }
         else {
             terrainFreeResult(&result);
         }
+
+        SDL_free(blocks);
 
         SDL_LockMutex(workers->mutex);
 
@@ -4649,7 +4658,7 @@ static void applyTerrainResult(TerrainResult *result)
     if (!created && (corner->hasBlocks || corner->hasFluids))
         return;
 
-    SDL_free(corner->blocks);
+    blockStoreDestroy(corner->blocks);
     SDL_free(corner->fluids);
 
     corner->blocks = NULL;
@@ -5567,20 +5576,13 @@ static void refreshTerrainCornerPadding(
                     z + CORNER_PAD
                 );
 
-                Block current = corner->blocks
-                    ? corner->blocks[index]
-                    : voxelBlockCreate(BLOCK_AIR);
+                Block current = blockStoreGet(corner->blocks, index);
 
                 if (SDL_memcmp(&current, &block, sizeof(Block)) != 0) {
-                    if (block.type != BLOCK_AIR) {
-                        if (!voxelCornerEnsureBlockStorage(corner))
-                            return;
-                    }
+                    if (!blockStoreSet(&corner->blocks, index, block))
+                        return;
 
-                    if (corner->blocks) {
-                        corner->blocks[index] = block;
-                        changed = true;
-                    }
+                    changed = true;
                 }
             }
         }
@@ -5597,7 +5599,8 @@ static void refreshTerrainCornerPadding(
         corner->collisionDirty = true;
         ++corner->blockRevision;
     }
-    voxelCornerReleaseIfEmpty(corner);
+    if (!corner->blocks)
+        corner->hasBlocks = false;
 }
 
 /*
@@ -5649,10 +5652,11 @@ static void refreshTerrainCornerNeighborPadding(
 
                 Block block = voxelBlockCreate(BLOCK_AIR);
 
-                if (sourceCorner && sourceCorner->blocks) {
-                    block = sourceCorner->blocks[
+                if (sourceCorner) {
+                    block = blockStoreGet(
+                        sourceCorner->blocks,
                         CORNER_BLOCK_INDEX(sx, sy, sz)
-                    ];
+                    );
                 }
 
                 size_t targetIndex = CORNER_INDEX(
@@ -5661,20 +5665,16 @@ static void refreshTerrainCornerNeighborPadding(
                     tz + CORNER_PAD
                 );
 
-                Block current = targetCorner->blocks
-                    ? targetCorner->blocks[targetIndex]
-                    : voxelBlockCreate(BLOCK_AIR);
+                Block current =
+                    blockStoreGet(targetCorner->blocks, targetIndex);
 
                 if (SDL_memcmp(&current, &block, sizeof(Block)) != 0) {
-                    if (block.type != BLOCK_AIR) {
-                        if (!voxelCornerEnsureBlockStorage(targetCorner))
-                            return;
+                    if (!blockStoreSet(
+                        &targetCorner->blocks, targetIndex, block)) {
+                        return;
                     }
 
-                    if (targetCorner->blocks) {
-                        targetCorner->blocks[targetIndex] = block;
-                        changed = true;
-                    }
+                    changed = true;
                 }
 
                                 FluidCell fluid = {0};
@@ -5724,7 +5724,8 @@ static void refreshTerrainCornerNeighborPadding(
         targetCorner->collisionDirty = true;
         ++targetCorner->blockRevision;
     }
-    voxelCornerReleaseIfEmpty(targetCorner);
+    if (!targetCorner->blocks)
+        targetCorner->hasBlocks = false;
 }
 
 static void refreshTerrainCornerNeighborhood(
@@ -5866,9 +5867,10 @@ static bool terrainCornerHasBlocks(const Corner *corner)
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
             for (int x = 0; x < CORNER_SIZE; ++x) {
-                if (corner->blocks[
+                if (blockStoreGet(
+                    corner->blocks,
                     CORNER_BLOCK_INDEX(x, y, z)
-                ].type != BLOCK_AIR) {
+                ).type != BLOCK_AIR) {
                     return true;
                 }
             }
@@ -6116,9 +6118,7 @@ bool terrainSetBlock(
         localZ
     );
 
-    Block current = target->blocks
-        ? target->blocks[index]
-        : voxelBlockCreate(BLOCK_AIR);
+    Block current = blockStoreGet(target->blocks, index);
 
     if (block.type == BLOCK_AIR) {
         if (current.type == BLOCK_AIR)
@@ -6127,12 +6127,10 @@ bool terrainSetBlock(
     else {
         if (current.type != BLOCK_AIR)
             return false;
-
-        if (!voxelCornerEnsureBlockStorage(target))
-            return false;
     }
 
-    target->blocks[index] = block;
+    if (!blockStoreSet(&target->blocks, index, block))
+        return false;
 
     target->dirty = true;
     target->collisionDirty = true;
@@ -6146,7 +6144,8 @@ bool terrainSetBlock(
     );
 
     target->hasBlocks = terrainCornerHasBlocks(target);
-    voxelCornerReleaseIfEmpty(target);
+    if (!target->blocks)
+        target->hasBlocks = false;
 
     fluidSimulationWakeBlock(
         &theWorld,
@@ -6207,9 +6206,7 @@ bool terrainSetFluid(
         localZ
     );
 
-    Block block = target->blocks
-        ? target->blocks[index]
-        : voxelBlockCreate(BLOCK_AIR);
+    Block block = blockStoreGet(target->blocks, index);
 
     /*
      * Respect the actual geometry's available fluid capacity.

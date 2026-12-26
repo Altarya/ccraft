@@ -53,7 +53,7 @@ void voxelCornerDestroy(Corner *corner)
     rendererDestroyMesh(&corner->translucentGpuMesh);
     rendererDestroyMesh(&corner->fluidGpuMesh);
     voxelMeshDestroy(&corner->mesh);
-    SDL_free(corner->blocks);
+    blockStoreDestroy(corner->blocks);
     SDL_free(corner->fluids);
 
     corner->blocks = NULL;
@@ -69,14 +69,25 @@ bool voxelRebuildCorner(Corner *corner)
 
     VoxelMesh generated = {0};
 
-    if (!voxelBuildMeshFromBlocksAndFluids(
-        corner->blocks,
+    Block *blocks = SDL_malloc(CORNER_PADDED_VOLUME * sizeof(Block));
+
+    if (!blocks)
+        return false;
+
+    blockStoreDecode(corner->blocks, blocks);
+
+    const bool built = voxelBuildMeshFromBlocksAndFluids(
+        blocks,
         corner->fluids,
         &generated,
         true
-    )) {
+    );
+
+    SDL_free(blocks);
+
+    if (!built)
         return false;
-    }
+
     GPUMesh generatedOpaqueGPU = {0};
     GPUMesh generatedTranslucentGPU = {0};
 
@@ -191,37 +202,6 @@ bool voxelRebuildCornerCollision(Corner *corner, b3Pos worldPosition)
     corner->collisionDirty = false;
 
     return true;
-}
-
-bool voxelCornerEnsureBlockStorage(Corner *corner)
-{
-    if (!corner)
-        return false;
-
-    if (corner->blocks)
-        return true;
-
-    corner->blocks = SDL_calloc(
-        CORNER_PADDED_VOLUME,
-        sizeof(Block)
-    );
-
-    return corner->blocks != NULL;
-}
-
-void voxelCornerReleaseIfEmpty(Corner *corner)
-{
-    if (!corner || !corner->blocks)
-        return;
-
-    for (size_t i = 0; i < CORNER_PADDED_VOLUME; ++i) {
-        if (corner->blocks[i].type != BLOCK_AIR)
-            return;
-    }
-
-    SDL_free(corner->blocks);
-    corner->blocks = NULL;
-    corner->hasBlocks = false;
 }
 
 

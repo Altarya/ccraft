@@ -6,7 +6,7 @@ static void freeJob(TerrainMeshJob *job)
     if (!job)
         return;
 
-    SDL_free(job->blocks);
+    blockStoreDestroy(job->blocks);
     SDL_free(job->fluids);
 
     SDL_memset(job, 0, sizeof(*job));
@@ -95,18 +95,13 @@ static bool enqueueBackgroundCollision(
     TerrainMeshJobs *jobs,
     const TerrainMeshJob *source
 ) {
-    if (!jobs || !source || !source->blocks)
+    if (!jobs || !source)
         return false;
 
-    const size_t snapshotSize =
-        CORNER_PADDED_VOLUME * sizeof(Block);
+    BlockStore *snapshot = NULL;
 
-    Block *snapshot = SDL_malloc(snapshotSize);
-
-    if (!snapshot)
+    if (!blockStoreClone(source->blocks, &snapshot))
         return false;
-
-    SDL_memcpy(snapshot, source->blocks, snapshotSize);
 
     TerrainMeshJob job = {
         .coord = source->coord,
@@ -198,11 +193,15 @@ static int SDLCALL terrainMeshWorker(void *userdata)
 
         result.fluidOnly = job.fluidOnly;
 
-        if (job.blocks) {
+        Block *blocks = SDL_malloc(CORNER_PADDED_VOLUME * sizeof(Block));
+
+        if (blocks) {
+            blockStoreDecode(job.blocks, blocks);
+
             if (job.fluidOnly) {
                 result.success =
                     voxelBuildFluidMeshFromBlocksAndFluids(
-                        job.blocks,
+                        blocks,
                         job.fluids,
                         &result.mesh
                     );
@@ -210,7 +209,7 @@ static int SDLCALL terrainMeshWorker(void *userdata)
             else {
                 result.success =
                     voxelBuildMeshFromBlocks(
-                        job.blocks,
+                        blocks,
                         &result.mesh,
                         false
                     );
@@ -218,6 +217,8 @@ static int SDLCALL terrainMeshWorker(void *userdata)
                 if (result.success && !job.collisionQueued)
                     enqueueBackgroundCollision(jobs, &job);
             }
+
+            SDL_free(blocks);
         }
 
         bool published = publishResult(jobs, &result);
@@ -283,11 +284,17 @@ static int SDLCALL terrainCollisionWorker(void *userdata)
             .collisionOnly = true
         };
 
-        if (job.blocks) {
+        Block *blocks = SDL_malloc(CORNER_PADDED_VOLUME * sizeof(Block));
+
+        if (blocks) {
+            blockStoreDecode(job.blocks, blocks);
+
             result.success = voxelBuildCollisionFromBlocks(
-                job.blocks,
+                blocks,
                 &result.mesh
             );
+
+            SDL_free(blocks);
         }
 
         freeJob(&job);
@@ -442,7 +449,7 @@ bool terrainMeshJobsSubmit(
     uint64_t revision,
     uint64_t fluidRevision,
     uint64_t worldEpoch,
-    const Block *blocks,
+    const BlockStore *blocks,
     const FluidCell *fluids,
     bool highPriority
 ) {
@@ -452,32 +459,14 @@ bool terrainMeshJobsSubmit(
     if (!jobs || !jobs->initialized)
         return false;
 
-    const size_t blockBytes =
-        CORNER_PADDED_VOLUME * sizeof(Block);
+    BlockStore *renderBlocks = NULL;
+    BlockStore *collisionBlocks = NULL;
 
-    Block *renderBlocks = blocks
-        ? SDL_malloc(blockBytes)
-        : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
-
-    Block *collisionBlocks = NULL;
-
-    if (!renderBlocks)
+    if (!blockStoreClone(blocks, &renderBlocks))
         goto fail;
 
-    if (blocks)
-        SDL_memcpy(renderBlocks, blocks, blockBytes);
-
-    if (highPriority) {
-        collisionBlocks = SDL_malloc(blockBytes);
-
-        if (!collisionBlocks)
-            goto fail;
-
-        if (blocks)
-            SDL_memcpy(collisionBlocks, blocks, blockBytes);
-        else
-            SDL_memset(collisionBlocks, 0, blockBytes);
-    }
+    if (highPriority && !blockStoreClone(blocks, &collisionBlocks))
+        goto fail;
 
     SDL_LockMutex(jobs->mutex);
 
@@ -558,8 +547,8 @@ bool terrainMeshJobsSubmit(
     return true;
 
 fail:
-    SDL_free(renderBlocks);
-    SDL_free(collisionBlocks);
+    blockStoreDestroy(renderBlocks);
+    blockStoreDestroy(collisionBlocks);
 
     return false;
 }
@@ -570,34 +559,29 @@ bool terrainMeshJobsSubmitFluid(
     uint64_t revision,
     uint64_t fluidRevision,
     uint64_t worldEpoch,
-    const Block *blocks,
+    const BlockStore *blocks,
     const FluidCell *fluids
 ) {
     if (!jobs || !jobs->initialized)
         return false;
 
-    const size_t blockBytes =
-        CORNER_PADDED_VOLUME * sizeof(Block);
-
     const size_t fluidBytes =
         CORNER_PADDED_VOLUME * sizeof(FluidCell);
 
-    Block *blockCopy = blocks
-        ? SDL_malloc(blockBytes)
-        : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(Block));
+    BlockStore *blockCopy = NULL;
+
+    if (!blockStoreClone(blocks, &blockCopy))
+        return false;
 
     FluidCell *fluidCopy = fluids
         ? SDL_malloc(fluidBytes)
         : SDL_calloc(CORNER_PADDED_VOLUME, sizeof(FluidCell));
 
-    if (!blockCopy || !fluidCopy) {
-        SDL_free(blockCopy);
+    if (!fluidCopy) {
+        blockStoreDestroy(blockCopy);
         SDL_free(fluidCopy);
         return false;
     }
-
-    if (blocks)
-        SDL_memcpy(blockCopy, blocks, blockBytes);
 
     if (fluids)
         SDL_memcpy(fluidCopy, fluids, fluidBytes);
@@ -610,7 +594,7 @@ bool terrainMeshJobsSubmitFluid(
     ) {
         SDL_UnlockMutex(jobs->mutex);
 
-        SDL_free(blockCopy);
+        blockStoreDestroy(blockCopy);
         SDL_free(fluidCopy);
 
         return false;

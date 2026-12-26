@@ -125,9 +125,10 @@ Block voxelDistrictGetBlock(
     int blockY = (int)(y % CORNER_SIZE);
     int blockZ = (int)(z % CORNER_SIZE);
 
-    if (!corner->blocks) return voxelBlockCreate(BLOCK_AIR);
-
-    return corner->blocks[CORNER_BLOCK_INDEX(blockX, blockY, blockZ)];
+    return blockStoreGet(
+        corner->blocks,
+        CORNER_BLOCK_INDEX(blockX, blockY, blockZ)
+    );
 }
 
 bool voxelDistrictRemoveCorner(
