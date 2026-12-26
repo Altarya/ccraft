@@ -40,7 +40,7 @@ void playerControllerInit(void)
 
     affineTrans = true;
     pixelationMode = true;
-    vertexJitter = false;
+    vertexJitter = true;
 
     rendererSetAffineTextureMapping(affineTrans);
     rendererSetUVPixelation(pixelationMode);

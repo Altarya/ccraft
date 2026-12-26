@@ -42,7 +42,7 @@ void main()
         float facing = abs(dot(
             normalize(cameraPos - worldPosition.xyz), a_normal));
 
-        float amount = 1.5 * pixelSize / max(facing, 0.25);
+        float amount = 1.1 * pixelSize / max(facing, 0.5);
 
         clipPosition = mul(
             u_modelViewProj,
