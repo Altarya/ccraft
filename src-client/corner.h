@@ -57,6 +57,8 @@ typedef struct {
 
     bool occlusionQuerySubmitted;
     bool occlusionQueryVisible;
+
+    uint8_t occlusionInvisibleFrames;
 } Corner;
 
 Corner *voxelCornerInit(void);

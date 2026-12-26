@@ -15,6 +15,30 @@
 // Rendering helpers
 // --------------------------------------------------
 
+typedef struct {
+    District *district;
+    Corner *corner;
+
+    vec3 position;
+    float distanceSquared;
+} CornerRenderItem;
+
+static int compareCornerRenderItems(
+    const void *a,
+    const void *b
+) {
+    const CornerRenderItem *left = a;
+    const CornerRenderItem *right = b;
+
+    if (left->distanceSquared < right->distanceSquared)
+        return -1;
+
+    if (left->distanceSquared > right->distanceSquared)
+        return 1;
+
+    return 0;
+}
+
 static const int visibilityOppositeFace[6] = {
     1, 0, 3, 2, 5, 4
 };
@@ -444,32 +468,43 @@ static void worldRendererPollOcclusionQueries(void)
             if (!corner)
                 continue;
 
-            if (
-                corner->occlusionQuery.idx == UINT16_MAX ||
-                !corner->occlusionQuerySubmitted
-            ) {
+            if (corner->occlusionQuery.idx == UINT16_MAX) {
                 corner->occlusionQueryVisible = true;
+                corner->occlusionInvisibleFrames = 0;
                 continue;
             }
 
-            const bgfx_occlusion_query_result_t result =
+            if (!corner->occlusionQuerySubmitted)
+                continue;
+
+            bgfx_occlusion_query_result_t result =
                 bgfx_get_result(corner->occlusionQuery, NULL);
 
             /*
-             * An unavailable result must never hide geometry.
-             *
-             * Keep the query pending until BGFX provides its
-             * result instead of reusing its handle prematurely.
+             * Keep the previous visibility while waiting.
+             * Do not turn pending queries into visible corners.
              */
-            if (result == BGFX_OCCLUSION_QUERY_RESULT_NORESULT) {
-                corner->occlusionQueryVisible = true;
+            if (result == BGFX_OCCLUSION_QUERY_RESULT_NORESULT)
                 continue;
-            }
 
             corner->occlusionQuerySubmitted = false;
 
-            corner->occlusionQueryVisible =
-                result != BGFX_OCCLUSION_QUERY_RESULT_INVISIBLE;
+            if (result == BGFX_OCCLUSION_QUERY_RESULT_VISIBLE) {
+                corner->occlusionInvisibleFrames = 0;
+                corner->occlusionQueryVisible = true;
+            }
+            else {
+                /*
+                 * Require two consecutive invisible results.
+                 * This prevents a single stale result from making
+                 * corners disappear while the camera is moving.
+                 */
+                if (corner->occlusionInvisibleFrames < 2)
+                    corner->occlusionInvisibleFrames++;
+
+                corner->occlusionQueryVisible =
+                    corner->occlusionInvisibleFrames < 2;
+            }
         }
     }
 }
@@ -513,19 +548,15 @@ static bool worldRendererSubmitCornerOcclusionQuery(
         cornerZ == cameraZ
     ) {
         corner->occlusionQueryVisible = true;
+        corner->occlusionInvisibleFrames = 0;
         return true;
     }
 
-    /*
-     * If the previous query is still pending, keep rendering.
-     * We never stall the CPU waiting for the GPU.
-     */
     if (corner->occlusionQuerySubmitted)
-        return true;
+        return corner->occlusionQueryVisible;
 
     if (corner->occlusionQuery.idx == UINT16_MAX) {
-        corner->occlusionQuery =
-            bgfx_create_occlusion_query();
+        corner->occlusionQuery = bgfx_create_occlusion_query();
 
         if (corner->occlusionQuery.idx == UINT16_MAX) {
             corner->occlusionQueryVisible = true;
@@ -579,6 +610,208 @@ static bool worldRendererSubmitCornerOcclusionQuery(
     corner->occlusionQuerySubmitted = true;
 
     return corner->occlusionQueryVisible;
+}
+
+static void worldRendererRenderOpaqueCorners(
+    bgfx_view_id_t view,
+    const struct Camera *renderCamera,
+    const vec3 rotation,
+    const vec3 scale
+) {
+    size_t count = 0;
+
+    /*
+     * First count the corners that could contribute geometry.
+     */
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner || !corner->occlusionVisible)
+                continue;
+
+            if (
+                corner->opaqueGpuMesh.indexCount == 0 &&
+                corner->translucentGpuMesh.indexCount == 0 &&
+                corner->fluidGpuMesh.indexCount == 0
+            ) {
+                continue;
+            }
+
+            vec3 position;
+            getCornerWorldPosition(district, corner, position);
+
+            if (!cornerInFrustum(renderCamera, position))
+                continue;
+
+            count++;
+        }
+    }
+
+    if (count == 0)
+        return;
+
+    CornerRenderItem *items = SDL_malloc(
+        count * sizeof(*items)
+    );
+
+    /*
+     * Allocation failure must not make terrain disappear.
+     * Fall back to drawing everything without query culling.
+     */
+    if (!items) {
+        for (c_each(it, DistrictMap, theWorld.districts)) {
+            District *district = it.ref->second;
+
+            for (c_each(cit, CornerMap, district->corners)) {
+                Corner *corner = cit.ref->second;
+
+                if (
+                    !corner ||
+                    !corner->occlusionVisible ||
+                    corner->opaqueGpuMesh.indexCount == 0
+                ) {
+                    continue;
+                }
+
+                vec3 position;
+                getCornerWorldPosition(district, corner, position);
+
+                if (!cornerInFrustum(renderCamera, position))
+                    continue;
+
+                corner->occlusionQueryVisible = true;
+
+                mat4 transform;
+                transformMesh(
+                    transform,
+                    position,
+                    (float*)rotation,
+                    (float*)scale
+                );
+
+                rendererDrawMesh(
+                    &corner->opaqueGpuMesh,
+                    basicProgram,
+                    view,
+                    transform,
+                    voxelAtlasGetTexture()
+                );
+            }
+        }
+
+        return;
+    }
+
+    /*
+     * Collect the renderable corners and calculate their
+     * distance from the camera.
+     */
+    size_t index = 0;
+
+    for (c_each(it, DistrictMap, theWorld.districts)) {
+        District *district = it.ref->second;
+
+        for (c_each(cit, CornerMap, district->corners)) {
+            Corner *corner = cit.ref->second;
+
+            if (!corner || !corner->occlusionVisible)
+                continue;
+
+            if (
+                corner->opaqueGpuMesh.indexCount == 0 &&
+                corner->translucentGpuMesh.indexCount == 0 &&
+                corner->fluidGpuMesh.indexCount == 0
+            ) {
+                continue;
+            }
+
+            vec3 position;
+            getCornerWorldPosition(district, corner, position);
+
+            if (!cornerInFrustum(renderCamera, position))
+                continue;
+
+            CornerRenderItem *item = &items[index++];
+
+            item->district = district;
+            item->corner = corner;
+            glm_vec3_copy(position, item->position);
+
+            const float dx =
+                position[0] + CORNER_SIZE * 0.5f -
+                renderCamera->position[0];
+
+            const float dy =
+                position[1] + CORNER_SIZE * 0.5f -
+                renderCamera->position[1];
+
+            const float dz =
+                position[2] + CORNER_SIZE * 0.5f -
+                renderCamera->position[2];
+
+            item->distanceSquared =
+                dx * dx + dy * dy + dz * dz;
+        }
+    }
+
+    /*
+     * The closest corners must be submitted first.
+     * Their opaque geometry then populates the depth buffer
+     * before queries are issued for farther corners.
+     */
+    qsort(
+        items,
+        index,
+        sizeof(*items),
+        compareCornerRenderItems
+    );
+
+    mat4 transform;
+
+    for (size_t i = 0; i < index; ++i) {
+        CornerRenderItem *item = &items[i];
+
+        Corner *corner = item->corner;
+
+        /*
+         * Query BEFORE drawing this corner's own geometry.
+         * Otherwise its own mesh could occlude its proxy.
+         */
+        if (
+            view == GAME_VIEW &&
+            !worldRendererSubmitCornerOcclusionQuery(
+                item->district,
+                corner,
+                view,
+                renderCamera
+            )
+        ) {
+            continue;
+        }
+
+        if (corner->opaqueGpuMesh.indexCount == 0)
+            continue;
+
+        transformMesh(
+            transform,
+            item->position,
+            (float*)rotation,
+            (float*)scale
+        );
+
+        rendererDrawMesh(
+            &corner->opaqueGpuMesh,
+            basicProgram,
+            view,
+            transform,
+            voxelAtlasGetTexture()
+        );
+    }
+
+    SDL_free(items);
 }
 
 /*
@@ -745,8 +978,6 @@ void worldRendererRender(
     if (view == GAME_VIEW)
         worldRendererPollOcclusionQueries();
 
-    worldRendererUpdateOcclusion(renderCamera);
-
     /* Render moving voxel assemblies. */
     for (c_each(it, AssemblyMap, theWorld.assemblies)) {
         VoxelAssembly *assembly = it.ref->second;
@@ -764,75 +995,12 @@ void worldRendererRender(
     mat4 transform;
 
     /* Opaque geometry. */
-    for (c_each(it, DistrictMap, theWorld.districts)) {
-        District *district = it.ref->second;
-
-        for (c_each(cit, CornerMap, district->corners)) {
-            Corner *corner = cit.ref->second;
-
-            if (!corner || !corner->occlusionVisible)
-                continue;
-
-            /*
-            * Query corners that contain any renderable terrain,
-            * including corners containing only translucent or fluid
-            * geometry.
-            */
-            if (
-                corner->opaqueGpuMesh.indexCount == 0 &&
-                corner->translucentGpuMesh.indexCount == 0 &&
-                corner->fluidGpuMesh.indexCount == 0
-            ) {
-                continue;
-            }
-
-            vec3 position;
-
-            getCornerWorldPosition(
-                district,
-                corner,
-                position
-            );
-
-            if (!cornerInFrustum(renderCamera, position))
-                continue;
-
-            /*
-            * Submit the query before drawing this corner.
-            * Earlier opaque corners can occlude this proxy, but
-            * this corner cannot occlude its own proxy.
-            */
-            if (
-                view == GAME_VIEW &&
-                !worldRendererSubmitCornerOcclusionQuery(
-                    district,
-                    corner,
-                    view,
-                    renderCamera
-                )
-            ) {
-                continue;
-            }
-
-            if (corner->opaqueGpuMesh.indexCount == 0)
-                continue;
-
-            transformMesh(
-                transform,
-                position,
-                rotation,
-                scale
-            );
-
-            rendererDrawMesh(
-                &corner->opaqueGpuMesh,
-                basicProgram,
-                view,
-                transform,
-                voxelAtlasGetTexture()
-            );
-        }
-    }
+    worldRendererRenderOpaqueCorners(
+        view,
+        renderCamera,
+        rotation,
+        scale
+    );
 
     /* Translucent geometry. */
     for (c_each(it, DistrictMap, theWorld.districts)) {
