@@ -5,6 +5,13 @@ project(ccraft VERSION 0.0.1 LANGUAGES C CXX)
 set(CMAKE_INCLUDE_CURRENT_DIR ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+	set(BUILD_DEB_INFO ON)
+endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+if(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+	set(BUILD_DEB_INFO ON)
+endif(CMAKE_BUILD_TYPE STREQUAL "RelWithDebInfo")
+
 #Find all source and header files automatically
 file(GLOB ccraft_client_headers ${CMAKE_SOURCE_DIR}/src-client/*.h)
 file(GLOB ccraft_client_headerscpp ${CMAKE_SOURCE_DIR}/src-client/*.hpp)
@@ -96,7 +103,7 @@ foreach(BGFXITLib ${BGFXITLibs})
 endforeach()
 
 if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-	#set(BUILDWITHBGFXDEBUG ON)
+	set(BUILDWITHBGFXDEBUG ON)
 endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
 
 if(BUILDWITHBGFXDEBUG)
@@ -126,62 +133,57 @@ add_custom_command(TARGET ccraft PRE_BUILD
 ) 
 
 message("Compiling BGFX Shaders...")
-message("Compiling RmlUI Shaders...")
+add_custom_command(TARGET ccraft POST_BUILD
+	COMMAND mkdir -p gl && mkdir -p vulkan
+	WORKING_DIRECTORY ${SHADER_DIR}
+)
 add_custom_command(TARGET ccraft POST_BUILD
 	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_rmlui.glsl -o ./gl/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
-	COMMENT "Compiling RmlUi VERTEX GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
 	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_rmlui.glsl -o ./vulkan/vs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
-	COMMENT "Compiling RmlUi VERTEX Vulkan"
 )
 add_custom_command(TARGET ccraft POST_BUILD
 	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_rmlui.glsl -o ./gl/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
-	COMMENT "Compiling RmlUi FRAGMENT GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
 	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_rmlui.glsl -o ./vulkan/fs_rmlui.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
-	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
 )
 message("Compiling 3D Shaders...")
 add_custom_command(TARGET ccraft POST_BUILD
 	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_3d.glsl -o ./gl/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
-	COMMENT "Compiling RmlUi VERTEX GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
 	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_3d.glsl -o ./vulkan/vs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
-	COMMENT "Compiling RmlUi VERTEX Vulkan"
 )
 add_custom_command(TARGET ccraft POST_BUILD
 	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_3d.glsl -o ./gl/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
-	COMMENT "Compiling RmlUi FRAGMENT GL"
 )
 add_custom_command(TARGET ccraft POST_BUILD
 	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_3d.glsl -o ./vulkan/fs_3d.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
-	COMMENT "Compiling RmlUi FRAGMENT Vulkan"
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_crackfill.glsl -o ./gl/vs_crackfill.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_postprocess.glsl -o ./gl/vs_postprocess.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_crackfill.glsl -o ./vulkan/vs_crackfill.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type vertex --depends -f vs_postprocess.glsl -o ./vulkan/vs_postprocess.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_crackfill.glsl -o ./gl/fs_crackfill.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_postprocess.glsl -o ./gl/fs_postprocess.bin --varyingdef ./varying.def.sc -i ./ -p 440 --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 )
 add_custom_command(TARGET ccraft POST_BUILD
-	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_crackfill.glsl -o ./vulkan/fs_crackfill.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
+	COMMAND ../../deps/bgfx/.build/linux64_clang/bin/shadercDebug --type fragment --depends -f fs_postprocess.glsl -o ./vulkan/fs_postprocess.bin --varyingdef ./varying.def.sc -i ./ -p spirv --platform linux
 	WORKING_DIRECTORY ${SHADER_DIR}
 )
 
@@ -261,9 +263,9 @@ include_directories(${CMAKE_CURRENT_SOURCE_DIR}/deps/cglm/include)
 
 #xxHash
 include_directories("${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/")
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+if(BUILD_DEB_INFO)
 	add_compile_definitions(XXH_DEBUGLEVEL=1)
-endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+endif(BUILD_DEB_INFO)
 add_library(xxhash ${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/xxhash.c ${CMAKE_CURRENT_SOURCE_DIR}/deps/xxHash/xxhash.h)
 target_link_libraries(ccraft PRIVATE xxhash)
 
@@ -293,9 +295,9 @@ endforeach()
 target_link_libraries(ccraft PRIVATE "${CMAKE_BINARY_DIR}/libstc.a")
 
 #RenderDoc
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+if(BUILD_DEB_INFO)
 	target_link_libraries(ccraft PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/resources/libs/librenderdoc.so")
-endif(CMAKE_BUILD_TYPE STREQUAL "Debug")
+endif(BUILD_DEB_INFO)
 
 #OpenAL-soft
 set(SDL3_FOUND TRUE CACHE BOOL "" FORCE)

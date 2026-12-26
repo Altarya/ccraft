@@ -30,12 +30,12 @@ static bgfx_frame_buffer_handle_t sceneBuffer = BGFX_INVALID_HANDLE;
 static uint16_t sceneWidth = 0;
 static uint16_t sceneHeight = 0;
 
-static void crackFillInit(void)
+static void geometryPatchInit(void)
 {
     const char *dir = isVulkan ? "vulkan" : "gl";
     char vsPath[64], fsPath[64];
-    SDL_snprintf(vsPath, sizeof(vsPath), "resources/shaders/%s/vs_crackfill.bin", dir);
-    SDL_snprintf(fsPath, sizeof(fsPath), "resources/shaders/%s/fs_crackfill.bin", dir);
+    SDL_snprintf(vsPath, sizeof(vsPath), "resources/shaders/%s/vs_postprocess.bin", dir);
+    SDL_snprintf(fsPath, sizeof(fsPath), "resources/shaders/%s/fs_postprocess.bin", dir);
 
     bgfx_shader_handle_t vs = loadShader(vsPath);
     bgfx_shader_handle_t fs = loadShader(fsPath);
@@ -61,7 +61,7 @@ static void crackFillInit(void)
         bgfx_copy(corners, sizeof(corners)), &vertexLayout, BGFX_BUFFER_NONE);
 }
 
-static bool crackFillResize(uint16_t width, uint16_t height)
+static bool geometryPatchResize(uint16_t width, uint16_t height)
 {
     if (sceneBuffer.idx != UINT16_MAX) {
         if (width == sceneWidth && height == sceneHeight)
@@ -92,14 +92,14 @@ static bool crackFillResize(uint16_t width, uint16_t height)
     return sceneBuffer.idx != UINT16_MAX;
 }
 
-void rendererCrackFill(uint16_t width, uint16_t height)
+void rendererGeometryPatch(uint16_t width, uint16_t height)
 {
     bgfx_frame_buffer_handle_t backbuffer = BGFX_INVALID_HANDLE;
 
     if (debugWireframeEnabled() || fillProgram.idx == UINT16_MAX ||
-        width == 0 || height == 0 || !crackFillResize(width, height)) {
+        width == 0 || height == 0 || !geometryPatchResize(width, height)) {
         bgfx_set_view_frame_buffer(GAME_VIEW, backbuffer);
-        if (!crackFillResize(width, height)) SDL_Log("Crack fill skipped: program=%u buffer=%u", fillProgram.idx, sceneBuffer.idx);
+        if (!geometryPatchResize(width, height)) SDL_Log("Crack fill skipped: program=%u buffer=%u", fillProgram.idx, sceneBuffer.idx);
         return;
     }
 
@@ -332,7 +332,7 @@ void rendererInit() {
 
     bgfx_vertex_layout_end(&vertexLayout);
 
-    crackFillInit();
+    geometryPatchInit();
 
     create_default_texture();
 }

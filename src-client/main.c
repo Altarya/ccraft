@@ -231,7 +231,7 @@ int main(int32_t _argc, char** _argv) {
                 break;
             }
 
-            rendererCrackFill((uint16_t)width, (uint16_t)height);
+            rendererGeometryPatch((uint16_t)width, (uint16_t)height);
 
             bgfx_touch(GAME_VIEW);
             bgfx_touch(GAME_EFFECTS_VIEW);
