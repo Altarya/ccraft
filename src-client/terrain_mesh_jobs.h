@@ -25,6 +25,7 @@ typedef struct {
     FluidCell *fluids;
 
     bool fluidOnly;
+    bool collisionQueued; /* collision job already submitted */
 } TerrainMeshJob;
 
 typedef struct {

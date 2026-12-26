@@ -2064,7 +2064,8 @@ static void buildGreedySlabTopFaces(
     GeometryBuilder *builder,
     const Block blocks[CORNER_PADDED_VOLUME],
     bool translucentBatch,
-    bool collidableOnly
+    bool collidableOnly,
+    const uint16_t slabOffsets[CORNER_SIZE]
 ) {
     uint8_t mask[CORNER_SIZE * CORNER_SIZE];
 
@@ -2082,6 +2083,9 @@ static void buildGreedySlabTopFaces(
             topOffset <= BLOCK_MAX_DIMENSION;
             ++topOffset
         ) {
+            if (!(slabOffsets[y] & (1u << topOffset)))
+                continue;
+
             memset(mask, 0, sizeof(mask));
             for (int z = 0; z < CORNER_SIZE; ++z) {
                 for (int x = 0; x < CORNER_SIZE; ++x) {
@@ -2342,6 +2346,58 @@ static bool buildPhysicsIndices(Mesh *mesh)
     return true;
 }
 
+typedef struct {
+    bool hasBlocks;
+    bool hasCubes[2];                   /* [translucent] */
+    bool hasSlabs[2];                   /* [translucent] */
+    uint16_t slabOffsets[CORNER_SIZE];  /* bit n: a slab top at offset n */
+} CornerContents;
+
+static CornerContents scanCornerContents(
+    const Block blocks[CORNER_PADDED_VOLUME]
+) {
+    CornerContents contents = {0};
+
+    for (int z = 0; z < CORNER_SIZE; ++z) {
+        for (int y = 0; y < CORNER_SIZE; ++y) {
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                Block block = blocks[CORNER_BLOCK_INDEX(x, y, z)];
+
+                if (block.type == BLOCK_AIR)
+                    continue;
+
+                contents.hasBlocks = true;
+
+                const VoxelMaterial *material =
+                    voxelGetMaterial(block.type);
+
+                if (!material)
+                    continue;
+
+                const int batch = material->translucent ? 1 : 0;
+
+                if (isFullCube(block)) {
+                    contents.hasCubes[batch] = true;
+                }
+                else if (
+                    block.shape == BLOCK_SHAPE_SLAB &&
+                    block.width == BLOCK_MAX_DIMENSION &&
+                    block.depth == BLOCK_MAX_DIMENSION
+                ) {
+                    const unsigned offset = blockIsFlipped(block)
+                        ? BLOCK_MAX_DIMENSION
+                        : block.height;
+
+                    contents.hasSlabs[batch] = true;
+                    contents.slabOffsets[y] |= (uint16_t)(1u << offset);
+                }
+            }
+        }
+    }
+
+    return contents;
+}
+
 static bool voxelBuildMeshInternal(
     const Block blocks[CORNER_PADDED_VOLUME],
     VoxelMesh *out,
@@ -2362,20 +2418,39 @@ static bool voxelBuildMeshInternal(
     GeometryBuilder translucent = { .alpha = 1.0f };
     GeometryBuilder collision = { .alpha = 1.0f };
 
-    if (buildRenderMesh) {
-        buildGreedyCubeFaces(&opaque, blocks, false, false);
-        buildGreedyCubeFaces(&translucent, blocks, true, false);
+    const CornerContents contents = scanCornerContents(blocks);
 
-        buildGreedySlabTopFaces(&opaque, blocks, false, false);
-        buildGreedySlabTopFaces(&translucent, blocks, true, false);
+    if (!contents.hasBlocks)
+        return true;
+
+    /* Cubes first, then slabs, to keep the original vertex order. */
+    for (int batch = 0; batch < 2; ++batch) {
+        if (!contents.hasCubes[batch])
+            continue;
+
+        if (buildRenderMesh) {
+            buildGreedyCubeFaces(
+                batch ? &translucent : &opaque, blocks, batch, false);
+        }
+
+        if (buildCollisionMesh)
+            buildGreedyCubeFaces(&collision, blocks, batch, true);
     }
 
-    if (buildCollisionMesh) {
-        buildGreedyCubeFaces(&collision, blocks, false, true);
-        buildGreedyCubeFaces(&collision, blocks, true, true);
+    for (int batch = 0; batch < 2; ++batch) {
+        if (!contents.hasSlabs[batch])
+            continue;
 
-        buildGreedySlabTopFaces(&collision, blocks, false, true);
-        buildGreedySlabTopFaces(&collision, blocks, true, true);
+        if (buildRenderMesh) {
+            buildGreedySlabTopFaces(
+                batch ? &translucent : &opaque,
+                blocks, batch, false, contents.slabOffsets);
+        }
+
+        if (buildCollisionMesh) {
+            buildGreedySlabTopFaces(
+                &collision, blocks, batch, true, contents.slabOffsets);
+        }
     }
 
     if (

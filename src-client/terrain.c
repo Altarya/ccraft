@@ -5285,8 +5285,8 @@ static void unloadDistantTerrainCorners(
                     localZ
                 )) {
                     /*
-                     * The removed corner must now be treated
-                     * as air by the padding of its neighbours.
+                     * Neighbours keep their padding; this only
+                     * requeues any pending neighbour work.
                      */
                     refreshTerrainCornerNeighborhood(
                         globalX,
@@ -5547,6 +5547,14 @@ static void refreshTerrainCornerPadding(
                     continue;
                 }
 
+                if (!findTerrainCorner((TerrainCoord) {
+                    .x = globalCornerX + (x < 0 ? -1 : x >= CORNER_SIZE),
+                    .y = globalCornerY + (y < 0 ? -1 : y >= CORNER_SIZE),
+                    .z = globalCornerZ + (z < 0 ? -1 : z >= CORNER_SIZE)
+                })) {
+                    continue;
+                }
+
                 Block block = terrainGetBlock(
                     globalCornerX * CORNER_SIZE + x,
                     globalCornerY * CORNER_SIZE + y,
@@ -5596,8 +5604,8 @@ static void refreshTerrainCornerPadding(
  * Copies the portion of sourceCorner that touches targetCorner
  * into targetCorner's one-block padding.
  *
- * A missing sourceCorner represents unloaded space and therefore
- * contributes AIR.
+ * A missing sourceCorner represents unloaded space and leaves
+ * the padding unchanged.
  */
 static void refreshTerrainCornerNeighborPadding(
     Corner *targetCorner,
@@ -5606,7 +5614,8 @@ static void refreshTerrainCornerNeighborPadding(
     int dy,
     int dz
 ) {
-    if (!targetCorner)
+    /* An unloaded source keeps the target's last known padding. */
+    if (!targetCorner || !sourceCorner)
         return;
 
     bool changed = false;
@@ -5614,9 +5623,6 @@ static void refreshTerrainCornerNeighborPadding(
     /*
      * dx/dy/dz describe the source's position relative to
      * the target corner.
-     *
-     * Negative: source is on the negative side of target.
-     * Positive: source is on the positive side of target.
      */
     int targetX = dx < 0 ? -1 : CORNER_SIZE;
     int targetY = dy < 0 ? -1 : CORNER_SIZE;

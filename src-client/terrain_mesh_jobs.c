@@ -1,8 +1,5 @@
 #include "terrain_mesh_jobs.h"
-
 #include "voxel_geometry.h"
-
-#include <string.h>
 
 static void freeJob(TerrainMeshJob *job)
 {
@@ -218,7 +215,7 @@ static int SDLCALL terrainMeshWorker(void *userdata)
                         false
                     );
 
-                if (result.success)
+                if (result.success && !job.collisionQueued)
                     enqueueBackgroundCollision(jobs, &job);
             }
         }
@@ -503,7 +500,8 @@ bool terrainMeshJobsSubmit(
         .worldEpoch = worldEpoch,
         .blocks = renderBlocks,
         .fluids = NULL,
-        .fluidOnly = false
+        .fluidOnly = false,
+        .collisionQueued = highPriority
     };
 
     if (!pushJob(
