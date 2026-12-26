@@ -295,6 +295,149 @@ struct TerrainWorkers {
     bool initialized;
 };
 
+/*
+ * Recursively convert a tomlc17 value into a Lua value.
+ */
+static bool terrainLuaPushTomlValue(
+    lua_State *L,
+    toml_datum_t value
+) {
+    if (!L)
+        return false;
+
+    switch (value.type) {
+        case TOML_DATE:
+        case TOML_TIME:
+        case TOML_DATETIME:
+        case TOML_DATETIMETZ: {
+            const bool hasDate =
+                value.type != TOML_TIME;
+
+            const bool hasTime =
+                value.type != TOML_DATE;
+
+            lua_createtable(L, 0, 8);
+
+            const char *kind =
+                value.type == TOML_DATE ? "date" :
+                value.type == TOML_TIME ? "time" :
+                value.type == TOML_DATETIME ? "datetime" :
+                "datetime_tz";
+
+            lua_pushstring(L, kind);
+            lua_setfield(L, -2, "kind");
+
+            if (hasDate) {
+                lua_pushinteger(L, value.u.ts.year);
+                lua_setfield(L, -2, "year");
+
+                lua_pushinteger(L, value.u.ts.month);
+                lua_setfield(L, -2, "month");
+
+                lua_pushinteger(L, value.u.ts.day);
+                lua_setfield(L, -2, "day");
+            }
+
+            if (hasTime) {
+                lua_pushinteger(L, value.u.ts.hour);
+                lua_setfield(L, -2, "hour");
+
+                lua_pushinteger(L, value.u.ts.minute);
+                lua_setfield(L, -2, "minute");
+
+                lua_pushinteger(L, value.u.ts.second);
+                lua_setfield(L, -2, "second");
+
+                lua_pushinteger(L, value.u.ts.usec);
+                lua_setfield(L, -2, "microsecond");
+            }
+
+            if (value.type == TOML_DATETIMETZ) {
+                lua_pushinteger(L, value.u.ts.tz);
+                lua_setfield(
+                    L,
+                    -2,
+                    "timezone_offset_minutes"
+                );
+            }
+
+            return true;
+        }
+        case TOML_STRING:
+            lua_pushstring(L, value.u.s);
+            return true;
+
+        case TOML_INT64:
+            lua_pushinteger(L, (lua_Integer)value.u.int64);
+            return true;
+
+        case TOML_FP64:
+            lua_pushnumber(L, (lua_Number)value.u.fp64);
+            return true;
+
+        case TOML_BOOLEAN:
+            lua_pushboolean(L, value.u.boolean);
+            return true;
+
+        case TOML_ARRAY: {
+            const int32_t count = value.u.arr.size;
+
+            if (count < 0)
+                return false;
+
+            lua_createtable(L, count, 0);
+
+            for (int32_t i = 0; i < count; ++i) {
+                if (!terrainLuaPushTomlValue(
+                    L,
+                    value.u.arr.elem[i]
+                )) {
+                    return false;
+                }
+
+                lua_rawseti(L, -2, (lua_Integer)i + 1);
+            }
+
+            return true;
+        }
+
+        case TOML_TABLE: {
+            const int32_t count = value.u.tab.size;
+
+            if (count < 0)
+                return false;
+
+            lua_createtable(L, 0, count);
+
+            for (int32_t i = 0; i < count; ++i) {
+                const char *key = value.u.tab.key[i];
+
+                if (!key)
+                    return false;
+
+                if (!terrainLuaPushTomlValue(
+                    L,
+                    value.u.tab.value[i]
+                )) {
+                    return false;
+                }
+
+                lua_setfield(L, -2, key);
+            }
+
+            return true;
+        }
+
+        default:
+            SDL_Log(
+                "Unsupported TOML value type %d in terrain definition.",
+                (int)value.type
+            );
+
+            return false;
+    }
+}
+
 static bool terrainLuaRegisterDefinitions(
     TerrainWorkerContext *context
 ) {
@@ -310,22 +453,35 @@ static bool terrainLuaRegisterDefinitions(
     lua_State *L = context->generatorLua;
     const int stackBase = lua_gettop(L);
 
-    /*
-     * Transfer the parsed definitions to Lua.
-     */
     lua_newtable(L);
 
-    /* Block definitions. */
-    lua_newtable(L);
+    /*
+     * Block definitions.
+     */
+    lua_createtable(
+        L,
+        (int)registry->blockCount,
+        0
+    );
 
     for (size_t i = 0; i < registry->blockCount; ++i) {
         const ContentDefinition *definition =
             &registry->blocks[i];
 
-        if (!definition->name)
+        if (
+            !definition->name ||
+            !terrainLuaPushTomlValue(
+                L,
+                definition->document.toptab
+            )
+        ) {
             goto fail;
+        }
 
-        lua_newtable(L);
+        /*
+         * The complete TOML document is now on the stack.
+         * Add runtime metadata without modifying the TOML.
+         */
 
         lua_pushstring(L, definition->name);
         lua_setfield(L, -2, "name");
@@ -333,46 +489,51 @@ static bool terrainLuaRegisterDefinitions(
         lua_pushinteger(L, definition->id);
         lua_setfield(L, -2, "id");
 
-        toml_datum_t model = toml_get(
-            definition->document.toptab,
-            "model"
-        );
-
-        toml_datum_t canBeSlab = toml_get(
-            model,
-            "can_be_slab"
-        );
-
-        lua_pushboolean(
+        lua_pushstring(
             L,
-            canBeSlab.type == TOML_BOOLEAN &&
-            canBeSlab.u.boolean
+            definition->path ? definition->path : ""
         );
-
-        lua_setfield(L, -2, "can_be_slab");
+        lua_setfield(L, -2, "resource_path");
 
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
 
     lua_setfield(L, -2, "blocks");
 
-    /* Fluid definitions. */
-    lua_newtable(L);
+    /*
+     * Fluid definitions.
+     */
+    lua_createtable(
+        L,
+        (int)registry->fluidCount,
+        0
+    );
 
     for (size_t i = 0; i < registry->fluidCount; ++i) {
         const ContentDefinition *definition =
             &registry->fluids[i];
 
-        if (!definition->name)
+        if (
+            !definition->name ||
+            !terrainLuaPushTomlValue(
+                L,
+                definition->document.toptab
+            )
+        ) {
             goto fail;
-
-        lua_newtable(L);
+        }
 
         lua_pushstring(L, definition->name);
         lua_setfield(L, -2, "name");
 
         lua_pushinteger(L, definition->id);
         lua_setfield(L, -2, "id");
+
+        lua_pushstring(
+            L,
+            definition->path ? definition->path : ""
+        );
+        lua_setfield(L, -2, "resource_path");
 
         lua_rawseti(L, -2, (lua_Integer)i + 1);
     }
@@ -387,7 +548,7 @@ fail:
     lua_settop(L, stackBase);
 
     SDL_Log(
-        "Failed to transfer voxel definitions to terrain worker %d.",
+        "Failed to transfer complete voxel definitions to terrain worker %d.",
         context->index
     );
 

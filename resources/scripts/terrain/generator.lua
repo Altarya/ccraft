@@ -17,31 +17,55 @@ local function buildRegistry(input)
     local registry = {
         blocks = {},
         fluids = {},
+
+        blockDefinitions = {},
+        blockDefinitionsById = {},
+
+        fluidDefinitions = {},
+        fluidDefinitionsById = {},
+
         collidable = {}
     }
 
     for _, definition in ipairs(input.blocks) do
         assert(type(definition.name) == "string",
             "Block definition has no valid name")
+
         assert(type(definition.id) == "number",
             "Block definition has no valid ID")
+
         assert(registry.blocks[definition.name] == nil,
             "Duplicate block definition: " .. definition.name)
 
+        local properties = assert(
+            definition.properties,
+            "Block definition has no properties table: "
+                .. definition.name
+        )
+
         registry.blocks[definition.name] = definition.id
+
+        registry.blockDefinitions[definition.name] = definition
+        registry.blockDefinitionsById[definition.id] = definition
+
         registry.collidable[definition.id] =
-            definition.collidable == true
+            properties.collidable == true
     end
 
     for _, definition in ipairs(input.fluids) do
         assert(type(definition.name) == "string",
             "Fluid definition has no valid name")
+
         assert(type(definition.id) == "number",
             "Fluid definition has no valid ID")
+
         assert(registry.fluids[definition.name] == nil,
             "Duplicate fluid definition: " .. definition.name)
 
         registry.fluids[definition.name] = definition.id
+
+        registry.fluidDefinitions[definition.name] = definition
+        registry.fluidDefinitionsById[definition.id] = definition
     end
 
     assert(registry.blocks["ccraft:air"] == 0,
