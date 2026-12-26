@@ -48,7 +48,7 @@ typedef struct {
     bool hasBlocks;
     bool hasFluids;
 
-    uint8_t visibilityOpenFaces;
+    uint8_t visibilityConnections[6];
     bool visibilityCacheValid;
 
     bool occlusionVisible;

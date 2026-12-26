@@ -3,14 +3,25 @@
 #include "window.h"
 
 enum {
-    CORNER_FACE_NEG_X = 1u << 0,
-    CORNER_FACE_POS_X = 1u << 1,
-    CORNER_FACE_NEG_Y = 1u << 2,
-    CORNER_FACE_POS_Y = 1u << 3,
-    CORNER_FACE_NEG_Z = 1u << 4,
-    CORNER_FACE_POS_Z = 1u << 5,
+    CORNER_FACE_NEG_X = 0,
+    CORNER_FACE_POS_X,
+    CORNER_FACE_NEG_Y,
+    CORNER_FACE_POS_Y,
+    CORNER_FACE_NEG_Z,
+    CORNER_FACE_POS_Z,
+    CORNER_FACE_COUNT
+};
 
-    CORNER_FACE_ALL = (1u << 6) - 1u
+#define CORNER_FACE_BIT(face) ((uint8_t)(1u << (face)))
+#define CORNER_FACE_ALL ((uint8_t)((1u << CORNER_FACE_COUNT) - 1u))
+
+static const int cornerVisibilityOppositeFace[6] = {
+    CORNER_FACE_POS_X,
+    CORNER_FACE_NEG_X,
+    CORNER_FACE_POS_Y,
+    CORNER_FACE_NEG_Y,
+    CORNER_FACE_POS_Z,
+    CORNER_FACE_NEG_Z
 };
 
 static bool cornerBlockPassable(Block block)
@@ -19,9 +30,8 @@ static bool cornerBlockPassable(Block block)
         return true;
 
     /*
-     * Only a full, opaque cube completely seals a visibility
-     * path. Slabs, ramps, glass, leaves, and other partial or
-     * non-occluding blocks are conservatively considered open.
+     * Partial blocks are conservatively considered passable.
+     * Only a full opaque cube can seal a visibility path.
      */
     if (block.shape != BLOCK_SHAPE_CUBE)
         return true;
@@ -39,95 +49,183 @@ static bool cornerBlockPassable(Block block)
     return !material || !material->occludesOpaque;
 }
 
+static uint8_t cornerVisibilityBoundaryFaces(
+    int x,
+    int y,
+    int z
+) {
+    uint8_t faces = 0;
+
+    if (x == 0)
+        faces |= CORNER_FACE_BIT(CORNER_FACE_NEG_X);
+
+    if (x == CORNER_SIZE - 1)
+        faces |= CORNER_FACE_BIT(CORNER_FACE_POS_X);
+
+    if (y == 0)
+        faces |= CORNER_FACE_BIT(CORNER_FACE_NEG_Y);
+
+    if (y == CORNER_SIZE - 1)
+        faces |= CORNER_FACE_BIT(CORNER_FACE_POS_Y);
+
+    if (z == 0)
+        faces |= CORNER_FACE_BIT(CORNER_FACE_NEG_Z);
+
+    if (z == CORNER_SIZE - 1)
+        faces |= CORNER_FACE_BIT(CORNER_FACE_POS_Z);
+
+    return faces;
+}
+
 void voxelCornerUpdateVisibilityCache(Corner *corner)
 {
     if (!corner)
         return;
 
+    memset(corner->visibilityConnections, 0,
+        sizeof(corner->visibilityConnections));
+
+    const size_t volume =
+        (size_t)CORNER_SIZE *
+        CORNER_SIZE *
+        CORNER_SIZE;
+
+    uint8_t *visited = SDL_calloc(volume, sizeof(uint8_t));
+    uint32_t *queue = SDL_malloc(volume * sizeof(uint32_t));
     Block *blocks = SDL_malloc(
         CORNER_PADDED_VOLUME * sizeof(Block)
     );
 
-    if (!blocks) {
+    if (!visited || !queue || !blocks) {
+        SDL_free(visited);
+        SDL_free(queue);
+        SDL_free(blocks);
+
         /*
-         * Allocation failure must never cause visible terrain
-         * to disappear.
+         * Fail open. Never hide geometry because the cache
+         * could not be constructed.
          */
-        corner->visibilityOpenFaces = CORNER_FACE_ALL;
+        for (int face = 0; face < CORNER_FACE_COUNT; ++face) {
+            corner->visibilityConnections[face] =
+                CORNER_FACE_ALL & ~CORNER_FACE_BIT(face);
+        }
+
         corner->visibilityCacheValid = true;
         return;
     }
 
     blockStoreDecode(corner->blocks, blocks);
 
-    uint8_t openFaces = 0;
-
     /*
-     * X boundaries.
+     * Flood-fill every connected passable region.
+     *
+     * We use 26-neighbour connectivity instead of only
+     * face-adjacent cells. This deliberately overestimates
+     * visibility around diagonal openings.
      */
     for (int z = 0; z < CORNER_SIZE; ++z) {
         for (int y = 0; y < CORNER_SIZE; ++y) {
-            if (cornerBlockPassable(
-                blocks[CORNER_BLOCK_INDEX(0, y, z)]
-            )) {
-                openFaces |= CORNER_FACE_NEG_X;
-            }
+            for (int x = 0; x < CORNER_SIZE; ++x) {
+                const size_t blockIndex =
+                    CORNER_BLOCK_INDEX(x, y, z);
 
-            if (cornerBlockPassable(
-                blocks[CORNER_BLOCK_INDEX(
-                    CORNER_SIZE - 1, y, z
-                )]
-            )) {
-                openFaces |= CORNER_FACE_POS_X;
+                const uint32_t seed =
+                    (uint32_t)(
+                        ((size_t)z * CORNER_SIZE + y) *
+                        CORNER_SIZE + x
+                    );
+
+                if (visited[seed])
+                    continue;
+
+                if (!cornerBlockPassable(blocks[blockIndex])) {
+                    visited[seed] = 1;
+                    continue;
+                }
+
+                size_t queueRead = 0;
+                size_t queueWrite = 0;
+
+                uint8_t componentFaces = 0;
+
+                visited[seed] = 1;
+                queue[queueWrite++] = seed;
+
+                while (queueRead < queueWrite) {
+                    const uint32_t current = queue[queueRead++];
+
+                    const int cx = current % CORNER_SIZE;
+                    const int cy =
+                        (current / CORNER_SIZE) % CORNER_SIZE;
+                    const int cz =
+                        current / (CORNER_SIZE * CORNER_SIZE);
+
+                    componentFaces |=
+                        cornerVisibilityBoundaryFaces(cx, cy, cz);
+
+                    for (int dz = -1; dz <= 1; ++dz) {
+                        for (int dy = -1; dy <= 1; ++dy) {
+                            for (int dx = -1; dx <= 1; ++dx) {
+                                if (dx == 0 && dy == 0 && dz == 0)
+                                    continue;
+
+                                const int nx = cx + dx;
+                                const int ny = cy + dy;
+                                const int nz = cz + dz;
+
+                                if (
+                                    nx < 0 || nx >= CORNER_SIZE ||
+                                    ny < 0 || ny >= CORNER_SIZE ||
+                                    nz < 0 || nz >= CORNER_SIZE
+                                ) {
+                                    continue;
+                                }
+
+                                const uint32_t next =
+                                    (uint32_t)(
+                                        ((size_t)nz * CORNER_SIZE + ny) *
+                                        CORNER_SIZE + nx
+                                    );
+
+                                if (visited[next])
+                                    continue;
+
+                                visited[next] = 1;
+
+                                if (!cornerBlockPassable(
+                                    blocks[CORNER_BLOCK_INDEX(nx, ny, nz)]
+                                )) {
+                                    continue;
+                                }
+
+                                queue[queueWrite++] = next;
+                            }
+                        }
+                    }
+                }
+
+                /*
+                 * Every pair of boundary faces touched by
+                 * this component is mutually reachable.
+                 */
+                for (int entry = 0; entry < CORNER_FACE_COUNT; ++entry) {
+                    const uint8_t entryBit =
+                        CORNER_FACE_BIT(entry);
+
+                    if (!(componentFaces & entryBit))
+                        continue;
+
+                    corner->visibilityConnections[entry] |=
+                        componentFaces & ~entryBit;
+                }
             }
         }
     }
 
-    /*
-     * Y boundaries.
-     */
-    for (int z = 0; z < CORNER_SIZE; ++z) {
-        for (int x = 0; x < CORNER_SIZE; ++x) {
-            if (cornerBlockPassable(
-                blocks[CORNER_BLOCK_INDEX(x, 0, z)]
-            )) {
-                openFaces |= CORNER_FACE_NEG_Y;
-            }
-
-            if (cornerBlockPassable(
-                blocks[CORNER_BLOCK_INDEX(
-                    x, CORNER_SIZE - 1, z
-                )]
-            )) {
-                openFaces |= CORNER_FACE_POS_Y;
-            }
-        }
-    }
-
-    /*
-     * Z boundaries.
-     */
-    for (int y = 0; y < CORNER_SIZE; ++y) {
-        for (int x = 0; x < CORNER_SIZE; ++x) {
-            if (cornerBlockPassable(
-                blocks[CORNER_BLOCK_INDEX(x, y, 0)]
-            )) {
-                openFaces |= CORNER_FACE_NEG_Z;
-            }
-
-            if (cornerBlockPassable(
-                blocks[CORNER_BLOCK_INDEX(
-                    x, y, CORNER_SIZE - 1
-                )]
-            )) {
-                openFaces |= CORNER_FACE_POS_Z;
-            }
-        }
-    }
-
+    SDL_free(visited);
+    SDL_free(queue);
     SDL_free(blocks);
 
-    corner->visibilityOpenFaces = openFaces;
     corner->visibilityCacheValid = true;
 }
 

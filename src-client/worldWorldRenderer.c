@@ -15,6 +15,10 @@
 // Rendering helpers
 // --------------------------------------------------
 
+static const int visibilityOppositeFace[6] = {
+    1, 0, 3, 2, 5, 4
+};
+
 static bool cornerInFrustum(
     const struct Camera *renderCamera,
     const vec3 position
@@ -241,24 +245,26 @@ static void worldRendererUpdateOcclusion(
         gridVolume * sizeof(*nodeAt)
     );
 
+    if (
+        gridVolume > SIZE_MAX / 7 ||
+        gridVolume * 7 > UINT32_MAX
+    ) {
+        SDL_free(nodes);
+        SDL_free(nodeAt);
+        worldRendererSetAllCornersVisible();
+        return;
+    }
+
+    const size_t stateCount = gridVolume * 7;
+
     uint8_t *visited = SDL_calloc(
-        gridVolume,
+        stateCount,
         sizeof(*visited)
     );
 
     uint32_t *queue = SDL_malloc(
-        gridVolume * sizeof(*queue)
+        stateCount * sizeof(*queue)
     );
-
-    if (!nodes || !nodeAt || !visited || !queue) {
-        SDL_free(nodes);
-        SDL_free(nodeAt);
-        SDL_free(visited);
-        SDL_free(queue);
-
-        worldRendererSetAllCornersVisible();
-        return;
-    }
 
     for (size_t i = 0; i < gridVolume; ++i)
         nodeAt[i] = -1;
@@ -310,8 +316,8 @@ static void worldRendererUpdateOcclusion(
     }
 
     /*
-     * Camera's containing corner is the flood-fill origin.
-     */
+    * Camera's containing corner is the flood-fill origin.
+    */
     const int64_t cameraX = worldToCornerCoordinate(
         renderCamera->position[0]
     );
@@ -333,14 +339,17 @@ static void worldRendererUpdateOcclusion(
     size_t queueRead = 0;
     size_t queueWrite = 0;
 
-    queue[queueWrite++] = (uint32_t)startIndex;
-    visited[startIndex] = 1;
+    const uint32_t startState =
+        (uint32_t)(startIndex * 7 + 6);
 
-    /*
-     * Flood through open corners.
-     */
+    queue[queueWrite++] = startState;
+    visited[startState] = 1;
+
     while (queueRead < queueWrite) {
-        const size_t currentIndex = queue[queueRead++];
+        const uint32_t state = queue[queueRead++];
+
+        const size_t currentIndex = state / 7;
+        const int entryFace = state % 7;
 
         const int32_t currentNode = nodeAt[currentIndex];
 
@@ -359,21 +368,18 @@ static void worldRendererUpdateOcclusion(
         const int64_t y = minY + (int64_t)localY;
         const int64_t z = minZ + (int64_t)localZ;
 
-        const bool isCameraCorner =
-            x == cameraX &&
-            y == cameraY &&
-            z == cameraZ;
-
         for (int direction = 0; direction < 6; ++direction) {
             /*
-             * A loaded corner can only be exited through an
-             * open face. The camera's own corner is special:
-             * the camera is already inside it.
-             */
+            * Once inside a loaded corner, only traverse exits
+            * connected to the face through which we entered.
+            *
+            * The camera's starting corner is unrestricted.
+            * Missing corners are also unrestricted.
+            */
             if (
                 currentCorner &&
-                !isCameraCorner &&
-                !(currentCorner->visibilityOpenFaces &
+                entryFace < 6 &&
+                !(currentCorner->visibilityConnections[entryFace] &
                     visibilityFaceBits[direction])
             ) {
                 continue;
@@ -402,31 +408,24 @@ static void worldRendererUpdateOcclusion(
                 sizeX, sizeY
             );
 
-            if (visited[nextIndex])
-                continue;
-
-            const int32_t nextNode = nodeAt[nextIndex];
-
-            Corner *nextCorner = nextNode >= 0
-                ? nodes[nextNode].corner
-                : NULL;
-
             /*
-             * Both sides of a loaded-to-loaded boundary must
-             * have an opening. An unloaded corner is open.
-             */
-            if (
-                nextCorner &&
-                !(nextCorner->visibilityOpenFaces &
-                    visibilityOppositeFaceBits[direction])
-            ) {
-                continue;
-            }
+            * The destination's entry face is the opposite
+            * of the direction we are travelling.
+            */
+            const int nextEntryFace =
+                visibilityOppositeFace[direction];
 
-            visited[nextIndex] = 1;
-            queue[queueWrite++] = (uint32_t)nextIndex;
+            const uint32_t nextState =
+                (uint32_t)(nextIndex * 7 + nextEntryFace);
+
+            if (visited[nextState])
+                continue;
+
+            visited[nextState] = 1;
+            queue[queueWrite++] = nextState;
         }
     }
+
 
     SDL_free(nodes);
     SDL_free(nodeAt);
