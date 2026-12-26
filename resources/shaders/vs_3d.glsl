@@ -60,7 +60,7 @@ void main()
         vec2 pixelPosition =
             (ndc * 0.5 + 0.5) * viewportSize;
 
-        const float subpixelPrecision = 1.333333;
+        const float subpixelPrecision = 0.666666;
 
         pixelPosition =
             floor(pixelPosition * subpixelPrecision + 0.5)
