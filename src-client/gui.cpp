@@ -66,12 +66,6 @@ RmlUi_Renderer_bgfx::RmlUi_Renderer_bgfx(bgfx::ViewId view, uint16_t width, uint
 }
 
 RmlUi_Renderer_bgfx::~RmlUi_Renderer_bgfx() {
-    for (auto& [id, geometry] : geometries_)
-    {
-        bgfx::destroy(geometry.vertexBuffer);
-        bgfx::destroy(geometry.indexBuffer);
-    }
-
     for (auto& [id, texture] : textures_)
         bgfx::destroy(texture);
 
@@ -104,39 +98,46 @@ void RmlUi_Renderer_bgfx::Resize(uint16_t width, uint16_t height) {
     bgfx::setViewTransform(view_, nullptr, projection);
 }
 
-Rml::CompiledGeometryHandle RmlUi_Renderer_bgfx::CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int> indices) {
+Rml::CompiledGeometryHandle RmlUi_Renderer_bgfx::CompileGeometry(
+    Rml::Span<const Rml::Vertex> vertices,
+    Rml::Span<const int> indices
+) {
     if (vertices.empty() || indices.empty())
         return 0;
 
-    const auto* vertexMemory = bgfx::copy(vertices.data(), static_cast<uint32_t>(vertices.size() * sizeof(Rml::Vertex)));
-
-    std::vector<uint32_t> indexData;
-    indexData.reserve(indices.size());
-
-    for (int index : indices)
-        indexData.push_back(static_cast<uint32_t>(index));
-
-    const auto* indexMemory = bgfx::copy(indexData.data(), static_cast<uint32_t>(indexData.size() * sizeof(uint32_t)));
-
     Geometry geometry;
 
-    geometry.vertexBuffer = bgfx::createVertexBuffer(vertexMemory, vertexLayout_);
-    geometry.indexBuffer = bgfx::createIndexBuffer(indexMemory, BGFX_BUFFER_INDEX32);
+    geometry.vertices.assign(
+        vertices.begin(),
+        vertices.end()
+    );
 
-    if (!bgfx::isValid(geometry.vertexBuffer) || !bgfx::isValid(geometry.indexBuffer)) {
-        if (bgfx::isValid(geometry.vertexBuffer))bgfx::destroy(geometry.vertexBuffer);
-        if (bgfx::isValid(geometry.indexBuffer))bgfx::destroy(geometry.indexBuffer);
-        return 0;
+    geometry.indices.reserve(indices.size());
+
+    for (int index : indices) {
+        if (index < 0 ||
+            static_cast<size_t>(index) >= vertices.size()) {
+            SDL_Log("[RmlUi] Invalid geometry index.");
+            return 0;
+        }
+
+        geometry.indices.push_back(
+            static_cast<uint32_t>(index)
+        );
     }
 
     const auto handle = nextGeometry_++;
 
-    geometries_[handle] = geometry;
+    geometries_.emplace(handle, std::move(geometry));
 
     return handle;
 }
 
-void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml::Vector2f translation, Rml::TextureHandle texture) {
+void RmlUi_Renderer_bgfx::RenderGeometry(
+    Rml::CompiledGeometryHandle handle,
+    Rml::Vector2f translation,
+    Rml::TextureHandle texture
+) {
     auto it = geometries_.find(handle);
 
     if (it == geometries_.end())
@@ -144,13 +145,76 @@ void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
 
     const Geometry& geometry = it->second;
 
-    bgfx::setVertexBuffer(0, geometry.vertexBuffer);
-    bgfx::setIndexBuffer(geometry.indexBuffer);
+    const uint32_t vertexCount =
+        static_cast<uint32_t>(geometry.vertices.size());
 
-    // Apply translation.
+    const uint32_t indexCount =
+        static_cast<uint32_t>(geometry.indices.size());
+
+    if (vertexCount == 0 || indexCount == 0)
+        return;
+
+    if (
+        bgfx::getAvailTransientVertexBuffer(
+            vertexCount,
+            vertexLayout_
+        ) < vertexCount ||
+        bgfx::getAvailTransientIndexBuffer(
+            indexCount,
+            true
+        ) < indexCount
+    ) {
+        static bool warned = false;
+
+        if (!warned) {
+            SDL_Log(
+                "[RmlUi] Transient geometry buffer exhausted; "
+                "skipping UI geometry."
+            );
+            warned = true;
+        }
+
+        return;
+    }
+
+    bgfx::TransientVertexBuffer vertexBuffer;
+    bgfx::TransientIndexBuffer indexBuffer;
+
+    bgfx::allocTransientVertexBuffer(
+        &vertexBuffer,
+        vertexCount,
+        vertexLayout_
+    );
+
+    bgfx::allocTransientIndexBuffer(
+        &indexBuffer,
+        indexCount,
+        true
+    );
+
+    SDL_memcpy(
+        vertexBuffer.data,
+        geometry.vertices.data(),
+        geometry.vertices.size() * sizeof(Rml::Vertex)
+    );
+
+    SDL_memcpy(
+        indexBuffer.data,
+        geometry.indices.data(),
+        geometry.indices.size() * sizeof(uint32_t)
+    );
+
+    bgfx::setVertexBuffer(0, &vertexBuffer);
+    bgfx::setIndexBuffer(&indexBuffer);
+
     float model[16];
 
-    bx::mtxTranslate(model, translation.x, translation.y, 0.0f);
+    bx::mtxTranslate(
+        model,
+        translation.x,
+        translation.y,
+        0.0f
+    );
 
     bgfx::setTransform(model);
 
@@ -163,8 +227,7 @@ void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
 
     bgfx::setTexture(0, sampler_, tex);
 
-    if (scissorEnabled_)
-    {
+    if (scissorEnabled_) {
         bgfx::setScissor(
             static_cast<uint16_t>(scissorRegion_.Left()),
             static_cast<uint16_t>(scissorRegion_.Top()),
@@ -176,7 +239,6 @@ void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
         bgfx::setScissor(0, 0, width_, height_);
     }
 
-    // Premultiplied alpha blending.
     bgfx::setState(
         BGFX_STATE_WRITE_RGB |
         BGFX_STATE_WRITE_A |
@@ -189,16 +251,10 @@ void RmlUi_Renderer_bgfx::RenderGeometry(Rml::CompiledGeometryHandle handle, Rml
     bgfx::submit(view_, program_, 0, BGFX_DISCARD_ALL);
 }
 
-void RmlUi_Renderer_bgfx::ReleaseGeometry(Rml::CompiledGeometryHandle handle) {
-    auto it = geometries_.find(handle);
-
-    if (it == geometries_.end())
-        return;
-
-    bgfx::destroy(it->second.vertexBuffer);
-    bgfx::destroy(it->second.indexBuffer);
-
-    geometries_.erase(it);
+void RmlUi_Renderer_bgfx::ReleaseGeometry(
+    Rml::CompiledGeometryHandle handle
+) {
+    geometries_.erase(handle);
 }
 
 Rml::TextureHandle RmlUi_Renderer_bgfx::GenerateTexture(Rml::Span<const Rml::byte> source, Rml::Vector2i dimensions) {

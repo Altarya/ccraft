@@ -74,8 +74,8 @@ public:
 private:
     struct Geometry
     {
-        bgfx::VertexBufferHandle vertexBuffer;
-        bgfx::IndexBufferHandle indexBuffer;
+        std::vector<Rml::Vertex> vertices;
+        std::vector<uint32_t> indices;
     };
 
     bgfx::ViewId view_;
